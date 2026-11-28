@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,4 +150,38 @@ func TestDiscadorInformaPortaFechadaETempoEsgotado(t *testing.T) {
 		_ = st.DeleteToken(ctx, x.ID)
 	}
 	waitFor(t, "endereço removido", func() bool { _, ok := d.Links()[closed]; return !ok })
+}
+
+// Agente local do Server: ele lê o token do arquivo entregue pelo Server. Se o Server reinicia antes da matrícula, grava
+// um token novo ali e o antigo deixa de valer; o agente precisa usar o novo sem ser reiniciado.
+func TestAgenteLocalUsaTokenRenovadoPeloServer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := store.New(testutil.DB(t))
+	_, _, fp := startServer(t, ctx, st)
+	agentAddr := freeAddr(t)
+
+	// token A: o que o agente leu na subida (o Server reiniciou e ele não vale mais: não está no banco)
+	velho, _ := enroll.New(fp)
+	tokFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokFile, []byte(velho+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(t.TempDir(), "agent.json")
+	local, _ := agentcore.NewState(t.TempDir())
+	core := agentcore.New(agentcore.Config{HostRoot: t.TempDir(), BackupDir: t.TempDir()}, local, quiet())
+	go core.Run(ctx)
+	go agentcore.Listen(ctx, quiet(), agentcore.ListenConfig{Addr: agentAddr, Token: velho, TokenFile: tokFile, StatePath: statePath}, nil, core)
+
+	// token B: o Server (de novo no ar) gera outro, grava no arquivo e disca o agente
+	novo, _ := enroll.New(fp)
+	pn, _ := enroll.Parse(novo)
+	if err := os.WriteFile(tokFile, []byte(novo+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateEnrollTokenAt(ctx, pn.Hash(), "coruja-server", agentAddr, 0, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "matrícula com o token novo", func() bool { return agentNamed(st, "coruja-server") != nil })
+	waitFor(t, "credencial do agente", func() bool { _, err := agentcore.LoadCredentials(statePath); return err == nil })
 }

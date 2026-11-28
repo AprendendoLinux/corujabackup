@@ -82,7 +82,7 @@ func main() {
 	}
 	log.Info("agente iniciado", "versão", version.Version, "agente", id, "origem_do_host", *hostRoot, "pasta_de_backups", *backupDir)
 	go core.Run(ctx)
-	if err := agentcore.Listen(ctx, log, agentcore.ListenConfig{Addr: *listen, Token: strings.TrimSpace(*token), StatePath: stPath}, st, core); err != nil {
+	if err := agentcore.Listen(ctx, log, agentcore.ListenConfig{Addr: *listen, Token: strings.TrimSpace(*token), TokenFile: *tokenFile, StatePath: stPath}, st, core); err != nil {
 		log.Error("o agente não pôde iniciar", "erro", err.Error())
 		os.Exit(1)
 	}
@@ -110,9 +110,9 @@ func splitList(v string) []string {
 func waitTokenFile(ctx context.Context, log *slog.Logger, path string) string {
 	logged := false
 	for {
-		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+		if t := agentcore.ReadTokenFile(path); t != "" {
 			log.Info("token de matrícula lido do arquivo entregue pelo Server", "arquivo", path)
-			return strings.TrimSpace(string(b))
+			return t
 		}
 		if !logged {
 			log.Info("aguardando o Server entregar o token de matrícula", "arquivo", path)

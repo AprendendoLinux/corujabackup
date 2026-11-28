@@ -41,6 +41,7 @@ type Credentials struct {
 type ListenConfig struct {
 	Addr      string // ex.: ":23847"
 	Token     string // token de matrícula (só na primeira vez)
+	TokenFile string // arquivo de onde veio o token (agente local do Server): relido a cada conexão até a matrícula
 	StatePath string // onde a credencial fica gravada
 }
 
@@ -58,6 +59,9 @@ func oneShot(c net.Conn) func(context.Context, string) (net.Conn, error) {
 // Listen recebe as conexões do Server. Cada uma só vira sessão se o TLS provar que do outro lado está o Server certo
 // (impressão digital fixada, vinda do token de matrícula). A primeira conexão faz a matrícula; as seguintes usam a
 // credencial gravada. Uma conexão nova substitui a anterior.
+//
+// Com TokenFile, enquanto o agente não está matriculado, o arquivo é relido a cada conexão: se o Server reiniciou antes
+// da matrícula, ele gravou ali um token novo e o antigo deixou de valer.
 func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credentials, core *Core) error {
 	var fp string
 	if st != nil {
@@ -78,6 +82,7 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 
 	var mu sync.Mutex
 	cur := st
+	tok := cfg.Token
 	var stopCur context.CancelFunc
 	revoked := false
 	slots := make(chan struct{}, 4) // limita handshakes simultâneos (conexões de estranhos não esgotam o agente)
@@ -100,7 +105,15 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 		go func() {
 			defer func() { <-slots }()
 			mu.Lock()
-			pin, isRevoked := fp, revoked
+			if cur == nil && cfg.TokenFile != "" {
+				if t := ReadTokenFile(cfg.TokenFile); t != "" && t != tok {
+					if tk, err := enroll.Parse(t); err == nil {
+						tok, fp = t, tk.Fingerprint
+						log.Info("o Server entregou um token de matrícula novo: usando o novo", "arquivo", cfg.TokenFile)
+					}
+				}
+			}
+			pin, isRevoked, token := fp, revoked, tok
 			mu.Unlock()
 			if isRevoked {
 				_ = raw.Close()
@@ -132,7 +145,7 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 			creds := cur
 			mu.Unlock()
 			if creds == nil {
-				nc, err := enrollOver(ctx, cc, cfg.Token, pin)
+				nc, err := enrollOver(ctx, cc, token, pin)
 				if err != nil {
 					log.Error("matrícula recusada", "erro", err.Error())
 					return
@@ -170,6 +183,15 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 			}
 		}()
 	}
+}
+
+// ReadTokenFile lê o token de matrícula entregue pelo Server num arquivo ("" se o arquivo não existe ou está vazio).
+func ReadTokenFile(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func enrollOver(ctx context.Context, cc *grpc.ClientConn, token, fp string) (*Credentials, error) {

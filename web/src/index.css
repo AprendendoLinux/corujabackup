@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* Temas = conjuntos de variáveis CSS. Novos temas entram só adicionando um bloco [data-theme="..."]. */
-:root, [data-theme="coruja"] {
+[data-theme="ametista"] {
   --bg: #f6f5fb; --surface: #ffffff; --text: #1e1b2e; --muted: #6b6784; --border: #e3e0f0;
   --primary: #3b2a6b; --primary-contrast: #ffffff; --accent: #f5a524; --ok: #1f9d55; --danger: #d64545;
 }
@@ -51,10 +51,15 @@
   --bg: #18110d; --surface: #241a14; --text: #f6ece4; --muted: #bba293; --border: #3d2d23;
   --primary: #f39461; --primary-contrast: #18110d; --accent: #b6a1ff; --ok: #45cf82; --danger: #ff7272;
 }
-/* Ônix: preto profundo, monocromático, com detalhes dourados. Sempre escuro (ignora o modo claro). */
-[data-theme="onix"] {
+/* Coruja (padrão): preto profundo, monocromático, com detalhes dourados (os olhos da coruja). Sempre escuro. */
+:root, [data-theme="coruja"] {
   --bg: #000000; --surface: #0f0f11; --text: #f4f4f5; --muted: #a1a1aa; --border: #27272a;
   --primary: #f4f4f5; --primary-contrast: #000000; --accent: #e3b341; --ok: #4ade80; --danger: #f87171;
+}
+/* Preto e Verde: preto profundo com verde. Sempre escuro. */
+[data-theme="preto-verde"] {
+  --bg: #000000; --surface: #0c110e; --text: #ecf5ef; --muted: #9cb3a5; --border: #1e2a23;
+  --primary: #22c55e; --primary-contrast: #000000; --accent: #fbbf24; --ok: #4ade80; --danger: #f87171;
 }
 
 @theme inline {
@@ -83,14 +88,21 @@ html[data-mode="dark"] .auth-hero {
     radial-gradient(circle at 92% 92%, color-mix(in srgb, var(--accent) 26%, transparent) 0, transparent 48%),
     linear-gradient(150deg, color-mix(in srgb, var(--primary) 14%, var(--bg)) 0%, color-mix(in srgb, var(--primary) 32%, var(--bg)) 60%, color-mix(in srgb, var(--accent) 22%, var(--bg)) 100%);
 }
-/* Ônix: painel quase preto, com um brilho dourado */
-html[data-theme="onix"] .auth-hero {
+/* Coruja: painel quase preto, com um brilho dourado */
+html[data-theme="coruja"] .auth-hero {
   background:
     radial-gradient(circle at 15% 10%, rgb(255 255 255 / 0.07) 0, transparent 40%),
     radial-gradient(circle at 90% 95%, color-mix(in srgb, var(--accent) 34%, transparent) 0, transparent 50%),
     linear-gradient(150deg, #050505 0%, #141416 60%, #1d1a12 100%);
 }
-html[data-theme="onix"][data-mode] .auth-chip { color: var(--accent); }
+html[data-theme="coruja"][data-mode] .auth-chip { color: var(--accent); }
+/* Preto e Verde: painel quase preto, com um brilho verde */
+html[data-theme="preto-verde"] .auth-hero {
+  background:
+    radial-gradient(circle at 15% 10%, rgb(255 255 255 / 0.06) 0, transparent 40%),
+    radial-gradient(circle at 90% 95%, color-mix(in srgb, var(--primary) 32%, transparent) 0, transparent 50%),
+    linear-gradient(150deg, #030504 0%, #0d1410 60%, #0b1d12 100%);
+}
 .auth-dots {
   background-image: radial-gradient(color-mix(in srgb, var(--hero-ink) 24%, transparent) 1px, transparent 1.4px);
   background-size: 22px 22px;

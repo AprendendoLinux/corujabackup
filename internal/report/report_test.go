@@ -198,3 +198,11 @@ func TestHistoryAgrupaPorDiaNoFuso(t *testing.T) {
 		t.Fatalf("volume: %+v", v)
 	}
 }
+
+// Sem logo próprio, e-mail e PDF usam a coruja padrão (um PNG de verdade, embutido).
+func TestLogoPadrao(t *testing.T) {
+	b := DefaultBrand()
+	if len(b.LogoPNG) < 1000 || !strings.HasPrefix(string(b.LogoPNG), "\x89PNG") || b.LogoMIME != "image/png" {
+		t.Fatalf("logo padrão: %d bytes, %s", len(b.LogoPNG), b.LogoMIME)
+	}
+}

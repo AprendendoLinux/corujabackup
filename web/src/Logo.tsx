@@ -30,7 +30,7 @@ export function useFavicon(brand: Branding) {
     let current = 0
     const update = () => {
       const mine = ++current
-      const fallback = () => setIcon('/favicon.svg', 'image/svg+xml')
+      const fallback = () => setIcon('/favicon.png', 'image/png')
       const url = logoURL(brand, activeTheme() || brand.theme)
       if (!url) { fallback(); return }
       const img = new Image()
@@ -53,7 +53,7 @@ export function useFavicon(brand: Branding) {
   }, [brand])
 }
 
-// Logo: a do pacote do tema ativo, ou a personalizada (enviada na página Aparência), ou a coruja padrão.
+// Logo: a do pacote do tema ativo, ou a personalizada (enviada na página Aparência), ou a coruja padrão (logo-coruja.png).
 export default function Logo({ size = 36 }: { size?: number }) {
   const { brand } = useBrand()
   const [tid, setTid] = useState(activeTheme)
@@ -66,15 +66,5 @@ export default function Logo({ size = 36 }: { size?: number }) {
   if (src) {
     return <img src={src} alt={brand.name} height={size} style={{ height: size, maxWidth: size * 4, objectFit: 'contain' }} />
   }
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={brand.name}>
-      <rect width="64" height="64" rx="14" fill="var(--primary)" />
-      <path d="M14 14l9 7h18l9-7v22c0 11-8 18-18 18S14 47 14 36z" fill="var(--accent)" />
-      <circle cx="24" cy="31" r="7" fill="#fff" />
-      <circle cx="40" cy="31" r="7" fill="#fff" />
-      <circle cx="24" cy="31" r="3.2" fill="var(--primary)" />
-      <circle cx="40" cy="31" r="3.2" fill="var(--primary)" />
-      <path d="M29 38h6l-3 6z" fill="var(--primary)" />
-    </svg>
-  )
+  return <img src="/logo-coruja.png" alt={brand.name} width={size} height={size} style={{ width: size, height: size, objectFit: 'contain' }} />
 }

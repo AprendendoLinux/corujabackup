@@ -1,5 +1,8 @@
 # Changelog
 
+## [Não publicado]
+- **Correção: agente do Server preso num token antigo:** se o Server reiniciasse antes de o agente da própria máquina (`agent`) se matricular, ele gravava um token novo, mas o agente continuava oferecendo o que leu na subida e era recusado ("token inválido, expirado ou já utilizado") até ser reiniciado também. Agora, enquanto não está matriculado, o agente relê o arquivo do token a cada conexão do Server e usa o mais novo. **Exige agente 0.0.35.**
+
 ## [0.0.34] - Jobs com várias etapas e o novo tema Coruja
 - **Novo tema padrão Coruja:** preto profundo, monocromático, com detalhes dourados, sempre escuro, e a **coruja** como logo na interface, no ícone da aba e nos **e-mails e PDFs** (quando não há logo enviado). Os outros temas continuam com a corujinha desenhada nas cores de cada um (e, nos e-mails e PDFs, o nome do sistema). O tema roxo e âmbar de antes continua disponível com o nome **Ametista**; quem usava o "Ônix" (preto) passa para a Coruja automaticamente. Novo tema **Preto e Verde**, também sempre escuro.
 - **Arquivos, bancos e MikroTik no mesmo job:** o novo tipo **Várias etapas** junta, num job só, pastas e arquivos, bancos de dados (em **contêiner** ou na **rede**) e roteadores MikroTik, com uma agenda, um storage e uma retenção. As etapas rodam em sequência, cada uma com o próprio arquivo de backup, histórico e restauração (tudo o que já existe nos jobs simples: incremental, formato pasta, leitura por blocos, teste de restauração do banco). Se uma etapa falhar, as outras continuam e a execução do job mostra qual falhou.

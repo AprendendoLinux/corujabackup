@@ -73,6 +73,8 @@ O compose do Server já traz o serviço **`agent`**: o agente da máquina do Ser
   uso único em `/srv/coruja-server/matricula`, pasta que só os dois contêineres montam. O agente lê o token, o Server conecta nele pela
   rede interna do Docker (o agente **não publica porta**) e o arquivo é apagado assim que a matrícula termina. Em segundos ele aparece
   **online** em Agentes, sem nada para copiar e colar.
+  Se o Server reiniciar antes de a matrícula terminar, ele grava um token novo na mesma pasta e o agente passa a usá-lo sozinho,
+  sem precisar ser reiniciado (desde a 0.0.35).
 - **O que vale salvar dele:** a pasta `/srv/coruja-server/data` (certificado e chave de criptografia, essenciais para restaurar o Server) e
   o **banco**, com um job de banco de dados em modo **rede**: servidor `corujabackup-db`, porta 3306, usuário `corujabackup` com a senha
   do compose e **ignorar verificação do certificado** ligado (o MySQL sobe com certificado autoassinado). Copiar a pasta do MySQL

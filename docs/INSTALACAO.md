@@ -94,7 +94,7 @@ docker run -d --name corujabackup-agent --restart always -p 23847:23847 \
 - `/srv/coruja-agente` guarda a credencial do agente, a agenda local e a fila de resultados (o agente a deixa fora dos backups). Numa instalação anterior à 0.0.31, com o volume `coruja-agent-data` (ou `<projeto>_agent-data`), copie o conteúdo dele para a pasta antes de trocar: `docker run --rm -v coruja-agent-data:/de -v /srv/coruja-agente:/para alpine cp -a /de/. /para/`. Sem isso, o agente precisa ser matriculado de novo.
 - `/host` (somente leitura) é o que o agente pode salvar: por padrão, o `/` inteiro. Os caminhos dos jobs são os do **servidor** (ex.: `/etc`).
 - `/host-rw` permite escolher no painel a **pasta do backup local** em qualquer disco do servidor, vendo o espaço livre. Ele dá ao agente permissão de gravação no servidor (veja [Segurança](SEGURANCA.md)). `/backups` é a pasta padrão do agente.
-- **Docker socket** (`-v /var/run/docker.sock:/var/run/docker.sock`): só para jobs de banco em contêineres. Dá ao agente controle total do Docker do servidor.
+- **Docker socket** (`-v /var/run/docker.sock:/var/run/docker.sock`): **obrigatório** desde a 0.0.33; sem ele o agente não sobe. Permite o dump dentro dos contêineres de banco e o teste de restauração em contêineres descartáveis. Dá ao agente controle total do Docker do servidor: restrinja com `CORUJA_ALLOWED_CONTAINERS`.
 - **Restrinja o agente** (recomendado): `CORUJA_ALLOWED_PATHS=/etc,/srv,/home` e `CORUJA_ALLOWED_CONTAINERS=db-*,mongo`.
 - **Firewall:** libere a porta publicada (`23847` no exemplo) **só para o IP do Server**.
 - O arquivo `deploy/docker-compose.agent.yml` traz tudo isso, com `cap_drop: ALL` e só as capacidades necessárias.

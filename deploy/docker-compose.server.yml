@@ -91,8 +91,7 @@ services:
       - /:/host:ro                                        # origem dos backups, SOMENTE LEITURA
       - /:/host-rw                                        # backup local numa pasta escolhida no painel (dá permissão de gravação)
       - /srv/coruja-backups:/backups                      # pasta de backups padrão
-      # Jobs de banco em contêiner: descomente (dá ao agente controle total do Docker deste servidor).
-      # - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/docker.sock:/var/run/docker.sock         # OBRIGATÓRIO: bancos em contêiner e teste de restauração
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]

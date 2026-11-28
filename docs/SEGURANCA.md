@@ -19,7 +19,7 @@
 
 ## O que **não** está coberto (leia)
 - **Quem controla o Server controla os agentes:** ele define o que será salvo e para onde. Por isso as **listas de permissão do agente** existem: use-as.
-- **`docker.sock` = controle total do Docker do host.** Só monte o socket no agente se precisar de jobs de banco em contêineres e restrinja `CORUJA_ALLOWED_CONTAINERS`.
+- **`docker.sock` = controle total do Docker do host.** Desde a 0.0.33 o socket é **obrigatório** em todo agente (o agente não sobe sem ele). Proteja a máquina do agente como a do próprio Docker e restrinja `CORUJA_ALLOWED_CONTAINERS` aos contêineres de banco.
 - O agente roda como **root** (precisa ler arquivos de outros donos). O compose reduz as capacidades a `DAC_READ_SEARCH` e `DAC_OVERRIDE`.
 - As credenciais de banco ficam em texto no disco do **agente** (`/var/lib/coruja-agent/jobs.json`, permissão 600): quem controla o agente já alcança o banco.
 - Os backups em `/backups` e na nuvem **não são cifrados por este sistema** (a segurança vale a da pasta e da conta). Se precisar de criptografia do arquivo, cifre a pasta/volume ou use a criptografia do provedor.

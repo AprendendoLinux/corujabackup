@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
 import { Agent, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtDate, STATUS } from '../api'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
-import { confirmar } from '../Dialogs'
+import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, TreePicker } from '../Picker'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
 import { Wizard } from '../Wizard'
@@ -32,6 +32,27 @@ export default function Jobs({ me }: { me: User }) {
 
   async function act(fn: () => Promise<unknown>, ok?: string) {
     try { await fn(); setErr(''); if (ok) setInfo(ok); load() } catch (x) { setInfo(''); setErr((x as ApiError).message) }
+  }
+
+  // Executar agora: num job de arquivos incremental, escolhe entre a regra do job, incremental e full
+  async function runNow(j: Job) {
+    const start = async (mode: string, what: string) => act(async () => { await api('POST', `/api/jobs/${j.id}/run${mode ? `?mode=${mode}` : ''}`); setWaitingUntil(Date.now() + 30000) }, `${what} de "${j.name}" enviado ao agente.`)
+    if (j.backup_mode === 'incremental' && j.kind === 'files') {
+      const asDir = j.format === 'dir'
+      const mode = await escolher({
+        title: 'Executar agora', icon: 'executar', confirmLabel: 'Executar',
+        message: <>O backup <b>{j.name}</b> começa agora no agente <b>{j.agent_name}</b>. Que tipo de backup?</>,
+        value: '',
+        choices: [
+          { id: '', label: 'Pela regra do job', desc: `Full ${fullDay(j.full_weekday ?? 0)} (ou se o último full passou de 7 dias); incremental nos outros dias.` },
+          { id: 'incremental', label: 'Incremental', desc: asDir ? 'Copia só o que mudou; o resto vira link físico para a pasta anterior. Sem uma base válida, vira full.' : 'Só o que mudou desde o último backup, mesmo no dia do full. Sem uma base válida (primeiro backup, origens alteradas), vira full.' },
+          { id: 'full', label: 'Full', desc: asDir ? 'Cópia completa da pasta.' : 'Tudo de novo, e os próximos incrementais partem dele. Para a retenção, ele entra na semana do full agendado (não conta como semana nova).' },
+        ],
+      })
+      if (mode === null) return
+      return start(mode, mode === 'full' ? 'Backup full' : mode === 'incremental' ? 'Backup incremental' : 'Backup')
+    }
+    if (await confirmar({ title: 'Executar agora?', message: <>O backup <b>{j.name}</b> começa agora no agente <b>{j.agent_name}</b>.</>, confirmLabel: 'Executar', icon: 'executar' })) start('', 'Backup')
   }
 
   return (
@@ -67,8 +88,7 @@ export default function Jobs({ me }: { me: User }) {
                     : s ? <><Badge tone={s.tone}>{s.label}</Badge><div className="mt-1 text-xs text-muted">{fmtDate(j.last_run!.started_at ?? j.last_run!.scheduled_for ?? j.last_run!.created_at)}</div></> : <span className="text-muted">nunca executou</span>}</td>
                   <td className="p-3 text-right whitespace-nowrap">
                     <Actions>
-                      {canEdit && j.backup_mode === 'incremental' && <IconButton icon="full" label="Executar backup full agora" onClick={async () => await confirmar({ title: 'Executar um backup full agora?', message: <>O backup <b>{j.name}</b> começa agora, <b>completo</b>: ele abre uma nova semana (cadeia) e os próximos incrementais partem dele.</>, confirmLabel: 'Executar full', icon: 'executar' }) && act(async () => { await api('POST', `/api/jobs/${j.id}/run?full=1`); setWaitingUntil(Date.now() + 30000) }, `Backup full de "${j.name}" enviado ao agente.`)} />}
-                      {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' ? 'Executar agora (full ou incremental, pela regra do job)' : 'Executar agora'} onClick={async () => await confirmar({ title: 'Executar agora?', message: <>O backup <b>{j.name}</b> começa agora no agente <b>{j.agent_name}</b>.</>, confirmLabel: 'Executar', icon: 'executar' }) && act(async () => { await api('POST', `/api/jobs/${j.id}/run`); setWaitingUntil(Date.now() + 30000) }, `Backup "${j.name}" enviado ao agente.`)} />}
+                      {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && j.kind === 'files' ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
                       <IconButton icon="historico" label="Histórico" href={`#/historico?job=${j.id}`} />
                       {canEdit && (<>
                         <IconButton icon="editar" label="Editar" onClick={() => setEdit(j)} />

@@ -151,7 +151,9 @@ message DestSpec {
 
 message SyncJobs { repeated JobSpec jobs = 1; }
 
-message RunNow { int64 job_id = 1; string run_uid = 2; bool force_full = 3; }
+// RunNow: execução pedida na interface. Num job incremental: force_full = full agora (nome -manual, entra na semana do
+// full agendado para a retenção); force_incremental = incremental mesmo no dia do full (agente 0.0.33+). Nenhum = pela regra.
+message RunNow { int64 job_id = 1; string run_uid = 2; bool force_full = 3; bool force_incremental = 4; }
 message CancelRun { string run_uid = 1; }
 message ReportAck { string run_uid = 1; }
 

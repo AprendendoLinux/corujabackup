@@ -210,8 +210,7 @@ type Method = 'compose' | 'run'
 function Created({ c }: { c: NewAgent }) {
   const { port } = splitAddress(c.address)
   const [method, setMethod] = useState<Method | null>(null)
-  const [docker, setDocker] = useState(false)
-  const sock = docker ? '\n      - /var/run/docker.sock:/var/run/docker.sock   # jobs de banco em contêineres Docker' : ''
+  const sock = '\n      - /var/run/docker.sock:/var/run/docker.sock   # obrigatório: acesso ao Docker'
   const compose = `services:
   agent:
     image: ghcr.io/aprendendolinux/corujabackup-agent:latest
@@ -236,7 +235,7 @@ function Created({ c }: { c: NewAgent }) {
     '  -v /:/host:ro \\',
     '  -v /:/host-rw \\',
     '  -v /srv/coruja-backups:/backups \\',
-    ...(docker ? ['  -v /var/run/docker.sock:/var/run/docker.sock \\'] : []),
+    '  -v /var/run/docker.sock:/var/run/docker.sock \\',
     '  ghcr.io/aprendendolinux/corujabackup-agent:latest',
   ].join('\n')
   const options: { id: Method; title: string; text: string }[] = [
@@ -260,10 +259,6 @@ function Created({ c }: { c: NewAgent }) {
         </div>
       </div>
       {method && (<>
-        <label className="flex items-start gap-2.5">
-          <input type="checkbox" className="mt-1" checked={docker} onChange={(e) => setDocker(e.target.checked)} />
-          <span>Vou fazer backup de bancos que rodam em <b>contêineres Docker</b> nesta máquina<span className="block text-xs text-muted">Dá ao agente acesso ao Docker (docker.sock) para rodar o dump dentro do contêiner do banco.</span></span>
-        </label>
         <div>
           <div className="mb-1 font-medium">{method === 'compose' ? 'Cole esta stack no Portainer (ou salve como docker-compose.yml e rode docker compose up -d)' : 'Rode este comando na máquina do agente'}</div>
           <CopyBox text={method === 'compose' ? compose : run} />
@@ -272,6 +267,7 @@ function Created({ c }: { c: NewAgent }) {
           <li>Libere a porta <b>{port}</b> desta máquina <b>só para o IP do Server</b>: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</li>
           <li>O agente lê os arquivos em <code>/host</code> (somente leitura). <code>/host-rw</code> só é usado para gravar o backup local na pasta escolhida no job.</li>
           <li>Os backups locais ficam em <code>/srv/coruja-backups</code> (pode trocar a pasta antes de subir).</li>
+          <li>O acesso ao Docker (<code>/var/run/docker.sock</code>) é <b>obrigatório</b>: sem ele o agente não sobe. Ele permite o dump dentro dos contêineres de banco e o teste de restauração.</li>
         </ul>
         <details className="text-muted">
           <summary className="cursor-pointer select-none">Ver só o token</summary>

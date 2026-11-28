@@ -137,7 +137,14 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		cat = &incPlan{}
 	}
 	cat.next = &Snapshot{Version: snapshotVersion, Files: map[string]fileMeta{}}
-	name, w, err := out.begin(prefix, loc, now, inc != nil && inc.base != nil)
+	kind := bkname.KindFull
+	switch {
+	case inc != nil && inc.base != nil:
+		kind = bkname.KindInc
+	case inc != nil && inc.manual:
+		kind = bkname.KindManual // full pedido à mão: entra na semana do full agendado para a retenção
+	}
+	name, w, err := out.begin(prefix, loc, now, kind)
 	if err != nil {
 		return res, err
 	}

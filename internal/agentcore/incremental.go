@@ -100,11 +100,12 @@ type Manifest struct {
 
 // incPlan é o que RunFiles precisa para um job incremental.
 type incPlan struct {
-	base  *Snapshot // nil = full
-	next  *Snapshot // preenchido durante a varredura
-	day   string
-	reads int // arquivos alterados gravados
-	same  int // arquivos sem mudança (deixados de fora)
+	base   *Snapshot // nil = full
+	next   *Snapshot // preenchido durante a varredura
+	day    string
+	manual bool // full pedido à mão (nome -manual: entra na semana do full agendado para a retenção)
+	reads  int  // arquivos alterados gravados
+	same   int  // arquivos sem mudança (deixados de fora)
 }
 
 // current é o índice, na cadeia, do arquivo que está sendo gerado.
@@ -153,16 +154,25 @@ func jobSig(hostRoot string, paths, excludes []string) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
+// Modos de uma execução pedida à mão.
+const (
+	RunByRule = ""            // pela regra do job (dia do full, base válida...)
+	RunFull   = "full"        // full, mesmo fora do dia
+	RunInc    = "incremental" // incremental, mesmo no dia do full (vira full se não houver base válida)
+)
+
 // needFull decide se a execução de um job incremental deve ser full, e por quê.
-func needFull(snap *Snapshot, sig string, now time.Time, fullWeekday int, force bool) (bool, string) {
+func needFull(snap *Snapshot, sig string, now time.Time, fullWeekday int, mode string) (bool, string) {
 	today := now.Format("2006-01-02")
 	switch {
-	case force:
+	case mode == RunFull:
 		return true, "full pedido manualmente"
 	case snap == nil:
 		return true, "primeiro backup do job (sem backup anterior para comparar)"
 	case snap.Sig != sig:
 		return true, "as origens ou exclusões do job mudaram"
+	case mode == RunInc:
+		return false, ""
 	case int(now.Weekday()) == fullWeekday && snap.FullDay != today:
 		return true, "dia do backup full"
 	}

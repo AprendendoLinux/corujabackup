@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.33] - Escolher full ou incremental ao executar, e Docker obrigatório
+- **Executar agora com escolha:** nos jobs de arquivos no modo full + incrementais, o botão ▶ pergunta o tipo: **pela regra do job**, **Incremental** (só o que mudou, mesmo no dia do full; vira full sozinho se não houver base válida) ou **Full**. Substitui o botão separado "Executar backup full agora". Nos outros jobs, o ▶ continua executando direto.
+- **Full manual não conta como semana nova:** o full pedido à mão ganha o nome `<job>-AAAAMMDD-HHMMSS-manual.tar.gz`. Para a restauração ele é um full como outro qualquer (os incrementais seguintes partem dele); para a retenção ele entra na semana do full agendado, então "manter N semanas" continua valendo N semanas de calendário. A semana sai inteira, sem cortar nenhuma cadeia. Vale na pasta local, nos storages e nas nuvens.
+- **Acesso ao Docker obrigatório:** todo agente precisa do `docker.sock` montado (- /var/run/docker.sock:/var/run/docker.sock); sem ele, o agente não sobe e o log explica o que falta. Composes, assistente de instalação e documentação foram atualizados (a caixa "vou fazer backup de bancos em contêineres" saiu: o socket vem sempre).
+- **Exige agente 0.0.33** para forçar um incremental (o Server recusa para agentes antigos).
+
 ## [0.0.32] - Server com agente próprio e cinco temas novos
 - **O Server já vem com um agente:** o compose do Server traz o serviço `agent`, o agente da própria máquina do Server, para ela fazer backup **dela mesma** (a pasta de dados do Server e o banco). Ele se **matricula sozinho**: o Server cria o agente `coruja-server` e entrega um token de uso único por uma pasta que só os dois contêineres montam (`/srv/coruja-server/matricula`); o agente o lê, o Server conecta pela rede interna (sem porta publicada) e o arquivo some depois da matrícula. Reiniciar não gera token novo. Variáveis novas: `CORUJA_LOCAL_AGENT`, `CORUJA_LOCAL_AGENT_NAME` e `CORUJA_LOCAL_AGENT_TOKEN_FILE` (Server) e `CORUJA_TOKEN_FILE` (agente). Passo a passo em docs/INSTALACAO.md.
 - **Tema Ônix (preto):** preto profundo, monocromático (botões e destaques em branco) com detalhes dourados e tela de entrada própria. É sempre escuro: o modo claro não se aplica (Aparência avisa).

@@ -65,7 +65,8 @@ A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessõe
 | Backup "Perdido" | agente parado/offline no horário | veja o log do agente; o agente recupera horários perdidos em até 6 h |
 | "o envio para a nuvem falhou" | token revogado, cota cheia, rede | página Nuvem (Testar conexão); depois **Reenviar** no detalhe da execução |
 | Nuvem em "Erro" | refresh token revogado/expirado | Nuvem > Reautorizar |
-| Dump de banco falha no modo contêiner | `docker.sock` não montado ou contêiner fora da lista permitida | monte o socket; revise `CORUJA_ALLOWED_CONTAINERS` |
+| O agente não sobe: "o agente precisa de acesso ao Docker" | `docker.sock` não montado (obrigatório desde a 0.0.33) | acrescente `- /var/run/docker.sock:/var/run/docker.sock` na stack do agente |
+| Dump de banco falha no modo contêiner | contêiner fora da lista permitida | revise `CORUJA_ALLOWED_CONTAINERS` |
 | E-mail não sai | SMTP/segurança/porta | Notificações > Enviar teste mostra o erro exato; histórico de envios traz as tentativas |
 | Log ao vivo não aparece atrás de proxy | buffering do proxy | `proxy_buffering off` (veja a instalação) |
 | Server não inicia: "banco ... MAIS NOVA" | binário mais antigo que o banco | use a versão correta ou restaure o dump |

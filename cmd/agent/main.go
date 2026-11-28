@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/agentcore"
+	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
 	"github.com/AprendendoLinux/corujabackup/internal/version"
 )
 
@@ -38,6 +39,12 @@ func main() {
 	defer stop()
 	if os.Getenv("CORUJA_SERVER") != "" {
 		log.Warn("CORUJA_SERVER é ignorada: desde a versão 0.0.17 é o Server que conecta no agente (pode remover da stack)")
+	}
+
+	// O acesso ao Docker é obrigatório: bancos em contêiner, teste de restauração e o próprio agente dependem dele.
+	if err := checkDocker(os.Getenv("CORUJA_DOCKER_SOCKET")); err != nil {
+		log.Error(err.Error())
+		os.Exit(2)
 	}
 
 	stPath := filepath.Join(*dataDir, "agent.json")
@@ -117,4 +124,16 @@ func waitTokenFile(ctx context.Context, log *slog.Logger, path string) string {
 		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// checkDocker exige o socket do Docker montado no agente (- /var/run/docker.sock:/var/run/docker.sock).
+func checkDocker(sock string) error {
+	if sock == "" {
+		sock = dockerapi.DefaultSocket
+	}
+	st, err := os.Stat(sock)
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("o agente precisa de acesso ao Docker: monte o socket na stack (volumes: - /var/run/docker.sock:/var/run/docker.sock) e suba de novo (procurado em %s)", sock)
+	}
+	return nil
 }

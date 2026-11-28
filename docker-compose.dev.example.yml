@@ -33,6 +33,7 @@ services:
       - /:/host:ro
       - /:/host-rw
       - /srv/coruja-dev/backups:/backups
+      - /var/run/docker.sock:/var/run/docker.sock   # obrigatório
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]

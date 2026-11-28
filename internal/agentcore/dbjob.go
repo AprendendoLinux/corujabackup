@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/dbdump"
 	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
 	"github.com/AprendendoLinux/corujabackup/internal/mikrotik"
@@ -107,7 +108,7 @@ func packWork(ctx context.Context, work, dest, prefix string, loc *time.Location
 	if local {
 		out = &localOut{dest: dest}
 	}
-	arcName, w, err := out.begin(prefix, loc, now, false)
+	arcName, w, err := out.begin(prefix, loc, now, bkname.KindFull)
 	if err != nil {
 		return res, err
 	}

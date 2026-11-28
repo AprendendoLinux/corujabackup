@@ -71,3 +71,47 @@ func TestCadeiasERetencao(t *testing.T) {
 		t.Fatalf("um full basta sozinho: %v", got)
 	}
 }
+
+// Full manual (-manual): para a restauração abre uma cadeia; para a retenção entra na semana do full agendado anterior,
+// e a semana só sai inteira (nenhum incremental fica sem o seu full).
+func TestFullManual(t *testing.T) {
+	when := time.Date(2026, 11, 25, 15, 0, 0, 0, time.UTC)
+	if n := NameKind("web", when, KindManual); n != "web-20261125-150000-manual.tar.gz" || !Any.MatchString(n) {
+		t.Fatalf("nome: %s", n)
+	}
+	if s, k, ok := ParseKind("web-20261125-150000-manual.tar.gz", "web"); !ok || k != KindManual || s != "20261125-150000" {
+		t.Fatalf("parse: %s %s %v", s, k, ok)
+	}
+	if _, inc, _ := Parse("web-20261125-150000-manual.tar.gz", "web"); inc {
+		t.Fatal("full manual não é incremental")
+	}
+	if IsDir("web-20261125-150000-manual.tar.gz") || !IsDir("web-20261125-150000") {
+		t.Fatal("IsDir")
+	}
+	fs := files(
+		"web-20261122-030000.tar.gz", "web-20261123-030000-inc.tar.gz", // semana 1: full de domingo
+		"web-20261125-150000-manual.tar.gz", "web-20261126-030000-inc.tar.gz", // full manual na quarta + incremental
+		"web-20261129-030000.tar.gz", "web-20261130-030000-inc.tar.gz", // semana 2
+		"web-20261206-030000.tar.gz", // semana 3
+	)
+	// restauração: o incremental de quinta depende só do full manual
+	if c := ChainUpTo(fs, "web", "web-20261126-030000-inc.tar.gz"); strings.Join(c, ",") != "web-20261125-150000-manual.tar.gz,web-20261126-030000-inc.tar.gz" {
+		t.Fatalf("cadeia de restauração: %v", c)
+	}
+	if n := len(Chains(fs, "web")); n != 4 {
+		t.Fatalf("cadeias de restauração: %d", n)
+	}
+	// retenção (manter 2 semanas): a semana 1 sai inteira, com o full manual e o incremental dele
+	del := names(Retention(fs, "web", 2, 0, time.Time{}))
+	if del != "web-20261126-030000-inc.tar.gz,web-20261125-150000-manual.tar.gz,web-20261123-030000-inc.tar.gz,web-20261122-030000.tar.gz" {
+		t.Fatalf("retenção: %s", del)
+	}
+	// manter 3 semanas: nada sai (o full manual não conta como semana)
+	if d := Retention(fs, "web", 3, 0, time.Time{}); len(d) != 0 {
+		t.Fatalf("o full manual não deveria contar como semana: %v", d)
+	}
+	// um full manual sem nenhum agendado antes abre o grupo
+	if d := Retention(files("web-20261125-150000-manual.tar.gz", "web-20261129-030000.tar.gz"), "web", 1, 0, time.Time{}); names(d) != "web-20261125-150000-manual.tar.gz" {
+		t.Fatalf("manual sozinho: %v", names(d))
+	}
+}

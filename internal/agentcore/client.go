@@ -249,7 +249,15 @@ func session(ctx, base context.Context, log *slog.Logger, st *Credentials, core 
 			case m.GetSyncJobs() != nil:
 				core.SyncJobs(m.GetSyncJobs().Jobs)
 			case m.GetRunNow() != nil:
-				core.EnqueueRun(m.GetRunNow().JobId, m.GetRunNow().RunUid, "manual", time.Time{}, m.GetRunNow().ForceFull)
+				rn := m.GetRunNow()
+				mode := RunByRule
+				switch {
+				case rn.ForceFull:
+					mode = RunFull
+				case rn.ForceIncremental:
+					mode = RunInc
+				}
+				core.EnqueueRun(rn.JobId, rn.RunUid, "manual", time.Time{}, mode)
 			case m.GetCancelRun() != nil:
 				core.Cancel(m.GetCancelRun().RunUid)
 			case m.GetAction() != nil:

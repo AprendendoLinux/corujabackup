@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 /* Temas = conjuntos de variáveis CSS. Novos temas entram só adicionando um bloco [data-theme="..."]. */
+/* O padrão (:root) vem PRIMEIRO: os outros temas têm o mesmo peso e só valem por virem depois. */
+/* Coruja (padrão): preto profundo, monocromático, com detalhes dourados (os olhos da coruja). Sempre escuro. */
+:root, [data-theme="coruja"] {
+  --bg: #000000; --surface: #0f0f11; --text: #f4f4f5; --muted: #a1a1aa; --border: #27272a;
+  --primary: #f4f4f5; --primary-contrast: #000000; --accent: #e3b341; --ok: #4ade80; --danger: #f87171;
+}
 [data-theme="ametista"] {
   --bg: #f6f5fb; --surface: #ffffff; --text: #1e1b2e; --muted: #6b6784; --border: #e3e0f0;
   --primary: #3b2a6b; --primary-contrast: #ffffff; --accent: #f5a524; --ok: #1f9d55; --danger: #d64545;
@@ -50,11 +56,6 @@
 [data-theme="terracota-escuro"] {
   --bg: #18110d; --surface: #241a14; --text: #f6ece4; --muted: #bba293; --border: #3d2d23;
   --primary: #f39461; --primary-contrast: #18110d; --accent: #b6a1ff; --ok: #45cf82; --danger: #ff7272;
-}
-/* Coruja (padrão): preto profundo, monocromático, com detalhes dourados (os olhos da coruja). Sempre escuro. */
-:root, [data-theme="coruja"] {
-  --bg: #000000; --surface: #0f0f11; --text: #f4f4f5; --muted: #a1a1aa; --border: #27272a;
-  --primary: #f4f4f5; --primary-contrast: #000000; --accent: #e3b341; --ok: #4ade80; --danger: #f87171;
 }
 /* Preto e Verde: preto profundo com verde. Sempre escuro. */
 [data-theme="preto-verde"] {

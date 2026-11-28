@@ -1127,8 +1127,12 @@ type JobSpec struct {
 	FullWeekday    int32                  `protobuf:"varint,17,opt,name=full_weekday,json=fullWeekday,proto3" json:"full_weekday,omitempty"`            // incremental: 0 = domingo ... 6 = sábado (no fuso do job)
 	Mikrotik       *MikrotikSpec          `protobuf:"bytes,18,opt,name=mikrotik,proto3" json:"mikrotik,omitempty"`                                      // kind="mikrotik"
 	Format         string                 `protobuf:"bytes,19,opt,name=format,proto3" json:"format,omitempty"`                                          // "tar" (padrão: .tar.gz) | "dir" (pasta com os arquivos abertos; agente 0.0.29+, só fora da nuvem)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Job com várias etapas (kind="group", agente 0.0.34+): os ids das etapas, na ordem. Cada etapa é um job próprio (sem agenda:
+	// enabled=false), executado em sequência quando o principal dispara.
+	Steps         []int64 `protobuf:"varint,20,rep,packed,name=steps,proto3" json:"steps,omitempty"`
+	StepLabel     string  `protobuf:"bytes,21,opt,name=step_label,json=stepLabel,proto3" json:"step_label,omitempty"` // etapa: o nome dela dentro do job principal
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JobSpec) Reset() {
@@ -1290,6 +1294,20 @@ func (x *JobSpec) GetMikrotik() *MikrotikSpec {
 func (x *JobSpec) GetFormat() string {
 	if x != nil {
 		return x.Format
+	}
+	return ""
+}
+
+func (x *JobSpec) GetSteps() []int64 {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+func (x *JobSpec) GetStepLabel() string {
+	if x != nil {
+		return x.StepLabel
 	}
 	return ""
 }
@@ -1794,6 +1812,7 @@ type RunReport struct {
 	CloudHash       string                 `protobuf:"bytes,21,opt,name=cloud_hash,json=cloudHash,proto3" json:"cloud_hash,omitempty"`
 	CloudVerifiedBy string                 `protobuf:"bytes,22,opt,name=cloud_verified_by,json=cloudVerifiedBy,proto3" json:"cloud_verified_by,omitempty"`
 	BackupKind      string                 `protobuf:"bytes,23,opt,name=backup_kind,json=backupKind,proto3" json:"backup_kind,omitempty"` // "full" | "incremental"
+	GroupUid        string                 `protobuf:"bytes,24,opt,name=group_uid,json=groupUid,proto3" json:"group_uid,omitempty"`       // etapa de um job com várias etapas: run_uid da execução do principal
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1985,6 +2004,13 @@ func (x *RunReport) GetCloudVerifiedBy() string {
 func (x *RunReport) GetBackupKind() string {
 	if x != nil {
 		return x.BackupKind
+	}
+	return ""
+}
+
+func (x *RunReport) GetGroupUid() string {
+	if x != nil {
+		return x.GroupUid
 	}
 	return ""
 }
@@ -3043,7 +3069,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x03Ack\x12\x17\n" +
 	"\aunix_ms\x18\x01 \x01(\x03R\x06unixMs\"!\n" +
 	"\aRevoked\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xbd\x04\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf2\x04\n" +
 	"\aJobSpec\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x03R\x05jobId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3066,7 +3092,10 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"backupMode\x12!\n" +
 	"\ffull_weekday\x18\x11 \x01(\x05R\vfullWeekday\x123\n" +
 	"\bmikrotik\x18\x12 \x01(\v2\x17.coruja.v1.MikrotikSpecR\bmikrotik\x12\x16\n" +
-	"\x06format\x18\x13 \x01(\tR\x06format\"\xa6\x02\n" +
+	"\x06format\x18\x13 \x01(\tR\x06format\x12\x14\n" +
+	"\x05steps\x18\x14 \x03(\x03R\x05steps\x12\x1d\n" +
+	"\n" +
+	"step_label\x18\x15 \x01(\tR\tstepLabel\"\xa6\x02\n" +
 	"\fMikrotikSpec\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x12\n" +
@@ -3103,7 +3132,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x03seq\x18\x01 \x01(\x05R\x03seq\x12\x17\n" +
 	"\aunix_ms\x18\x02 \x01(\x03R\x06unixMs\x12\x14\n" +
 	"\x05level\x18\x03 \x01(\tR\x05level\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"\x96\x06\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\"\xb3\x06\n" +
 	"\tRunReport\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\x03R\x05jobId\x120\n" +
@@ -3135,7 +3164,8 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"cloud_hash\x18\x15 \x01(\tR\tcloudHash\x12*\n" +
 	"\x11cloud_verified_by\x18\x16 \x01(\tR\x0fcloudVerifiedBy\x12\x1f\n" +
 	"\vbackup_kind\x18\x17 \x01(\tR\n" +
-	"backupKind\"0\n" +
+	"backupKind\x12\x1b\n" +
+	"\tgroup_uid\x18\x18 \x01(\tR\bgroupUid\"0\n" +
 	"\x05State\x12\v\n" +
 	"\aSTARTED\x10\x00\x12\f\n" +
 	"\bPROGRESS\x10\x01\x12\f\n" +

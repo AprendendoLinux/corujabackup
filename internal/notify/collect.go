@@ -139,6 +139,7 @@ func Collect(ctx context.Context, st *store.Store, brand report.Brand, now time.
 	if err != nil {
 		return nil, err
 	}
+	jobs = store.TopLevel(jobs)
 	last, _ := st.LastRuns(ctx)
 	agents, _ := st.ListAgents(ctx)
 	clouds, _ := st.ListClouds(ctx)

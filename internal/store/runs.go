@@ -37,6 +37,8 @@ type Run struct {
 	BackupKind      string `json:"backup_kind"` // full | incremental
 	// CancelRequested: alguém pediu para cancelar e o agente ainda está interrompendo (só faz sentido enquanto roda)
 	CancelRequested bool `json:"cancel_requested"`
+	// GroupUID: execução de uma etapa, parte da execução do job principal com esse uid
+	GroupUID string `json:"group_uid,omitempty"`
 }
 
 type RunLog struct {
@@ -48,7 +50,7 @@ type RunLog struct {
 
 const runSelect = `SELECT r.id, r.uid, r.job_id, j.name, r.agent_id, a.name, r.trigger_kind, r.scheduled_for, r.status, r.started_at, r.finished_at,
   r.bytes_source, r.bytes_output, r.files, r.sha256, r.output_name, COALESCE(r.error,''), r.created_at,
-  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL
+  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,'')
   FROM runs r JOIN jobs j ON j.id=r.job_id JOIN agents a ON a.id=r.agent_id `
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
@@ -56,7 +58,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var sf, st, fi sql.NullTime
 	if err := r.Scan(&x.ID, &x.UID, &x.JobID, &x.JobName, &x.AgentID, &x.AgentName, &x.Trigger, &sf, &x.Status, &st, &fi,
 		&x.BytesSource, &x.BytesOutput, &x.Files, &x.SHA256, &x.OutputName, &x.Error, &x.CreatedAt,
-		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested); err != nil {
+		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -114,6 +116,7 @@ type Report struct {
 	CloudHash       string
 	CloudVerifiedBy string
 	BackupKind      string
+	GroupUID        string // etapa de um job com várias etapas: uid da execução do principal
 }
 
 // ApplyReport grava (de forma idempotente) o que o agente informou. Nunca tira uma execução do estado final.
@@ -162,7 +165,7 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 			if trig != "manual" {
 				trig = "schedule"
 			}
-			res, err := tx.ExecContext(ctx, "INSERT INTO runs (uid, job_id, agent_id, trigger_kind, scheduled_for, status) VALUES (?,?,?,?,?, 'queued')", r.UID, r.JobID, r.AgentID, trig, sched)
+			res, err := tx.ExecContext(ctx, "INSERT INTO runs (uid, job_id, agent_id, trigger_kind, scheduled_for, status, group_uid) VALUES (?,?,?,?,?, 'queued', ?)", r.UID, r.JobID, r.AgentID, trig, sched, nullStr(r.GroupUID))
 			if err != nil {
 				if isDup(err) { // outra execução do mesmo horário já existe: ignora o duplicado
 					return false, 0, nil
@@ -303,6 +306,8 @@ func (s *Store) ListRunsBetween(ctx context.Context, jobID int64, status string,
 	if jobID > 0 {
 		q += " AND r.job_id=?"
 		args = append(args, jobID)
+	} else {
+		q += " AND r.group_uid IS NULL" // as etapas aparecem dentro da execução do job principal
 	}
 	if status != "" {
 		q += " AND r.status=?"
@@ -350,7 +355,7 @@ type RunStats struct {
 
 func (s *Store) StatsSince(ctx context.Context, since time.Time) (RunStats, error) {
 	var st RunStats
-	rows, err := s.DB.QueryContext(ctx, "SELECT status, COUNT(*) FROM runs WHERE created_at >= ? GROUP BY status", since.UTC())
+	rows, err := s.DB.QueryContext(ctx, "SELECT status, COUNT(*) FROM runs WHERE created_at >= ? AND group_uid IS NULL GROUP BY status", since.UTC())
 	if err != nil {
 		return st, err
 	}
@@ -494,4 +499,22 @@ func (s *Store) ApplyActionLog(ctx context.Context, agentID int64, a ActionResul
 func (s *Store) RequestCancel(ctx context.Context, id int64) error {
 	_, err := s.DB.ExecContext(ctx, "UPDATE runs SET cancel_requested_at=COALESCE(cancel_requested_at, UTC_TIMESTAMP(3)) WHERE id=? AND status IN ('queued','running')", id)
 	return err
+}
+
+// RunsOfGroup devolve as execuções das etapas de uma execução de job com várias etapas, na ordem das etapas.
+func (s *Store) RunsOfGroup(ctx context.Context, groupUID string) ([]Run, error) {
+	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE r.group_uid=? ORDER BY j.step_pos, r.id", groupUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Run{}
+	for rows.Next() {
+		x, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *x)
+	}
+	return out, rows.Err()
 }

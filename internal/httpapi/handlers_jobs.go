@@ -52,6 +52,8 @@ type jobIn struct {
 	Kind     *string `json:"kind"`
 	DB       *dbIn   `json:"db"`
 	Mikrotik *mtIn   `json:"mikrotik"`
+	// Steps: etapas de um job com várias etapas (kind "group"); a lista inteira substitui a anterior
+	Steps *[]stepIn `json:"steps"`
 }
 
 type dbIn struct {
@@ -228,7 +230,12 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 	if _, err := sched.Parse(j.Cron, j.Timezone); err != nil {
 		return err.Error()
 	}
-	if j.Kind == "mikrotik" {
+	if j.Kind == kindGroup {
+		if a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, groupAgent) {
+			return "o agente " + a.Name + " (versão " + a.AgentVersion + ") não executa jobs com várias etapas: atualize-o para a versão 0.0.34 ou mais nova"
+		}
+		j.Paths, j.Excludes, j.Format = []string{}, []string{}, "tar" // a origem está nas etapas
+	} else if j.Kind == "mikrotik" {
 		if msg := s.applyMikrotik(j, in.Mikrotik, a.AgentVersion, a.Name); msg != "" {
 			return msg
 		}
@@ -483,11 +490,21 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 	}
 	j := &store.Job{Enabled: true, Keep: 7, Timezone: "America/Sao_Paulo", Cron: "10 0 * * *", Kind: "files"}
 	if in.Kind != nil {
-		if *in.Kind != "files" && *in.Kind != "database" && *in.Kind != "mikrotik" {
-			writeErr(w, 400, "tipo de job inválido (files, database ou mikrotik)")
+		if *in.Kind != "files" && *in.Kind != "database" && *in.Kind != "mikrotik" && *in.Kind != kindGroup {
+			writeErr(w, 400, "tipo de job inválido (files, database, mikrotik ou group)")
 			return
 		}
 		j.Kind = *in.Kind
+	}
+	if j.Kind == kindGroup {
+		id, code, msg := s.saveGroup(r.Context(), j, in, true)
+		if msg != "" {
+			writeErr(w, code, msg)
+			return
+		}
+		s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.created", j.Name+" (várias etapas)", s.clientIP(r))
+		writeJSON(w, 201, map[string]int64{"id": id})
+		return
 	}
 	if msg := s.applyJobIn(r.Context(), j, in); msg != "" {
 		writeErr(w, 400, msg)
@@ -525,6 +542,19 @@ func (s *Server) updateJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, "o tipo do job não pode ser alterado (crie outro job)")
 		return
 	}
+	if j.ParentID != nil {
+		writeErr(w, 400, "esta é uma etapa de um job com várias etapas: edite o job principal")
+		return
+	}
+	if j.Kind == kindGroup {
+		if _, code, msg := s.saveGroup(r.Context(), j, in, false); msg != "" {
+			writeErr(w, code, msg)
+			return
+		}
+		s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.updated", j.Name, s.clientIP(r))
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	oldAgent := j.AgentID
 	if msg := s.applyJobIn(r.Context(), j, in); msg != "" {
 		writeErr(w, 400, msg)
@@ -557,7 +587,11 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 404, "job não encontrado")
 		return
 	}
-	_ = s.Store.DeleteJob(r.Context(), id)
+	if j.ParentID != nil {
+		writeErr(w, 400, "esta é uma etapa de um job com várias etapas: remova-a editando o job principal")
+		return
+	}
+	_ = s.Store.DeleteJob(r.Context(), id) // num job com várias etapas, as etapas saem junto (chave estrangeira em cascata)
 	s.pushAgent(r.Context(), j.AgentID)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.deleted", j.Name, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -589,7 +623,11 @@ func (s *Server) runJobNow(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, "tipo de execução inválido (full ou incremental)")
 		return
 	}
-	if mode != "" && (j.Kind != "files" && j.Kind != "" || j.BackupMode != "incremental") {
+	if j.ParentID != nil {
+		writeErr(w, 400, "esta é uma etapa de um job com várias etapas: execute o job principal")
+		return
+	}
+	if mode != "" && (j.Kind != "files" && j.Kind != "" && j.Kind != kindGroup || j.BackupMode != "incremental") {
 		writeErr(w, 400, "só jobs de arquivos no modo full + incrementais escolhem o tipo da execução")
 		return
 	}
@@ -685,7 +723,17 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"run": run, "logs": logs, "job": info})
+	out := map[string]any{"run": run, "logs": logs, "job": info}
+	if info["kind"] == kindGroup { // job com várias etapas: o resultado de cada uma
+		steps, _ := s.Store.RunsOfGroup(r.Context(), run.UID)
+		out["steps"] = steps
+	}
+	if run.GroupUID != "" { // etapa: a execução do job principal
+		if g, err := s.Store.RunByUID(r.Context(), run.GroupUID); err == nil {
+			out["group_run_id"] = g.ID
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
@@ -719,6 +767,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		return
 	}
 	jobs, _ := s.Store.ListJobs(r.Context())
+	jobs = store.TopLevel(jobs)
 	writeJSON(w, 200, map[string]any{"last_24h": map[string]int{"ok": st.OK, "warning": st.Warning, "failed": st.Failed, "missed": st.Missed, "running": st.Running}, "jobs": len(jobs)})
 }
 

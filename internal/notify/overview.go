@@ -74,6 +74,7 @@ func BuildOverviewRange(ctx context.Context, st *store.Store, now time.Time, loc
 	if err != nil {
 		return nil, err
 	}
+	jobs = store.TopLevel(jobs)
 	agents, _ := st.ListAgents(ctx)
 	clouds, _ := st.ListClouds(ctx)
 	last, _ := st.LastRuns(ctx)

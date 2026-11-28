@@ -122,6 +122,10 @@ message JobSpec {
   int32 full_weekday = 17;         // incremental: 0 = domingo ... 6 = sábado (no fuso do job)
   MikrotikSpec mikrotik = 18;      // kind="mikrotik"
   string format = 19;              // "tar" (padrão: .tar.gz) | "dir" (pasta com os arquivos abertos; agente 0.0.29+, só fora da nuvem)
+  // Job com várias etapas (kind="group", agente 0.0.34+): os ids das etapas, na ordem. Cada etapa é um job próprio (sem agenda:
+  // enabled=false), executado em sequência quando o principal dispara.
+  repeated int64 steps = 20;
+  string step_label = 21;          // etapa: o nome dela dentro do job principal
 }
 
 // MikrotikSpec: roteador MikroTik acessado pelo agente via SSH (credenciais só pelo canal TLS; no agente, arquivo 600).
@@ -186,6 +190,7 @@ message RunReport {
   string cloud_hash = 21;
   string cloud_verified_by = 22;
   string backup_kind = 23;         // "full" | "incremental"
+  string group_uid = 24;           // etapa de um job com várias etapas: run_uid da execução do principal
 }
 
 // ---- Fase 3: envio para a nuvem ------------------------------------------------------------------------------------

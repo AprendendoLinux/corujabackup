@@ -44,7 +44,7 @@ services:
     network_mode: none
     restart: "no"
     cap_drop: [ALL]
-    cap_add: [CHOWN]
+    cap_add: [CHOWN, DAC_READ_SEARCH]   # DAC_READ_SEARCH: entrar nas pastas 700 que o Server cria (secrets, tls) nas próximas subidas
     security_opt: ["no-new-privileges:true"]
 
   server:

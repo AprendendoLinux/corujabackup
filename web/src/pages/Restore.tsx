@@ -31,7 +31,7 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [runId, setRunId] = useState(0)
   const [err, setErr] = useState('')
-  useEffect(() => { api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => { setJobs(r.jobs); if (!jobParam) { const f = r.jobs.find((j) => j.kind !== 'mikrotik'); if (f) setJobId(f.id) } }).catch((x) => setErr((x as ApiError).message)) }, [jobParam])
+  useEffect(() => { api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => { setJobs(r.jobs); if (!jobParam) { const f = r.jobs.find((j) => j.kind !== 'mikrotik' && j.kind !== 'group'); if (f) setJobId(f.id) } }).catch((x) => setErr((x as ApiError).message)) }, [jobParam])
   useEffect(() => {
     setRuns(null); setRunId(0)
     if (!jobId) return
@@ -63,7 +63,7 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
       <div className="flex flex-wrap items-center gap-3">
         <select aria-label="Job" className={sel} value={jobId} onChange={(e) => setJobId(Number(e.target.value))}>
           <option value={0}>Escolha um job…</option>
-          {jobs.map((j) => <option key={j.id} value={j.id} disabled={j.kind === 'mikrotik'}>{j.name}{j.kind === 'database' ? ' (banco de dados)' : j.kind === 'mikrotik' ? ' (MikroTik: use o Histórico)' : ''}</option>)}
+          {jobs.filter((j) => j.kind !== 'group').map((j) => <option key={j.id} value={j.id} disabled={j.kind === 'mikrotik'}>{j.name}{j.kind === 'database' ? ' (banco de dados)' : j.kind === 'mikrotik' ? ' (MikroTik: use o Histórico)' : ''}</option>)}
         </select>
         {job && <span className="text-sm text-muted">{job.agent_name} · {job.kind === 'database' ? 'banco de dados' : job.backup_mode === 'incremental' ? 'full + incrementais' : 'completo a cada execução'}</span>}
       </div>

@@ -53,6 +53,7 @@ type runReq struct {
 	trigger      string
 	scheduledFor time.Time
 	mode         string // execução manual: RunByRule, RunFull ou RunInc
+	groupUID     string // etapa de um job com várias etapas: uid da execução do principal
 }
 
 // Core é o "cérebro" do agente: agenda, executa um backup por vez e relata ao Server (quando conectado).
@@ -195,7 +196,7 @@ func (c *Core) Tick() {
 	var due []runReq
 	changed := false
 	for id, spec := range c.jobs {
-		if !spec.Enabled || (spec.Kind != "files" && spec.Kind != "database" && spec.Kind != "mikrotik") {
+		if !spec.Enabled || (spec.Kind != "files" && spec.Kind != "database" && spec.Kind != "mikrotik" && spec.Kind != KindGroup) {
 			continue
 		}
 		sc, err := sched.Parse(spec.Cron, spec.Timezone)
@@ -323,14 +324,19 @@ func (c *Core) Run(ctx context.Context) {
 	for {
 		select {
 		case r := <-c.queue:
-			c.execute(ctx, r)
+			if r.spec.Kind == KindGroup {
+				c.executeGroup(ctx, r)
+			} else {
+				c.execute(ctx, r)
+			}
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func (c *Core) execute(parent context.Context, r runReq) {
+// execute roda um job (ou uma etapa) e entrega o relatório final; devolve esse relatório (nil se o agente está encerrando).
+func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	ctx, cancel := context.WithCancel(parent)
 	c.mu.Lock()
 	c.running[r.uid] = cancel
@@ -375,7 +381,7 @@ func (c *Core) execute(parent context.Context, r runReq) {
 	flushDone := make(chan struct{})
 	flushCtx, stopFlush := context.WithCancel(ctx)
 	defer stopFlush()
-	base := &pb.RunReport{RunUid: r.uid, JobId: r.spec.JobId, Trigger: r.trigger, ScheduledForMs: ms(r.scheduledFor), StartedMs: ms(started), JobVersion: r.spec.Version}
+	base := &pb.RunReport{RunUid: r.uid, JobId: r.spec.JobId, Trigger: r.trigger, ScheduledForMs: ms(r.scheduledFor), StartedMs: ms(started), JobVersion: r.spec.Version, GroupUid: r.groupUID}
 	start := proto.Clone(base).(*pb.RunReport)
 	start.State = pb.RunReport_STARTED
 	c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: start}})
@@ -517,7 +523,7 @@ func (c *Core) execute(parent context.Context, r runReq) {
 		fin.Status, fin.Error = "canceled", "cancelado pelo usuário"
 		logf("warn", "backup cancelado")
 	case (err != nil || cloudErr != nil) && parent.Err() != nil:
-		return // o agente está encerrando: sem relatório; o próximo início recupera pelo horário (se dentro da janela)
+		return nil // o agente está encerrando: sem relatório; o próximo início recupera pelo horário (se dentro da janela)
 	case err != nil:
 		fin.Status, fin.Error = "failed", err.Error()
 		logf("error", "falhou: %v", err)
@@ -562,6 +568,7 @@ func (c *Core) execute(parent context.Context, r runReq) {
 	fin.Logs = logs
 	lmu.Unlock()
 	c.deliver(fin)
+	return fin
 }
 
 // runExec roda o executor informando o andamento da compactação.

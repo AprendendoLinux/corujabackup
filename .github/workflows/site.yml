@@ -1,0 +1,42 @@
+name: Site
+# A cada mudança em site/ na main (ou à mão): publica a imagem do site (coruja.henrique.tec.br, que também faz o retorno do
+# login OAuth) no GitHub Packages, com as tags "latest" e a versão de site/VERSION. Na echelon, a stack usa a "latest" e o
+# watchtower atualiza o contêiner sozinho.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versão e dono (minúsculas)
+        id: v
+        run: |
+          echo "version=$(tr -d ' \n' < site/VERSION)" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Imagem do site
+        uses: docker/build-push-action@v6
+        with:
+          context: site
+          platforms: linux/amd64,linux/arm64
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.title=Coruja Backup · site
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+          tags: |
+            ghcr.io/${{ steps.v.outputs.owner }}/coruja-site:${{ steps.v.outputs.version }}
+            ghcr.io/${{ steps.v.outputs.owner }}/coruja-site:latest

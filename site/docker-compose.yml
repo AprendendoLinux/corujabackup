@@ -1,6 +1,7 @@
 services:
   coruja-site:
-    image: coruja-site:1.3.0
+    image: ghcr.io/aprendendolinux/coruja-site:latest   # publicada pelo fluxo "Site"; o watchtower atualiza sozinho
+    pull_policy: always
     container_name: coruja-site
     restart: always
     read_only: true

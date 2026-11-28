@@ -14,7 +14,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
@@ -23,33 +22,32 @@ import (
 
 type archiveOut interface {
 	// begin escolhe um nome livre (<prefixo>-AAAAMMDD-HHMMSS.tar.gz) e começa a gravar.
-	begin(prefix string, loc *time.Location, now time.Time, inc bool) (name string, w io.Writer, err error)
+	begin(prefix string, loc *time.Location, now time.Time, kind string) (name string, w io.Writer, err error)
 	// commit encerra a gravação, confere o conteúdo e só então publica o arquivo com o nome final.
 	commit(ctx context.Context, sha string, entries int64) error
 	// abort desiste e não deixa nada pela metade.
 	abort()
 }
 
-// archiveName monta o nome do arquivo, avançando o horário enquanto o nome já existir (duas execuções no mesmo segundo
-// não podem sobrescrever uma à outra).
-func archiveName(prefix string, loc *time.Location, now time.Time, inc bool, taken func(string) bool) string {
-	name := ""
+// archiveName monta o nome do arquivo (kind: bkname.KindFull, KindInc ou KindManual), avançando o horário enquanto o
+// carimbo já estiver em uso por qualquer tipo (duas execuções no mesmo segundo não podem sobrescrever uma à outra, e a
+// cadeia é ordenada pelo carimbo).
+func archiveName(prefix string, loc *time.Location, now time.Time, kind string, exists func(string) bool) string {
 	for i := 0; i < 120; i++ {
-		name = bkname.Name(prefix, now.In(loc), inc)
-		if !taken(name) {
-			break
+		t := now.In(loc)
+		taken := false
+		for _, k := range []string{bkname.KindFull, bkname.KindInc, bkname.KindManual} {
+			if exists(bkname.NameKind(prefix, t, k)) {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			return bkname.NameKind(prefix, t, kind)
 		}
 		now = now.Add(time.Second)
 	}
-	return name
-}
-
-// twin é o nome "irmão" (full ↔ incremental) com o mesmo carimbo.
-func twin(name string) string {
-	if strings.HasSuffix(name, bkname.IncSuffix+".tar.gz") {
-		return strings.TrimSuffix(name, bkname.IncSuffix+".tar.gz") + ".tar.gz"
-	}
-	return strings.TrimSuffix(name, ".tar.gz") + bkname.IncSuffix + ".tar.gz"
+	return bkname.NameKind(prefix, now.In(loc), kind)
 }
 
 // ---------------------------------------------------------------- arquivo local
@@ -59,12 +57,10 @@ type localOut struct {
 	f                      *os.File
 }
 
-func (o *localOut) begin(prefix string, loc *time.Location, now time.Time, inc bool) (string, io.Writer, error) {
-	o.name = archiveName(prefix, loc, now, inc, func(n string) bool {
-		// o carimbo não pode repetir nem entre full e incremental (a cadeia é ordenada por ele)
-		_, e1 := os.Lstat(filepath.Join(o.dest, n))
-		_, e2 := os.Lstat(filepath.Join(o.dest, twin(n)))
-		return e1 == nil || e2 == nil
+func (o *localOut) begin(prefix string, loc *time.Location, now time.Time, kind string) (string, io.Writer, error) {
+	o.name = archiveName(prefix, loc, now, kind, func(n string) bool {
+		_, err := os.Lstat(filepath.Join(o.dest, n))
+		return err == nil
 	})
 	o.final, o.tmp = filepath.Join(o.dest, o.name), filepath.Join(o.dest, "."+o.name+".tmp")
 	f, err := os.OpenFile(o.tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
@@ -115,8 +111,8 @@ type directOut struct {
 	result netdest.Result
 }
 
-func (o *directOut) begin(prefix string, loc *time.Location, now time.Time, inc bool) (string, io.Writer, error) {
-	name := archiveName(prefix, loc, now, inc, func(n string) bool { return o.t.Exists(n) || o.t.Exists(twin(n)) })
+func (o *directOut) begin(prefix string, loc *time.Location, now time.Time, kind string) (string, io.Writer, error) {
+	name := archiveName(prefix, loc, now, kind, o.t.Exists)
 	o.u = o.t.Create(name)
 	o.job.Name, o.job.Prefix = name, prefix
 	return name, o.u, nil

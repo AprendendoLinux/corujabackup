@@ -80,7 +80,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	name := ""
 	for i, stamp := 0, now; i < 120; i, stamp = i+1, stamp.Add(time.Second) {
 		name = bkname.DirName(prefix, stamp.In(loc))
-		if !t.ExistsDir(name) && !t.Exists(name+".tar.gz") && !t.Exists(name+bkname.IncSuffix+".tar.gz") {
+		if !t.ExistsDir(name) && !t.Exists(name+".tar.gz") && !t.Exists(name+bkname.IncSuffix+".tar.gz") && !t.Exists(name+bkname.ManualSuffix+".tar.gz") {
 			break
 		}
 	}

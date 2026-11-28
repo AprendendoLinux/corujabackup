@@ -39,7 +39,7 @@ type fakeHub struct {
 	offline bool
 	calls   []string
 	actions []*pb.AgentAction
-	fulls   []bool
+	modes   []string
 	callOut []byte
 	callErr error
 	wakes   int
@@ -48,11 +48,11 @@ type fakeHub struct {
 func (f *fakeHub) Online() map[int64]time.Time     { return map[int64]time.Time{} }
 func (f *fakeHub) Revoke(id int64, _ string)       { f.revoked = append(f.revoked, id) }
 func (f *fakeHub) PushJobs(context.Context, int64) { f.pushes++ }
-func (f *fakeHub) RunNow(_, jobID int64, uid string, full bool) error {
+func (f *fakeHub) RunNow(_, jobID int64, uid, mode string) error {
 	if f.offline {
 		return agentsrv.ErrOffline
 	}
-	f.fulls = append(f.fulls, full)
+	f.modes = append(f.modes, mode)
 	f.runs = append(f.runs, uid)
 	return nil
 }
@@ -1778,8 +1778,18 @@ func TestJobIncremental(t *testing.T) {
 	}
 	adm.mustOK("POST", "/api/jobs/"+itoa(int(jid))+"/run?full=1", nil)
 	adm.mustOK("POST", "/api/jobs/"+itoa(int(jid))+"/run", nil)
-	if f := e.hub.fulls; len(f) != 2 || !f[0] || f[1] {
-		t.Fatalf("full agora: %v", f)
+	e.api.Store.DB.Exec("UPDATE agents SET agent_version='0.0.33' WHERE id=?", ag.ID)
+	adm.mustOK("POST", "/api/jobs/"+itoa(int(jid))+"/run?mode=incremental", nil)
+	adm.mustOK("POST", "/api/jobs/"+itoa(int(jid))+"/run?mode=full", nil)
+	if f := e.hub.modes; strings.Join(f, ",") != "full,,incremental,full" {
+		t.Fatalf("modos pedidos: %q", f)
+	}
+	if code, _ := adm.do("POST", "/api/jobs/"+itoa(int(jid))+"/run?mode=diferencial", nil); code != 400 {
+		t.Fatal("modo inválido deveria dar 400")
+	}
+	j0 := adm.mustOK("POST", "/api/jobs", with(map[string]any{"name": "so-full"}))
+	if code, _ := adm.do("POST", "/api/jobs/"+itoa(int(j0["id"].(float64)))+"/run?mode=incremental", nil); code != 400 {
+		t.Fatal("job só de fulls não escolhe o tipo")
 	}
 
 	// extrair um incremental manda a cadeia (full + incrementais até ele, em ordem) com os SHA-256

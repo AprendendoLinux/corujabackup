@@ -52,7 +52,7 @@ type runReq struct {
 	uid          string
 	trigger      string
 	scheduledFor time.Time
-	forceFull    bool // "executar full agora" num job incremental
+	mode         string // execução manual: RunByRule, RunFull ou RunInc
 }
 
 // Core é o "cérebro" do agente: agenda, executa um backup por vez e relata ao Server (quando conectado).
@@ -227,11 +227,11 @@ func (c *Core) Tick() {
 
 // Enqueue coloca um job na fila (um backup por vez). Manuais usam o run_uid criado pelo Server.
 func (c *Core) Enqueue(jobID int64, uid, trigger string, scheduledFor time.Time) {
-	c.EnqueueRun(jobID, uid, trigger, scheduledFor, false)
+	c.EnqueueRun(jobID, uid, trigger, scheduledFor, RunByRule)
 }
 
-// EnqueueRun é Enqueue com a opção de forçar um backup full num job incremental.
-func (c *Core) EnqueueRun(jobID int64, uid, trigger string, scheduledFor time.Time, forceFull bool) {
+// EnqueueRun é Enqueue escolhendo o tipo num job incremental (RunByRule, RunFull ou RunInc).
+func (c *Core) EnqueueRun(jobID int64, uid, trigger string, scheduledFor time.Time, mode string) {
 	c.mu.Lock()
 	spec := c.jobs[jobID]
 	if spec == nil {
@@ -248,7 +248,7 @@ func (c *Core) EnqueueRun(jobID int64, uid, trigger string, scheduledFor time.Ti
 	c.active[uid] = true
 	c.mu.Unlock()
 	select {
-	case c.queue <- runReq{spec: spec, uid: uid, trigger: trigger, scheduledFor: scheduledFor, forceFull: forceFull}:
+	case c.queue <- runReq{spec: spec, uid: uid, trigger: trigger, scheduledFor: scheduledFor, mode: mode}:
 	default:
 		c.mu.Lock()
 		delete(c.busyJobs, jobID)
@@ -425,8 +425,12 @@ func (c *Core) execute(parent context.Context, r runReq) {
 		prevSnap = c.st.LoadSnapshot(r.spec.JobId)
 		local := started.In(loc)
 		plan = &incPlan{day: local.Format("2006-01-02")}
-		if full, why := needFull(prevSnap, sig, local, int(r.spec.FullWeekday), r.forceFull); full {
+		if r.mode == RunInc {
+			logf("info", "incremental pedido manualmente")
+		}
+		if full, why := needFull(prevSnap, sig, local, int(r.spec.FullWeekday), r.mode); full {
 			logf("info", "backup full: %s", why)
+			plan.manual = r.mode == RunFull
 		} else if isDirBackup(prevSnap.Last) != (r.spec.Format == FormatDir) {
 			logf("info", "backup full: o formato do job mudou (.tar.gz ↔ pasta)")
 		} else {

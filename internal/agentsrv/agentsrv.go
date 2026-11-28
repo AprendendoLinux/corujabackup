@@ -152,8 +152,8 @@ func (s *Server) PushJobs(ctx context.Context, agentID int64) {
 }
 
 // RunNow pede ao agente que execute o job agora (ErrOffline se ele não estiver conectado).
-func (s *Server) RunNow(agentID, jobID int64, runUID string, forceFull bool) error {
-	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_RunNow{RunNow: &pb.RunNow{JobId: jobID, RunUid: runUID, ForceFull: forceFull}}})
+func (s *Server) RunNow(agentID, jobID int64, runUID, mode string) error {
+	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_RunNow{RunNow: &pb.RunNow{JobId: jobID, RunUid: runUID, ForceFull: mode == "full", ForceIncremental: mode == "incremental"}}})
 }
 
 func (s *Server) CancelRun(agentID int64, runUID string) error {

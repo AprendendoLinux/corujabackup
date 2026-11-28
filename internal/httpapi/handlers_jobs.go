@@ -578,13 +578,33 @@ func (s *Server) runJobNow(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 503, "canal dos agentes indisponível")
 		return
 	}
-	full := r.URL.Query().Get("full") == "1" // "executar full agora" num job incremental
+	// num job incremental: mode=full (full agora) ou mode=incremental (incremental mesmo no dia do full); sem mode, pela regra
+	mode := r.URL.Query().Get("mode")
+	if r.URL.Query().Get("full") == "1" {
+		mode = "full"
+	}
+	switch mode {
+	case "", "full", "incremental":
+	default:
+		writeErr(w, 400, "tipo de execução inválido (full ou incremental)")
+		return
+	}
+	if mode != "" && (j.Kind != "files" && j.Kind != "" || j.BackupMode != "incremental") {
+		writeErr(w, 400, "só jobs de arquivos no modo full + incrementais escolhem o tipo da execução")
+		return
+	}
+	if mode == "incremental" {
+		if a, err := s.Store.AgentByID(r.Context(), j.AgentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, [3]int{0, 0, 33}) {
+			writeErr(w, 409, "o agente "+a.Name+" (versão "+a.AgentVersion+") não sabe forçar um incremental: atualize-o para a versão 0.0.33 ou mais nova")
+			return
+		}
+	}
 	uid := auth.NewUUID()
 	if err := s.Store.CreateQueuedRun(r.Context(), uid, j.ID, j.AgentID); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	if err := s.Agents.RunNow(j.AgentID, j.ID, uid, full); err != nil {
+	if err := s.Agents.RunNow(j.AgentID, j.ID, uid, mode); err != nil {
 		_ = s.Store.DeleteQueuedRun(r.Context(), uid)
 		if errors.Is(err, agentsrv.ErrOffline) {
 			writeErr(w, 409, "o agente está offline; não foi possível iniciar o backup agora")
@@ -593,7 +613,11 @@ func (s *Server) runJobNow(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 502, err.Error())
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.run_now", j.Name, s.clientIP(r))
+	what := j.Name
+	if mode != "" {
+		what += " (" + mode + ")"
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.run_now", what, s.clientIP(r))
 	writeJSON(w, 202, map[string]string{"run_uid": uid})
 }
 

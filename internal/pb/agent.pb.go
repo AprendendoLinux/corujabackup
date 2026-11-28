@@ -1541,13 +1541,16 @@ func (x *SyncJobs) GetJobs() []*JobSpec {
 	return nil
 }
 
+// RunNow: execução pedida na interface. Num job incremental: force_full = full agora (nome -manual, entra na semana do
+// full agendado para a retenção); force_incremental = incremental mesmo no dia do full (agente 0.0.33+). Nenhum = pela regra.
 type RunNow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	JobId         int64                  `protobuf:"varint,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
-	RunUid        string                 `protobuf:"bytes,2,opt,name=run_uid,json=runUid,proto3" json:"run_uid,omitempty"`
-	ForceFull     bool                   `protobuf:"varint,3,opt,name=force_full,json=forceFull,proto3" json:"force_full,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	JobId            int64                  `protobuf:"varint,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	RunUid           string                 `protobuf:"bytes,2,opt,name=run_uid,json=runUid,proto3" json:"run_uid,omitempty"`
+	ForceFull        bool                   `protobuf:"varint,3,opt,name=force_full,json=forceFull,proto3" json:"force_full,omitempty"`
+	ForceIncremental bool                   `protobuf:"varint,4,opt,name=force_incremental,json=forceIncremental,proto3" json:"force_incremental,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RunNow) Reset() {
@@ -1597,6 +1600,13 @@ func (x *RunNow) GetRunUid() string {
 func (x *RunNow) GetForceFull() bool {
 	if x != nil {
 		return x.ForceFull
+	}
+	return false
+}
+
+func (x *RunNow) GetForceIncremental() bool {
+	if x != nil {
+		return x.ForceIncremental
 	}
 	return false
 }
@@ -3078,12 +3088,13 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\tkeep_days\x18\x05 \x01(\x05R\bkeepDays\x12\x16\n" +
 	"\x06direct\x18\x06 \x01(\bR\x06direct\"2\n" +
 	"\bSyncJobs\x12&\n" +
-	"\x04jobs\x18\x01 \x03(\v2\x12.coruja.v1.JobSpecR\x04jobs\"W\n" +
+	"\x04jobs\x18\x01 \x03(\v2\x12.coruja.v1.JobSpecR\x04jobs\"\x84\x01\n" +
 	"\x06RunNow\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x03R\x05jobId\x12\x17\n" +
 	"\arun_uid\x18\x02 \x01(\tR\x06runUid\x12\x1d\n" +
 	"\n" +
-	"force_full\x18\x03 \x01(\bR\tforceFull\"$\n" +
+	"force_full\x18\x03 \x01(\bR\tforceFull\x12+\n" +
+	"\x11force_incremental\x18\x04 \x01(\bR\x10forceIncremental\"$\n" +
 	"\tCancelRun\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\"$\n" +
 	"\tReportAck\x12\x17\n" +

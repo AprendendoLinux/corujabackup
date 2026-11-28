@@ -194,20 +194,25 @@ func TestNeedFull(t *testing.T) {
 		sig  string
 		now  time.Time
 		wd   int
-		frc  bool
+		mode string
 		want bool
 	}{
-		{"sem retrato", nil, "s", seg, 0, false, true},
-		{"incremental na segunda", snap, "s", seg, 0, false, false},
-		{"full já feito no domingo", snap, "s", dom.Add(5 * time.Hour), 0, false, false},
-		{"origens mudaram", snap, "outra", seg, 0, false, true},
-		{"manual", snap, "s", seg, 0, true, true},
-		{"domingo seguinte", snap, "s", dom.AddDate(0, 0, 7), 0, false, true},
-		{"full de domingo perdido: segunda da outra semana", snap, "s", dom.AddDate(0, 0, 8), 0, false, true},
-		{"dia do full é segunda", snap, "s", seg, 1, false, true},
+		{"sem retrato", nil, "s", seg, 0, RunByRule, true},
+		{"incremental na segunda", snap, "s", seg, 0, RunByRule, false},
+		{"full já feito no domingo", snap, "s", dom.Add(5 * time.Hour), 0, RunByRule, false},
+		{"origens mudaram", snap, "outra", seg, 0, RunByRule, true},
+		{"full manual", snap, "s", seg, 0, RunFull, true},
+		{"domingo seguinte", snap, "s", dom.AddDate(0, 0, 7), 0, RunByRule, true},
+		{"full de domingo perdido: segunda da outra semana", snap, "s", dom.AddDate(0, 0, 8), 0, RunByRule, true},
+		{"dia do full é segunda", snap, "s", seg, 1, RunByRule, true},
+		// incremental pedido à mão: vale mesmo no dia do full ou com o full atrasado, mas não sem base válida
+		{"incremental manual no dia do full", snap, "s", dom.AddDate(0, 0, 7), 0, RunInc, false},
+		{"incremental manual com full atrasado", snap, "s", dom.AddDate(0, 0, 8), 0, RunInc, false},
+		{"incremental manual sem retrato vira full", nil, "s", seg, 0, RunInc, true},
+		{"incremental manual com origens mudadas vira full", snap, "outra", seg, 0, RunInc, true},
 	}
 	for _, c := range cases {
-		if got, why := needFull(c.snap, c.sig, c.now, c.wd, c.frc); got != c.want {
+		if got, why := needFull(c.snap, c.sig, c.now, c.wd, c.mode); got != c.want {
 			t.Errorf("%s: %v (%s)", c.name, got, why)
 		}
 	}
@@ -235,5 +240,26 @@ func TestRetratoGravaELe(t *testing.T) {
 	st.DropSnapshot(7)
 	if st.LoadSnapshot(7) != nil {
 		t.Fatal("apagado")
+	}
+}
+
+// Full pedido à mão: nome -manual (para a retenção ele entra na semana do full agendado); o incremental seguinte parte dele.
+func TestFullManualNome(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "srv", "a.txt"), "a")
+	job := FilesJob{Name: "Man", Paths: []string{"/srv"}, Subdir: "man", Keep: 10}
+	t0 := time.Date(2026, 11, 25, 15, 0, 0, 0, time.UTC)
+	j := job
+	j.inc = &incPlan{manual: true}
+	r1, err := RunFiles(context.Background(), j, root, bk, time.UTC, t0, discard())
+	if err != nil || r1.OutputName != "man-20261125-150000-manual.tar.gz" || r1.Kind != ModeFull {
+		t.Fatalf("full manual: %v %s %s", err, r1.OutputName, r1.Kind)
+	}
+	time.Sleep(10 * time.Millisecond)
+	write(t, filepath.Join(root, "srv", "b.txt"), "b")
+	j.inc = &incPlan{base: r1.Snapshot}
+	r2, err := RunFiles(context.Background(), j, root, bk, time.UTC, t0.Add(time.Hour), discard())
+	if err != nil || r2.OutputName != "man-20261125-160000-inc.tar.gz" || r2.Snapshot.Chain != r1.OutputName {
+		t.Fatalf("incremental depois do manual: %v %s chain=%s", err, r2.OutputName, r2.Snapshot.Chain)
 	}
 }

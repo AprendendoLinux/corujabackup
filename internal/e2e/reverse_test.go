@@ -107,6 +107,8 @@ func TestConexaoInvertidaImpostorEReinicio(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "matrícula", func() bool { return agentNamed(st, "srv-inv") != nil })
+	// o Server registra a matrícula um instante antes de o agente gravar a credencial
+	waitFor(t, "credencial do agente", func() bool { _, err := agentcore.LoadCredentials(statePath); return err == nil })
 	a := agentNamed(st, "srv-inv")
 	cr, err := agentcore.LoadCredentials(statePath)
 	if err != nil || cr.AgentID != a.ID || cr.Server != "" {

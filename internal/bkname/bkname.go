@@ -15,10 +15,22 @@ import (
 // IncSuffix marca um backup incremental no nome.
 const IncSuffix = "-inc"
 
-// Any reconhece qualquer nome de backup (de qualquer job): um .tar.gz ou uma pasta (backup em pasta, sem extensão).
-var Any = regexp.MustCompile(`^[a-z0-9-]+-\d{8}-\d{6}(-inc)?(\.tar\.gz)?$`)
+// ManualSuffix marca um full pedido à mão ("Executar agora › Full"). Para a restauração ele é um full como outro qualquer
+// (abre uma cadeia); para a retenção ele entra na semana do full agendado anterior, para "manter N semanas" continuar
+// valendo N semanas de calendário.
+const ManualSuffix = "-manual"
 
-var tail = regexp.MustCompile(`^-(\d{8}-\d{6})(-inc)?(\.tar\.gz)?$`)
+// Tipos de backup pelo nome.
+const (
+	KindFull   = "full"
+	KindInc    = "incremental"
+	KindManual = "manual" // full manual
+)
+
+// Any reconhece qualquer nome de backup (de qualquer job): um .tar.gz ou uma pasta (backup em pasta, sem extensão).
+var Any = regexp.MustCompile(`^[a-z0-9-]+-\d{8}-\d{6}(-inc|-manual)?(\.tar\.gz)?$`)
+
+var tail = regexp.MustCompile(`^-(\d{8}-\d{6})(-inc|-manual)?(\.tar\.gz)?$`)
 
 // DirName monta o nome da pasta de um backup em pasta (cada uma completa: não há cadeia entre elas).
 func DirName(prefix string, t time.Time) string { return prefix + "-" + t.Format("20060102-150405") }
@@ -28,23 +40,46 @@ func IsDir(name string) bool { return Any.MatchString(name) && !strings.HasSuffi
 
 // Name monta o nome de um backup.
 func Name(prefix string, t time.Time, incremental bool) string {
-	n := prefix + "-" + t.Format("20060102-150405")
 	if incremental {
+		return NameKind(prefix, t, KindInc)
+	}
+	return NameKind(prefix, t, KindFull)
+}
+
+// NameKind monta o nome de um backup do tipo kind (KindFull, KindInc ou KindManual).
+func NameKind(prefix string, t time.Time, kind string) string {
+	n := prefix + "-" + t.Format("20060102-150405")
+	switch kind {
+	case KindInc:
 		n += IncSuffix
+	case KindManual:
+		n += ManualSuffix
 	}
 	return n + ".tar.gz"
 }
 
 // Parse lê um nome do job de prefixo prefix: o carimbo (no fuso do job, sem fuso no nome) e se é incremental.
 func Parse(name, prefix string) (stamp string, incremental, ok bool) {
+	stamp, kind, ok := ParseKind(name, prefix)
+	return stamp, kind == KindInc, ok
+}
+
+// ParseKind é Parse devolvendo o tipo (KindFull, KindInc ou KindManual).
+func ParseKind(name, prefix string) (stamp, kind string, ok bool) {
 	if !strings.HasPrefix(name, prefix) {
-		return "", false, false
+		return "", "", false
 	}
 	m := tail.FindStringSubmatch(name[len(prefix):])
 	if m == nil {
-		return "", false, false
+		return "", "", false
 	}
-	return m[1], m[2] != "", true
+	switch m[2] {
+	case IncSuffix:
+		return m[1], KindInc, true
+	case ManualSuffix:
+		return m[1], KindManual, true
+	}
+	return m[1], KindFull, true
 }
 
 // File é um arquivo de backup visto num destino (local, nuvem ou storage).
@@ -53,29 +88,39 @@ type File struct {
 	Modified time.Time
 }
 
-// Chains agrupa os arquivos do job em cadeias, da mais antiga para a mais nova. Incrementais sem full antes deles (o full
-// foi apagado à mão, por exemplo) formam uma cadeia própria.
-func Chains(files []File, prefix string) [][]File {
+// Chains agrupa os arquivos do job em cadeias de restauração, da mais antiga para a mais nova: cada full (agendado ou
+// manual) abre uma cadeia com os incrementais feitos depois dele. Incrementais sem full antes deles (o full foi apagado à
+// mão, por exemplo) formam uma cadeia própria.
+func Chains(files []File, prefix string) [][]File { return group(files, prefix, false) }
+
+// retentionGroups é Chains para a retenção: um full manual não abre grupo novo, entra no do full agendado anterior (a
+// "semana" continua sendo do full agendado até o próximo). Um grupo só sai inteiro, então nenhuma cadeia de restauração
+// é cortada no meio.
+func retentionGroups(files []File, prefix string) [][]File { return group(files, prefix, true) }
+
+func group(files []File, prefix string, manualJoins bool) [][]File {
 	type item struct {
 		f     File
 		stamp string
-		inc   bool
+		kind  string
 	}
 	var mine []item
 	for _, f := range files {
-		if s, inc, ok := Parse(f.Name, prefix); ok {
-			mine = append(mine, item{f, s, inc})
+		if s, k, ok := ParseKind(f.Name, prefix); ok {
+			mine = append(mine, item{f, s, k})
 		}
 	}
+	rank := map[string]int{KindFull: 0, KindManual: 1, KindInc: 2} // no mesmo segundo, o full vem antes
 	sort.SliceStable(mine, func(i, j int) bool {
 		if mine[i].stamp != mine[j].stamp {
 			return mine[i].stamp < mine[j].stamp
 		}
-		return !mine[i].inc && mine[j].inc // no mesmo segundo, o full vem antes
+		return rank[mine[i].kind] < rank[mine[j].kind]
 	})
 	var out [][]File
 	for i, x := range mine {
-		if i == 0 || !x.inc {
+		opens := x.kind == KindFull || (x.kind == KindManual && !manualJoins)
+		if i == 0 || opens {
 			out = append(out, []File{x.f})
 			continue
 		}
@@ -88,7 +133,7 @@ func Chains(files []File, prefix string) [][]File {
 // arquivo MAIS NOVO tem mais de keepDays dias (se keepDays > 0). A cadeia mais nova nunca é apagada. Num job sem
 // incrementais cada arquivo é uma cadeia, então "cadeias" e "cópias" são a mesma coisa.
 func Retention(files []File, prefix string, keep, keepDays int, now time.Time) []File {
-	chains := Chains(files, prefix)
+	chains := retentionGroups(files, prefix)
 	var del []File
 	for i := len(chains) - 1; i >= 0; i-- { // da mais nova para a mais velha (como os logs mostram)
 		ch := chains[i]

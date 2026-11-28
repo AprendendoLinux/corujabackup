@@ -22,8 +22,9 @@ const (
 )
 
 var (
-	// Temas embutidos (cada um com modo claro e escuro). "noturno" é o antigo tema escuro da Coruja: vira coruja + modo escuro.
-	builtinThemes = map[string]bool{"coruja": true, "floresta": true, "oceano": true, "grafite": true, "bordo": true, "terracota": true, "onix": true}
+	// Temas embutidos. Nomes antigos: "noturno" (o escuro da Coruja roxa) vira ametista + modo escuro; "onix" (o preto) é
+	// a Coruja desde a 0.0.34.
+	builtinThemes = map[string]bool{"coruja": true, "preto-verde": true, "ametista": true, "floresta": true, "oceano": true, "grafite": true, "bordo": true, "terracota": true}
 	themeModes    = map[string]bool{"auto": true, "light": true, "dark": true}
 	themeIDRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,29}$`)
 	colorRE       = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -182,11 +183,14 @@ func (s *Server) loadBrand(r *http.Request) (name, theme, mode string, themes []
 	if themeModes[m["brand.mode"]] {
 		mode = m["brand.mode"]
 	}
-	if theme == "noturno" {
-		theme = "coruja"
+	switch theme {
+	case "noturno":
+		theme = "ametista"
 		if m["brand.mode"] == "" {
 			mode = "dark"
 		}
+	case "onix":
+		theme = "coruja"
 	}
 	if v := m["brand.themes"]; v != "" {
 		_ = json.Unmarshal([]byte(v), &themes)
@@ -328,8 +332,11 @@ func (s *Server) saveBranding(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 400, "modo inválido (auto, light ou dark)")
 		return
 	}
-	if in.Theme == "noturno" {
-		in.Theme, in.Mode = "coruja", "dark"
+	switch in.Theme {
+	case "noturno":
+		in.Theme, in.Mode = "ametista", "dark"
+	case "onix":
+		in.Theme = "coruja"
 	}
 	if in.Theme == "" {
 		in.Theme = "coruja"

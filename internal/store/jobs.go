@@ -22,28 +22,32 @@ type Job struct {
 	Keep       int      `json:"keep"`
 	Version    int      `json:"version"`
 
-	CloudAccountID *int64    `json:"cloud_account_id"`
-	CloudFolder    string    `json:"cloud_folder"`
-	CloudKeep      int       `json:"cloud_keep"`
-	CloudKeepDays  int       `json:"cloud_keep_days"`
-	CloudDirect    bool      `json:"cloud_direct"` // grava direto no storage do agente, sem arquivo local
-	BackupMode     string    `json:"backup_mode"`  // full | incremental
-	FullWeekday    int       `json:"full_weekday"` // incremental: dia do full (0 = domingo)
-	Format         string    `json:"format"`       // tar (.tar.gz) | dir (pasta com os arquivos abertos)
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	CloudAccountID *int64 `json:"cloud_account_id"`
+	CloudFolder    string `json:"cloud_folder"`
+	CloudKeep      int    `json:"cloud_keep"`
+	CloudKeepDays  int    `json:"cloud_keep_days"`
+	CloudDirect    bool   `json:"cloud_direct"` // grava direto no storage do agente, sem arquivo local
+	BackupMode     string `json:"backup_mode"`  // full | incremental
+	FullWeekday    int    `json:"full_weekday"` // incremental: dia do full (0 = domingo)
+	Format         string `json:"format"`       // tar (.tar.gz) | dir (pasta com os arquivos abertos)
+	// Jobs com várias etapas: o principal tem Kind "group"; cada etapa é um job filho (ParentID) sem agenda própria.
+	ParentID  *int64    `json:"parent_id"`
+	StepLabel string    `json:"step_label"`
+	StepPos   int       `json:"step_pos"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	DBSealed string `json:"-"` // configuração do banco (com senha), cifrada
 }
 
-const jobCols = "id, name, agent_id, kind, enabled, cron, timezone, paths, excludes, dest_subdir, keep_copies, version, created_at, updated_at, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, COALESCE(db_config,''), cloud_direct, backup_mode, full_weekday, format"
+const jobCols = "id, name, agent_id, kind, enabled, cron, timezone, paths, excludes, dest_subdir, keep_copies, version, created_at, updated_at, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, COALESCE(db_config,''), cloud_direct, backup_mode, full_weekday, format, parent_id, step_label, step_pos"
 
 func scanJob(r interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
 	var p, e string
-	var ca sql.NullInt64
+	var ca, par sql.NullInt64
 	if err := r.Scan(&j.ID, &j.Name, &j.AgentID, &j.Kind, &j.Enabled, &j.Cron, &j.Timezone, &p, &e, &j.DestSubdir, &j.Keep, &j.Version, &j.CreatedAt, &j.UpdatedAt,
-		&ca, &j.CloudFolder, &j.CloudKeep, &j.CloudKeepDays, &j.DBSealed, &j.CloudDirect, &j.BackupMode, &j.FullWeekday, &j.Format); err != nil {
+		&ca, &j.CloudFolder, &j.CloudKeep, &j.CloudKeepDays, &j.DBSealed, &j.CloudDirect, &j.BackupMode, &j.FullWeekday, &j.Format, &par, &j.StepLabel, &j.StepPos); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -52,6 +56,10 @@ func scanJob(r interface{ Scan(...any) error }) (*Job, error) {
 	if ca.Valid {
 		v := ca.Int64
 		j.CloudAccountID = &v
+	}
+	if par.Valid {
+		v := par.Int64
+		j.ParentID = &v
 	}
 	_ = json.Unmarshal([]byte(p), &j.Paths)
 	_ = json.Unmarshal([]byte(e), &j.Excludes)
@@ -73,8 +81,8 @@ func jsonList(v []string) string {
 }
 
 func (s *Store) CreateJob(ctx context.Context, j *Job) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, "INSERT INTO jobs (name, agent_id, kind, enabled, cron, timezone, paths, excludes, dest_subdir, keep_copies, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, db_config, cloud_direct, backup_mode, full_weekday, format) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		j.Name, j.AgentID, j.Kind, j.Enabled, j.Cron, j.Timezone, jsonList(j.Paths), jsonList(j.Excludes), j.DestSubdir, j.Keep, j.CloudAccountID, j.CloudFolder, j.CloudKeep, j.CloudKeepDays, nullStr(j.DBSealed), j.CloudDirect, modeOr(j.BackupMode), j.FullWeekday, formatOr(j.Format))
+	res, err := s.DB.ExecContext(ctx, "INSERT INTO jobs (name, agent_id, kind, enabled, cron, timezone, paths, excludes, dest_subdir, keep_copies, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, db_config, cloud_direct, backup_mode, full_weekday, format, parent_id, step_label, step_pos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		j.Name, j.AgentID, j.Kind, j.Enabled, j.Cron, j.Timezone, jsonList(j.Paths), jsonList(j.Excludes), j.DestSubdir, j.Keep, j.CloudAccountID, j.CloudFolder, j.CloudKeep, j.CloudKeepDays, nullStr(j.DBSealed), j.CloudDirect, modeOr(j.BackupMode), j.FullWeekday, formatOr(j.Format), j.ParentID, j.StepLabel, j.StepPos)
 	if err != nil {
 		if isDup(err) {
 			return 0, ErrDuplicate
@@ -86,8 +94,8 @@ func (s *Store) CreateJob(ctx context.Context, j *Job) (int64, error) {
 
 // UpdateJob grava as alterações e incrementa a versão (o agente descarta agendas antigas).
 func (s *Store) UpdateJob(ctx context.Context, j *Job) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE jobs SET name=?, agent_id=?, enabled=?, cron=?, timezone=?, paths=?, excludes=?, dest_subdir=?, keep_copies=?, cloud_account_id=?, cloud_folder=?, cloud_keep=?, cloud_keep_days=?, db_config=?, cloud_direct=?, backup_mode=?, full_weekday=?, format=?, version=version+1 WHERE id=?",
-		j.Name, j.AgentID, j.Enabled, j.Cron, j.Timezone, jsonList(j.Paths), jsonList(j.Excludes), j.DestSubdir, j.Keep, j.CloudAccountID, j.CloudFolder, j.CloudKeep, j.CloudKeepDays, nullStr(j.DBSealed), j.CloudDirect, modeOr(j.BackupMode), j.FullWeekday, formatOr(j.Format), j.ID)
+	_, err := s.DB.ExecContext(ctx, "UPDATE jobs SET name=?, agent_id=?, enabled=?, cron=?, timezone=?, paths=?, excludes=?, dest_subdir=?, keep_copies=?, cloud_account_id=?, cloud_folder=?, cloud_keep=?, cloud_keep_days=?, db_config=?, cloud_direct=?, backup_mode=?, full_weekday=?, format=?, step_label=?, step_pos=?, version=version+1 WHERE id=?",
+		j.Name, j.AgentID, j.Enabled, j.Cron, j.Timezone, jsonList(j.Paths), jsonList(j.Excludes), j.DestSubdir, j.Keep, j.CloudAccountID, j.CloudFolder, j.CloudKeep, j.CloudKeepDays, nullStr(j.DBSealed), j.CloudDirect, modeOr(j.BackupMode), j.FullWeekday, formatOr(j.Format), j.StepLabel, j.StepPos, j.ID)
 	if isDup(err) {
 		return ErrDuplicate
 	}
@@ -99,7 +107,7 @@ func (s *Store) GetJob(ctx context.Context, id int64) (*Job, error) {
 }
 
 func (s *Store) ListJobs(ctx context.Context) ([]Job, error) {
-	return s.queryJobs(ctx, "SELECT "+jobCols+" FROM jobs ORDER BY name")
+	return s.queryJobs(ctx, "SELECT "+jobCols+" FROM jobs ORDER BY name, step_pos")
 }
 
 func (s *Store) JobsForAgent(ctx context.Context, agentID int64) ([]Job, error) {
@@ -151,4 +159,20 @@ func modeOr(m string) string {
 		return "full"
 	}
 	return m
+}
+
+// JobSteps devolve as etapas de um job com várias etapas, na ordem.
+func (s *Store) JobSteps(ctx context.Context, parentID int64) ([]Job, error) {
+	return s.queryJobs(ctx, "SELECT "+jobCols+" FROM jobs WHERE parent_id=? ORDER BY step_pos, id", parentID)
+}
+
+// TopLevel devolve só os jobs principais (sem as etapas de jobs com várias etapas): é o que aparece em relatórios e contagens.
+func TopLevel(jobs []Job) []Job {
+	out := make([]Job, 0, len(jobs))
+	for _, j := range jobs {
+		if j.ParentID == nil {
+			out = append(out, j)
+		}
+	}
+	return out
 }

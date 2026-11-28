@@ -2076,3 +2076,108 @@ func TestPadraoDePastaExigeAgenteNovo(t *testing.T) {
 	body["name"], body["excludes"] = "padroes2", []string{"cache/", "*/www/tmp/"}
 	adm.mustOK("POST", "/api/jobs", body)
 }
+
+// Job com várias etapas: criar (etapas como jobs filhos sem agenda), editar (reconciliar), validar, executar, histórico
+// agrupado e exclusão em cascata. As etapas não são editadas, executadas nem apagadas por conta própria.
+func TestJobComEtapas(t *testing.T) {
+	e := newEnv(t)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-grupo")
+	ctx := context.Background()
+	st := e.api.Store
+	dbOK := map[string]any{"engine": "mysql", "mode": "docker", "container": "mysql-8", "user": "root", "password": "segredo-super", "restore_test": "none"}
+	body := map[string]any{"name": "Servidor web", "agent_id": ag.ID, "kind": "group", "cron": "10 0 * * *", "keep": 3, "steps": []any{
+		map[string]any{"label": "Arquivos", "kind": "files", "paths": []string{"/srv"}, "backup_mode": "incremental", "full_weekday": 2},
+		map[string]any{"label": "MySQL", "kind": "database", "db": dbOK},
+	}}
+	st.DB.Exec("UPDATE agents SET agent_version='0.0.33' WHERE id=?", ag.ID)
+	if code, m := adm.do("POST", "/api/jobs", body); code != 400 || !strings.Contains(m["error"].(string), "0.0.34") {
+		t.Fatalf("agente antigo: %d %v", code, m)
+	}
+	st.DB.Exec("UPDATE agents SET agent_version='0.0.34' WHERE id=?", ag.ID)
+	pid := int64(adm.mustOK("POST", "/api/jobs", body)["id"].(float64))
+	p, _ := st.GetJob(ctx, pid)
+	if p.Kind != "group" || !p.Enabled || p.BackupMode != "incremental" || p.FullWeekday != 2 || len(p.Paths) != 0 {
+		t.Fatalf("principal: %+v", p)
+	}
+	steps, _ := st.JobSteps(ctx, pid)
+	if len(steps) != 2 || steps[0].Name != "Servidor web - Arquivos" || steps[1].Name != "Servidor web - MySQL" || steps[0].Enabled || steps[1].Enabled ||
+		steps[0].Cron != p.Cron || steps[0].DestSubdir != p.DestSubdir || steps[1].Kind != "database" || steps[1].BackupMode != "full" || steps[0].StepLabel != "Arquivos" {
+		t.Fatalf("etapas: %+v", steps)
+	}
+	filesID, dbID := steps[0].ID, steps[1].ID
+
+	// validações
+	bad := []map[string]any{
+		{"steps": []any{}},
+		{"steps": []any{map[string]any{"label": "A", "kind": "files", "paths": []string{"/a"}}, map[string]any{"label": "a", "kind": "files", "paths": []string{"/b"}}}},
+		{"steps": []any{map[string]any{"id": dbID, "label": "MySQL", "kind": "files", "paths": []string{"/x"}}}},
+		{"steps": []any{map[string]any{"id": 999999, "label": "X", "kind": "files", "paths": []string{"/x"}}}},
+		{"steps": []any{map[string]any{"label": "Sem origem", "kind": "files"}}},
+	}
+	for i, b := range bad {
+		if code, _ := adm.do("PATCH", "/api/jobs/"+itoa(int(pid)), b); code != 400 {
+			t.Fatalf("validação %d deveria dar 400: %d", i, code)
+		}
+	}
+	// só o principal: as etapas herdam (cópias) e continuam as mesmas
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"keep": 5})
+	if s2, _ := st.JobSteps(ctx, pid); len(s2) != 2 || s2[0].Keep != 5 || s2[1].Keep != 5 || len(s2[0].Paths) != 1 {
+		t.Fatalf("herança: %+v", s2)
+	}
+	// reconciliar: renomeia o principal, altera arquivos, troca o banco por outra etapa de arquivos
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"name": "Web", "steps": []any{
+		map[string]any{"label": "Logs", "kind": "files", "paths": []string{"/var/log"}},
+		map[string]any{"id": filesID, "label": "Arquivos", "paths": []string{"/srv", "/etc"}},
+	}})
+	s3, _ := st.JobSteps(ctx, pid)
+	if len(s3) != 2 || s3[0].Name != "Web - Logs" || s3[1].ID != filesID || s3[1].Name != "Web - Arquivos" || len(s3[1].Paths) != 2 {
+		t.Fatalf("reconciliação: %+v", s3)
+	}
+	if _, err := st.GetJob(ctx, dbID); err == nil {
+		t.Fatal("a etapa removida deveria ter sido apagada")
+	}
+	// etapas não têm vida própria
+	if code, _ := adm.do("PATCH", "/api/jobs/"+itoa(int(filesID)), map[string]any{"keep": 9}); code != 400 {
+		t.Fatal("editar etapa direto deveria dar 400")
+	}
+	if code, _ := adm.do("POST", "/api/jobs/"+itoa(int(filesID))+"/run", nil); code != 400 {
+		t.Fatal("executar etapa direto deveria dar 400")
+	}
+	if code, _ := adm.do("DELETE", "/api/jobs/"+itoa(int(filesID)), nil); code != 400 {
+		t.Fatal("apagar etapa direto deveria dar 400")
+	}
+	// executar o principal (com escolha, porque uma etapa de arquivos é incremental)
+	adm.mustOK("POST", "/api/jobs/"+itoa(int(pid))+"/run?mode=incremental", nil)
+	if m := e.hub.modes; len(m) == 0 || m[len(m)-1] != "incremental" {
+		t.Fatalf("modo: %v", m)
+	}
+	// histórico: as etapas aparecem dentro da execução do principal
+	now := time.Now().UTC()
+	st.ApplyReport(ctx, store.Report{UID: "g1", JobID: pid, AgentID: ag.ID, Final: true, Status: "failed", StartedAt: now, FinishedAt: now, BytesOutput: 30})
+	st.ApplyReport(ctx, store.Report{UID: "g1-a", GroupUID: "g1", JobID: s3[0].ID, AgentID: ag.ID, Final: true, Status: "ok", StartedAt: now, FinishedAt: now, OutputName: "web-logs-20261128-001000.tar.gz"})
+	st.ApplyReport(ctx, store.Report{UID: "g1-b", GroupUID: "g1", JobID: filesID, AgentID: ag.ID, Final: true, Status: "failed", StartedAt: now, FinishedAt: now})
+	all := adm.mustOK("GET", "/api/runs", nil)["runs"].([]any)
+	for _, x := range all {
+		if x.(map[string]any)["group_uid"] != nil {
+			t.Fatalf("a lista geral não mostra etapas: %v", x)
+		}
+	}
+	if only := adm.mustOK("GET", "/api/runs?job_id="+itoa(int(filesID)), nil)["runs"].([]any); len(only) != 1 {
+		t.Fatalf("filtrando pela etapa, aparecem as execuções dela: %v", only)
+	}
+	g, _ := st.RunByUID(ctx, "g1")
+	det := adm.mustOK("GET", "/api/runs/"+itoa(int(g.ID)), nil)
+	if sp := det["steps"].([]any); len(sp) != 2 || sp[0].(map[string]any)["uid"] != "g1-a" {
+		t.Fatalf("etapas da execução: %v", det["steps"])
+	}
+	ca, _ := st.RunByUID(ctx, "g1-a")
+	if d := adm.mustOK("GET", "/api/runs/"+itoa(int(ca.ID)), nil); d["group_run_id"].(float64) != float64(g.ID) {
+		t.Fatalf("etapa aponta para a execução do principal: %v", d["group_run_id"])
+	}
+	// apagar o principal leva as etapas junto
+	adm.mustOK("DELETE", "/api/jobs/"+itoa(int(pid)), nil)
+	if _, err := st.GetJob(ctx, filesID); err == nil {
+		t.Fatal("as etapas deveriam sair com o principal")
+	}
+}

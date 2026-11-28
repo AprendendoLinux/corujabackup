@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,7 +84,7 @@ var ErrOffline = errors.New("o agente está offline")
 func SpecFromJob(j store.Job) *pb.JobSpec {
 	return &pb.JobSpec{JobId: j.ID, Name: j.Name, Kind: j.Kind, Enabled: j.Enabled, Cron: j.Cron, Timezone: j.Timezone,
 		Paths: j.Paths, Excludes: j.Excludes, DestSubdir: j.DestSubdir, Keep: int32(j.Keep), Version: int32(j.Version),
-		CloudFolder: j.CloudFolder, BackupMode: j.BackupMode, FullWeekday: int32(j.FullWeekday), Format: j.Format}
+		CloudFolder: j.CloudFolder, BackupMode: j.BackupMode, FullWeekday: int32(j.FullWeekday), Format: j.Format, StepLabel: j.StepLabel}
 }
 
 // specFor monta a definição do job enviada ao agente (decifrando a configuração de banco, se houver).
@@ -145,8 +146,21 @@ func (s *Server) PushJobs(ctx context.Context, agentID int64) {
 		return
 	}
 	specs := make([]*pb.JobSpec, 0, len(jobs))
+	byID := map[int64]*pb.JobSpec{}
 	for _, j := range jobs {
-		specs = append(specs, s.specFor(j))
+		sp := s.specFor(j)
+		specs = append(specs, sp)
+		byID[j.ID] = sp
+	}
+	// job com várias etapas: o principal leva os ids das etapas, na ordem
+	steps := append([]store.Job(nil), jobs...)
+	sort.SliceStable(steps, func(a, b int) bool { return steps[a].StepPos < steps[b].StepPos })
+	for _, j := range steps {
+		if j.ParentID != nil {
+			if p := byID[*j.ParentID]; p != nil {
+				p.Steps = append(p.Steps, j.ID)
+			}
+		}
 	}
 	_ = s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_SyncJobs{SyncJobs: &pb.SyncJobs{Jobs: specs}}})
 }
@@ -172,7 +186,7 @@ func reportFrom(agentID int64, r *pb.RunReport) store.Report {
 		Status: r.Status, StartedAt: ms(r.StartedMs), FinishedAt: ms(r.FinishedMs), BytesSource: r.BytesSource, BytesOutput: r.BytesOutput,
 		Files: r.Files, SHA256: clip(r.Sha256, 64), OutputName: clip(r.OutputName, 255), Error: clip(r.Error, 4000),
 		Phase: clip(r.Phase, 20), ProgressPct: int(r.ProgressPct), CloudStatus: r.CloudStatus, CloudPath: clip(r.CloudPath, 700),
-		CloudHash: clip(r.CloudHash, 100), CloudVerifiedBy: clip(r.CloudVerifiedBy, 12), BackupKind: r.BackupKind}
+		CloudHash: clip(r.CloudHash, 100), CloudVerifiedBy: clip(r.CloudVerifiedBy, 12), BackupKind: r.BackupKind, GroupUID: clip(r.GroupUid, 36)}
 	switch out.Status {
 	case "ok", "warning", "failed", "canceled":
 	default:
@@ -435,7 +449,7 @@ func (s *Server) Connect(stream pb.AgentService_ConnectServer) error {
 			idle.Reset(idleTimeout)
 			if rr := m.GetRunReport(); rr != nil {
 				finished, runID, err := s.Store.ApplyReportX(ctx, reportFrom(a.ID, rr))
-				if err == nil && finished && s.Notify != nil {
+				if err == nil && finished && s.Notify != nil && rr.GroupUid == "" { // etapas: quem avisa é a execução do job principal
 					go s.Notify.OnRunFinished(context.WithoutCancel(ctx), runID)
 				}
 				if err != nil {

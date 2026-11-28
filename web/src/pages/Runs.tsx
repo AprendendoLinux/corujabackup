@@ -82,15 +82,17 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
           </tbody>
         </table>
       </Card>
-      {open !== null && <Modal title="Detalhe da execução" onClose={() => setOpen(null)}><Detail id={open} me={me} onChange={load} /></Modal>}
+      {open !== null && <Modal title="Detalhe da execução" onClose={() => setOpen(null)}><Detail key={open} id={open} me={me} onChange={load} onOpen={setOpen} /></Modal>}
     </div>
   )
 }
 
 type JobInfo = { kind?: string; has_cloud?: boolean; net_destination?: boolean; keep?: number; engine?: string }
 
-function Detail({ id, me, onChange }: { id: number; me: User; onChange: () => void }) {
+function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: () => void; onOpen: (id: number) => void }) {
   const [run, setRun] = useState<Run | null>(null)
+  const [steps, setSteps] = useState<Run[] | null>(null) // job com várias etapas: o resultado de cada uma
+  const [groupRun, setGroupRun] = useState(0)            // etapa: a execução do job principal
   const [job, setJob] = useState<JobInfo>({})
   const [logs, setLogs] = useState<RunLog[]>([])
   const [note, setNote] = useState('')
@@ -114,7 +116,7 @@ function Detail({ id, me, onChange }: { id: number; me: User; onChange: () => vo
   }, [])
 
   const load = useCallback(() => {
-    api<{ run: Run; logs: RunLog[]; job: JobInfo }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setJob(d.job ?? {}); merge(d.logs) }).catch((x) => setErr((x as ApiError).message))
+    api<{ run: Run; logs: RunLog[]; job: JobInfo; steps?: Run[]; group_run_id?: number }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setJob(d.job ?? {}); merge(d.logs); setSteps(d.steps ?? null); setGroupRun(d.group_run_id ?? 0) }).catch((x) => setErr((x as ApiError).message))
   }, [id, merge])
   useEffect(() => { load() }, [load])
 
@@ -174,11 +176,31 @@ function Detail({ id, me, onChange }: { id: number; me: User; onChange: () => vo
         <Item k="Início" v={fmtDate(r.started_at)} /><Item k="Fim" v={fmtDate(r.finished_at)} /><Item k="Duração" v={fmtDuration(r.started_at, r.finished_at)} />
         <Item k={r.backup_kind === 'incremental' ? (isDir ? 'Copiado (novo ou alterado)' : 'Origem (alterada)') : isDir ? 'Copiado' : 'Origem'} v={fmtBytes(r.bytes_source)} /><Item k={isDir ? 'Gravado no destino' : 'Arquivo gerado'} v={fmtBytes(r.bytes_output)} /><Item k="Itens" v={String(r.files || '—')} />
         <Item k="Tipo" v={r.backup_kind === 'incremental' ? (isDir ? 'Incremental (o que não mudou é link físico)' : 'Incremental (só o que mudou)') : 'Completo (full)'} />
+        {job.kind !== 'group' && (<>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'Pasta (arquivos abertos)' : 'Arquivo'} v={r.output_name || '—'} /></div>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
+        </>)}
         {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'falhou'})`} v={r.cloud_path || '—'} /></div>}
       </dl>
 
+      {groupRun > 0 && <button className="text-sm text-primary hover:underline" onClick={() => onOpen(groupRun)}>← Esta é uma etapa de um job com várias etapas: ver a execução completa</button>}
+      {job.kind === 'group' && (
+        <div className="rounded-lg border border-border">
+          <div className="border-b border-border px-3 py-2 font-medium">Etapas</div>
+          {!steps || steps.length === 0 ? <p className="px-3 py-2 text-muted">{running ? 'As etapas aparecem aqui conforme rodam.' : 'Nenhuma etapa registrada.'}</p> : (
+            <ul className="divide-y divide-border">
+              {steps.map((x) => (
+                <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                  <b className="min-w-0 truncate">{x.job_name.startsWith(r.job_name + ' - ') ? x.job_name.slice(r.job_name.length + 3) : x.job_name}</b>
+                  <StatusBadge s={x.status} />
+                  <span className="text-xs text-muted">{x.output_name ? `${fmtBytes(x.bytes_output)} · ${x.output_name}` : x.error || ''}</span>
+                  <button className="ml-auto text-primary hover:underline" onClick={() => onOpen(x.id)}>Detalhes, log e restauração →</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {canAct && <RestorePanel run={r} job={job} onAction={(p, b) => post(p, b, 'Pedido enviado ao agente; acompanhe o log abaixo.')} />}
 
       <div>

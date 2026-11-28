@@ -6,7 +6,7 @@ import { FolderField, PathList, TreePicker } from '../Picker'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
 import { Wizard } from '../Wizard'
 import { ScheduleEditor, describeSched } from '../Schedule'
-import Icon from '../Icon'
+import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
 
 export default function Jobs({ me }: { me: User }) {
@@ -30,6 +30,10 @@ export default function Jobs({ me }: { me: User }) {
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setInterval(load, fast ? 2000 : 10000); return () => clearInterval(t) }, [load, fast])
 
+  // jobs com várias etapas: as etapas aparecem dentro do job principal
+  const top = jobs.filter((j) => !j.parent_id)
+  const stepsOf = (id: number) => jobs.filter((x) => x.parent_id === id).sort((a, b) => (a.step_pos ?? 0) - (b.step_pos ?? 0))
+
   async function act(fn: () => Promise<unknown>, ok?: string) {
     try { await fn(); setErr(''); if (ok) setInfo(ok); load() } catch (x) { setInfo(''); setErr((x as ApiError).message) }
   }
@@ -37,11 +41,11 @@ export default function Jobs({ me }: { me: User }) {
   // Executar agora: num job de arquivos incremental, escolhe entre a regra do job, incremental e full
   async function runNow(j: Job) {
     const start = async (mode: string, what: string) => act(async () => { await api('POST', `/api/jobs/${j.id}/run${mode ? `?mode=${mode}` : ''}`); setWaitingUntil(Date.now() + 30000) }, `${what} de "${j.name}" enviado ao agente.`)
-    if (j.backup_mode === 'incremental' && j.kind === 'files') {
-      const asDir = j.format === 'dir'
+    if (j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group')) {
+      const asDir = j.kind === 'group' ? stepsOf(j.id).some((x) => x.format === 'dir') : j.format === 'dir'
       const mode = await escolher({
         title: 'Executar agora', icon: 'executar', confirmLabel: 'Executar',
-        message: <>O backup <b>{j.name}</b> começa agora no agente <b>{j.agent_name}</b>. Que tipo de backup?</>,
+        message: <>O backup <b>{j.name}</b> começa agora no agente <b>{j.agent_name}</b>. Que tipo de backup?{j.kind === 'group' && ' A escolha vale para as etapas de pastas e arquivos; bancos e roteadores são sempre completos.'}</>,
         value: '',
         choices: [
           { id: '', label: 'Pela regra do job', desc: `Full ${fullDay(j.full_weekday ?? 0)} (ou se o último full passou de 7 dias); incremental nos outros dias.` },
@@ -73,14 +77,14 @@ export default function Jobs({ me }: { me: User }) {
             <tr><th className="p-3">Job</th><th className="p-3">Agenda</th><th className="p-3">Próxima</th><th className="p-3">Última execução</th><th className="p-3" /></tr>
           </thead>
           <tbody>
-            {jobs.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">Nenhum job ainda. Clique em “Novo job”.</td></tr>}
-            {jobs.map((j) => {
+            {top.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">Nenhum job ainda. Clique em “Novo job”.</td></tr>}
+            {top.map((j) => {
               const s = j.last_run ? STATUS[j.last_run.status] : null
               return (
                 <tr key={j.id} className="border-b border-border align-top last:border-0">
                   <td className="p-3">
                     <b>{j.name}</b> {!j.enabled && <Badge tone="off">Pausado</Badge>}
-                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}</span> : 'só local'}</div>
+                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}</span> : 'só local'}</div>
                   </td>
                   <td className="p-3 text-muted">{describeSched(j.cron)}<div className="text-xs">{j.timezone}</div></td>
                   <td className="p-3 text-muted">{j.enabled ? fmtDate(j.next_run_at) : '—'}</td>
@@ -88,12 +92,12 @@ export default function Jobs({ me }: { me: User }) {
                     : s ? <><Badge tone={s.tone}>{s.label}</Badge><div className="mt-1 text-xs text-muted">{fmtDate(j.last_run!.started_at ?? j.last_run!.scheduled_for ?? j.last_run!.created_at)}</div></> : <span className="text-muted">nunca executou</span>}</td>
                   <td className="p-3 text-right whitespace-nowrap">
                     <Actions>
-                      {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && j.kind === 'files' ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
+                      {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group') ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
                       <IconButton icon="historico" label="Histórico" href={`#/historico?job=${j.id}`} />
                       {canEdit && (<>
                         <IconButton icon="editar" label="Editar" onClick={() => setEdit(j)} />
                         <IconButton icon={j.enabled ? 'pausar' : 'ativar'} label={j.enabled ? 'Pausar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/jobs/${j.id}`, { enabled: !j.enabled }))} />
-                        <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o job "${j.name}"?`, message: 'Todo o histórico dele também é apagado. Os arquivos de backup já gerados no agente e nos destinos não são apagados.', danger: true }) && act(() => api('DELETE', `/api/jobs/${j.id}`))} />
+                        <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o job "${j.name}"?`, message: (j.kind === 'group' ? 'As etapas dele também são excluídas. ' : '') + 'Todo o histórico dele também é apagado. Os arquivos de backup já gerados no agente e nos destinos não são apagados.', danger: true }) && act(() => api('DELETE', `/api/jobs/${j.id}`))} />
                       </>)}
                     </Actions>
                   </td>
@@ -105,7 +109,7 @@ export default function Jobs({ me }: { me: User }) {
       </Card>
 
       {edit && <Modal wide title={edit === 'new' ? 'Novo job' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}>
-        <JobForm job={edit === 'new' ? null : edit} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} onDone={() => { setEdit(null); load() }} />
+        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} onDone={() => { setEdit(null); load() }} />
       </Modal>}
     </div>
   )
@@ -174,7 +178,7 @@ function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
   )
 }
 
-function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Agent[]; clouds: CloudAccount[]; onDone: () => void }) {
+function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | null; steps: Job[]; agents: Agent[]; clouds: CloudAccount[]; onDone: () => void }) {
   const [f, setF] = useState({
     name: job?.name ?? '', agent_id: job?.agent_id ?? agents[0]?.id ?? 0,
     paths: job?.paths ?? [], excludes: job?.excludes ?? [],
@@ -186,12 +190,11 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
     backup_mode: job?.backup_mode ?? 'full', full_weekday: job?.full_weekday ?? 0,
     format: job?.format ?? 'tar',
   })
-  const [db, setDb] = useState<DbState>({
-    engine: job?.db?.engine ?? 'mysql', mode: job?.db?.mode ?? 'docker', container: job?.db?.container ?? '', host: job?.db?.host ?? '', port: job?.db?.port ?? 0,
-    user: job?.db?.user ?? '', password: '', auth_db: job?.db?.auth_db ?? '', databases: (job?.db?.databases ?? []).join('\n'), exclude_databases: (job?.db?.exclude_databases ?? []).join('\n'),
-    ssl_skip_verify: job?.db?.ssl_skip_verify ?? false, restore_test: job?.db?.restore_test ?? 'full', restore_image: job?.db?.restore_image ?? '',
-  })
+  const [db, setDb] = useState<DbState>(() => dbInitial(job))
   const [mt, setMt] = useState(() => mtInitial(job?.mikrotik))
+  const [steps, setSteps] = useState<StepState[]>(() => stepsInitial(stepJobs))
+  const isGroup = f.kind === 'group'
+  const filesLike = f.kind === 'files' || isGroup // backup incremental e formato valem para os arquivos (no grupo, as etapas de arquivos)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [noWriteAgent, setNoWriteAgent] = useState(0) // agente sem a montagem gravável: usa a pasta padrão
@@ -203,9 +206,9 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
   const dest = clouds.find((c) => c.id === f.cloud_account_id)
   const destIsCloud = !!dest && ['gdrive', 'onedrive', 'dropbox'].includes(dest.type)
   // backup em pasta (arquivos abertos): só jobs de arquivos, fora da nuvem; num storage, sempre direto
-  const asDir = f.kind === 'files' && !destIsCloud && f.format === 'dir'
+  const asDir = filesLike && !destIsCloud && f.format === 'dir'
   const direct = !!dest && !destIsCloud && (f.cloud_direct || asDir) // grava direto no storage, sem arquivo no agente
-  const inc = f.kind === 'files' && f.backup_mode === 'incremental'
+  const inc = filesLike && f.backup_mode === 'incremental'
   const chains = inc && !asDir // retenção por semana (full + incrementais); em pasta, cada execução é completa
   const noLinks = !!dest && ['smb', 'ftp'].includes(dest.type) // storages sem links físicos
   const allZones: string[] = (Intl as any).supportedValuesOf ? (Intl as any).supportedValuesOf('timeZone') : ['America/Sao_Paulo', 'UTC']
@@ -216,7 +219,7 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
   const [reached, setReached] = useState(job ? 4 : 0)
   const STEPS = [
     { title: 'Identificação', hint: 'Dê um nome ao job, escolha o agente onde ele roda e o que será salvo.' },
-    { title: 'Origem', hint: f.kind === 'files' ? 'Marque as pastas e os arquivos do agente que entram no backup, e o que fica de fora.' : f.kind === 'mikrotik' ? 'O roteador, o acesso SSH e o que salvar dele.' : 'Onde está o banco de dados e quais bancos salvar.' },
+    { title: 'Origem', hint: isGroup ? 'As etapas do job, executadas em sequência: pastas e arquivos, bancos de dados (em contêiner ou na rede) e roteadores MikroTik.' : f.kind === 'files' ? 'Marque as pastas e os arquivos do agente que entram no backup, e o que fica de fora.' : f.kind === 'mikrotik' ? 'O roteador, o acesso SSH e o que salvar dele.' : 'Onde está o banco de dados e quais bancos salvar.' },
     { title: 'Agenda', hint: 'Quando o backup roda e de que tipo ele é.' },
     { title: 'Storage', hint: 'Onde o arquivo é gerado no agente, quantas cópias ficam lá e para qual storage ele é enviado.' },
     { title: 'Revisão', hint: job ? 'Confira e salve as alterações.' : 'Confira tudo antes de criar o job.' },
@@ -229,6 +232,7 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
     }
     if (i === 1) {
       if (f.kind === 'files' && f.paths.length === 0) return 'Selecione pelo menos uma pasta ou arquivo para salvar.'
+      if (isGroup) { const m = stepsCheck(steps); if (m) return m }
       if (f.kind === 'mikrotik') { const m = mtCheck(mt); if (m) return m }
       if (f.kind === 'database' && db.mode === 'docker' && !db.container.trim()) return 'Escolha o contêiner do banco.'
       if (f.kind === 'database' && db.mode === 'network' && !db.host.trim()) return 'Informe o endereço do servidor de banco.'
@@ -253,6 +257,7 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
     setErr(''); setBusy(true)
     const body: Record<string, unknown> = { name: f.name, agent_id: Number(f.agent_id), kind: f.kind, paths: f.paths, excludes: f.excludes, cron: f.cron, timezone: f.timezone, dest_subdir: f.dest_subdir, keep: Number(f.keep), enabled: f.enabled, backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday }
     if (f.kind === 'files') body.format = asDir ? 'dir' : 'tar'
+    if (isGroup) { delete body.paths; delete body.excludes; body.steps = stepsPayload(steps, { backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday, format: asDir ? 'dir' : 'tar' }) }
     if (f.cloud_account_id) Object.assign(body, { cloud_account_id: Number(f.cloud_account_id), cloud_folder: f.cloud_folder, cloud_keep: Number(f.cloud_keep), cloud_keep_days: Number(f.cloud_keep_days), cloud_direct: direct })
     else Object.assign(body, { clear_cloud: true })
     if (f.kind === 'database') body.db = dbPayload(db)
@@ -263,13 +268,15 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
   const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
   const cronLabel = describeSched(f.cron)
   const review: [string, ReactNode][] = [
-    ['Nome', f.name], ['Agente', agentName], ['Tipo', f.kind === 'files' ? 'Pastas e arquivos' : f.kind === 'mikrotik' ? 'Roteador MikroTik' : `Banco de dados · ${ENGINE_LABEL[db.engine] ?? db.engine}`],
-    f.kind === 'mikrotik'
+    ['Nome', f.name], ['Agente', agentName], ['Tipo', isGroup ? `Várias etapas (${steps.length})` : f.kind === 'files' ? 'Pastas e arquivos' : f.kind === 'mikrotik' ? 'Roteador MikroTik' : `Banco de dados · ${ENGINE_LABEL[db.engine] ?? db.engine}`],
+    isGroup
+      ? ['Etapas', <ol className="list-decimal space-y-0.5 pl-5">{steps.map((x) => <li key={x.key}><b>{x.label}</b> <span className="font-normal text-muted">· {stepSummary(x)}</span></li>)}</ol>]
+    : f.kind === 'mikrotik'
       ? ['Roteador', `${mt.user}@${mt.host}:${mt.port || 22} · ${[mt.export && '.rsc', mt.export_sensitive && '.rsc com dados sensíveis', mt.binary && '.backup cifrado'].filter(Boolean).join(', ')}`]
       : [f.kind === 'files' ? 'O que salvar' : 'Banco', f.kind === 'files' ? f.paths.join(', ') : db.mode === 'docker' ? `contêiner ${db.container}` : `${db.host}${db.port ? ':' + db.port : ''}`],
     ...(f.kind === 'files' && f.excludes.length ? [['Fica de fora', f.excludes.join(', ')] as [string, ReactNode]] : []),
     ['Agenda', `${cronLabel} · ${f.timezone}`], ['Tipo de backup', inc ? (asDir ? `Pasta completa ${fullDay(f.full_weekday)}; nos outros dias, o que não mudou é link físico para a pasta anterior` : `Full ${fullDay(f.full_weekday)}, incrementais nos outros dias`) : 'Completo (full) a cada execução'],
-    ...(f.kind === 'files' ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
+    ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
     ['Backup local', direct ? 'nenhum: gravado direto no storage' : `${f.dest_subdir.startsWith('/') ? f.dest_subdir : 'pasta padrão do agente'} · ${f.keep === 0 ? 'apagado após o envio' : `mantém ${f.keep} cópia(s)`}`],
     ['Storage', dest ? `${dest.name} · ${f.cloud_folder || 'pasta automática'} · ${retentionText(f.cloud_keep, f.cloud_keep_days, '', chains)}` : 'só a cópia local'],
     ['Situação', f.enabled ? 'Ativo' : 'Pausado'],
@@ -286,8 +293,8 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
             </select>
           </Field>
         </div>
-        <div role="radiogroup" aria-label="O que salvar" className="grid gap-3 sm:grid-cols-3">
-          {([['files', 'Pastas e arquivos', 'Qualquer pasta ou arquivo do agente, com exclusões.'], ['database', 'Banco de dados', 'MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.'], ['mikrotik', 'Roteador MikroTik', 'Export .rsc e backup .backup do RouterOS, por SSH a partir do agente.']] as const).map(([k, t, d]) => (
+        <div role="radiogroup" aria-label="O que salvar" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {([['files', 'Pastas e arquivos', 'Qualquer pasta ou arquivo do agente, com exclusões.'], ['database', 'Banco de dados', 'MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.'], ['mikrotik', 'Roteador MikroTik', 'Export .rsc e backup .backup do RouterOS, por SSH a partir do agente.'], ['group', 'Várias etapas', 'Arquivos, bancos (em contêiner ou na rede) e MikroTik no mesmo job, em sequência.']] as const).map(([k, t, d]) => (
             <button key={k} type="button" role="radio" aria-checked={f.kind === k} disabled={!!job && f.kind !== k} onClick={() => setF({ ...f, kind: k })}
               className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${f.kind === k ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
               <b className="block text-sm">{t}</b><span className="text-xs text-muted">{d}</span>
@@ -296,7 +303,7 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
         </div>
         {job && <p className="text-xs text-muted">O tipo do job não pode ser alterado depois de criado.</p>}
       </>)}
-      {step === 1 && (f.kind === 'files' ? (<>
+      {step === 1 && (isGroup ? <StepsEditor steps={steps} setSteps={(v) => { setSteps(v); setErr('') }} agentId={Number(f.agent_id)} agentName={agentName} /> : f.kind === 'files' ? (<>
         <PathList agentId={Number(f.agent_id)} label="Pastas e arquivos a salvar" items={f.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
           typeLabel="digitar um caminho" placeholder="/srv/dados" onPick={() => setTree('paths')}
           onChange={(paths) => setF((v) => ({ ...v, paths, excludes: v.excludes.filter((e) => !isExactPath(e) || paths.some((p) => e.startsWith(p === '/' ? '/' : p + '/'))) }))}
@@ -326,10 +333,10 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
               className={`rounded-xl border p-4 text-left transition ${!inc ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/60'}`}>
               <b className="block text-sm">Completo (full)</b><span className="text-xs text-muted">Cada execução gera um arquivo com tudo. Restauração simples, a partir de um único arquivo.</span>
             </button>
-            <button type="button" role="radio" aria-checked={inc} disabled={f.kind !== 'files'} onClick={() => setF({ ...f, backup_mode: 'incremental' })}
+            <button type="button" role="radio" aria-checked={inc} disabled={!filesLike} onClick={() => setF({ ...f, backup_mode: 'incremental' })}
               className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${inc ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/60'}`}>
               <b className="block text-sm">Full + incrementais</b>
-              <span className="text-xs text-muted">{f.kind === 'database' ? 'Bancos de dados são sempre completos: o dump é feito inteiro a cada execução.' : f.kind === 'mikrotik' ? 'Roteadores são sempre salvos por inteiro (a configuração é pequena).' : 'Um completo por semana e, nos outros dias, só o que mudou. Menos espaço e envios mais rápidos.'}</span>
+              <span className="text-xs text-muted">{isGroup ? 'Vale para as etapas de pastas e arquivos (bancos e roteadores são sempre completos): um completo por semana e, nos outros dias, só o que mudou.' : f.kind === 'database' ? 'Bancos de dados são sempre completos: o dump é feito inteiro a cada execução.' : f.kind === 'mikrotik' ? 'Roteadores são sempre salvos por inteiro (a configuração é pequena).' : 'Um completo por semana e, nos outros dias, só o que mudou. Menos espaço e envios mais rápidos.'}</span>
             </button>
           </div>
           {inc && (
@@ -354,7 +361,7 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Job ativo (roda sozinho na agenda)</label>
       </>)}
       {step === 3 && (<>
-        {f.kind === 'files' && (
+        {filesLike && (
           <div>
             <span className="mb-1.5 block text-sm font-medium">Formato do backup</span>
             <div role="radiogroup" aria-label="Formato do backup" className="grid gap-3 sm:grid-cols-2">
@@ -461,6 +468,128 @@ function JobForm({ job, agents, clouds, onDone }: { job: Job | null; agents: Age
         </dl>
       )}
     </Wizard>
+  )
+}
+
+// ---------------------------------------------------------------- jobs com várias etapas
+
+type StepKind = 'files' | 'database' | 'mikrotik'
+type StepState = { key: string; id?: number; label: string; kind: StepKind; paths: string[]; excludes: string[]; db: DbState; mt: ReturnType<typeof mtInitial>; job: Job | null; open: boolean }
+
+const STEP_KIND: Record<StepKind, { label: string; icon: IconName }> = {
+  files: { label: 'Pastas e arquivos', icon: 'jobs' }, database: { label: 'Banco de dados', icon: 'destinos' }, mikrotik: { label: 'MikroTik', icon: 'agentes' },
+}
+
+function dbInitial(job: Job | null): DbState {
+  return {
+    engine: job?.db?.engine ?? 'mysql', mode: job?.db?.mode ?? 'docker', container: job?.db?.container ?? '', host: job?.db?.host ?? '', port: job?.db?.port ?? 0,
+    user: job?.db?.user ?? '', password: '', auth_db: job?.db?.auth_db ?? '', databases: (job?.db?.databases ?? []).join('\n'), exclude_databases: (job?.db?.exclude_databases ?? []).join('\n'),
+    ssl_skip_verify: job?.db?.ssl_skip_verify ?? false, restore_test: job?.db?.restore_test ?? 'full', restore_image: job?.db?.restore_image ?? '',
+  }
+}
+
+function stepsInitial(children: Job[]): StepState[] {
+  return children.map((c) => ({ key: `s${c.id}`, id: c.id, label: c.step_label || c.name, kind: c.kind as StepKind, paths: c.paths ?? [], excludes: c.excludes ?? [],
+    db: dbInitial(c), mt: mtInitial(c.mikrotik), job: c, open: false }))
+}
+
+function stepSummary(s: StepState): string {
+  if (s.kind === 'files') return s.paths.length ? s.paths.join(', ') : 'nada selecionado'
+  if (s.kind === 'database') return `${ENGINE_LABEL[s.db.engine] ?? s.db.engine} · ${s.db.mode === 'docker' ? `contêiner ${s.db.container || '?'}` : `${s.db.host || '?'}${s.db.port ? ':' + s.db.port : ''} (rede)`}`
+  return `${s.mt.host || '?'}:${s.mt.port || 22}`
+}
+
+function stepsCheck(steps: StepState[]): string {
+  if (steps.length === 0) return 'Inclua pelo menos uma etapa.'
+  const seen = new Set<string>()
+  for (const [i, s] of steps.entries()) {
+    const n = `Etapa ${i + 1}${s.label.trim() ? ` (${s.label.trim()})` : ''}`
+    if (!s.label.trim()) return `${n}: dê um nome à etapa.`
+    if (seen.has(s.label.trim().toLowerCase())) return `Há duas etapas chamadas "${s.label.trim()}".`
+    seen.add(s.label.trim().toLowerCase())
+    if (s.kind === 'files' && s.paths.length === 0) return `${n}: selecione pelo menos uma pasta ou arquivo.`
+    if (s.kind === 'database' && s.db.mode === 'docker' && !s.db.container.trim()) return `${n}: escolha o contêiner do banco.`
+    if (s.kind === 'database' && s.db.mode === 'network' && !s.db.host.trim()) return `${n}: informe o endereço do servidor de banco.`
+    if (s.kind === 'mikrotik') { const m = mtCheck(s.mt); if (m) return `${n}: ${m}` }
+  }
+  return ''
+}
+
+function stepsPayload(steps: StepState[], files: { backup_mode: string; full_weekday: number; format: string }) {
+  return steps.map((s) => {
+    const b: Record<string, unknown> = { label: s.label.trim(), kind: s.kind }
+    if (s.id) b.id = s.id
+    if (s.kind === 'files') Object.assign(b, { paths: s.paths, excludes: s.excludes, ...files })
+    if (s.kind === 'database') b.db = dbPayload(s.db)
+    if (s.kind === 'mikrotik') b.mikrotik = mtPayload(s.mt)
+    return b
+  })
+}
+
+/** Etapas de um job com várias etapas: cada uma com o seu editor (os mesmos dos jobs simples), em ordem. */
+function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState[]; setSteps: (s: StepState[]) => void; agentId: number; agentName: string }) {
+  const [tree, setTree] = useState<string | null>(null)
+  const isExactPath = (p: string) => p.startsWith('/') && !/[*?]/.test(p)
+  const upd = (key: string, p: Partial<StepState>) => setSteps(steps.map((s) => (s.key === key ? { ...s, ...p } : s)))
+  const move = (i: number, d: number) => { const n = [...steps]; const [x] = n.splice(i, 1); n.splice(i + d, 0, x); setSteps(n) }
+  function add(kind: StepKind) {
+    const base = kind === 'files' ? 'Arquivos' : kind === 'database' ? 'Banco' : 'MikroTik'
+    let label = base
+    for (let n = 2; steps.some((s) => s.label.trim().toLowerCase() === label.toLowerCase()); n++) label = `${base} ${n}`
+    setSteps([...steps.map((s) => ({ ...s, open: false })), { key: `n${Date.now()}`, label, kind, paths: [], excludes: [], db: dbInitial(null), mt: mtInitial(null), job: null, open: true }])
+  }
+  const cur = steps.find((s) => s.key === tree)
+  return (
+    <div className="space-y-3">
+      {steps.length === 0 && <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">Nenhuma etapa ainda. Adicione abaixo o que este job salva.</p>}
+      {steps.map((s, i) => (
+        <div key={s.key} className={`rounded-xl border bg-surface ${s.open ? 'border-primary/60' : 'border-border'}`}>
+          <div className="flex flex-wrap items-center gap-2 p-3">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{i + 1}</span>
+            <span className="text-muted"><Icon name={STEP_KIND[s.kind].icon} size={16} /></span>
+            <span className="w-44 shrink-0 sm:w-52"><Input aria-label={`Nome da etapa ${i + 1}`} className="h-9" maxLength={40} value={s.label} onChange={(e) => upd(s.key, { label: e.target.value })} /></span>
+            <span className="text-xs text-muted">{STEP_KIND[s.kind].label}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted" title={stepSummary(s)}>{!s.open && stepSummary(s)}</span>
+            <span className="flex items-center gap-0.5">
+              <IconButton icon="subir" label="Mover para cima" disabled={i === 0} onClick={() => move(i, -1)} />
+              <IconButton icon="descer" label="Mover para baixo" disabled={i === steps.length - 1} onClick={() => move(i, 1)} />
+              <IconButton icon="editar" label={s.open ? 'Fechar' : 'Editar a etapa'} onClick={() => upd(s.key, { open: !s.open })} />
+              <IconButton icon="excluir" tone="danger" label="Remover a etapa" onClick={async () => {
+                if (s.id && !(await confirmar({ title: `Remover a etapa "${s.label}"?`, message: 'Ao salvar o job, o histórico desta etapa também é apagado. Os arquivos de backup já gerados não são apagados.', danger: true, confirmLabel: 'Remover' }))) return
+                setSteps(steps.filter((x) => x.key !== s.key))
+              }} />
+            </span>
+          </div>
+          {s.open && (
+            <div className="space-y-4 border-t border-border p-4">
+              {s.kind === 'files' && (<>
+                <PathList agentId={agentId} label="Pastas e arquivos a salvar" items={s.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
+                  typeLabel="digitar um caminho" placeholder="/srv/dados" onPick={() => setTree(s.key)}
+                  onChange={(paths) => upd(s.key, { paths, excludes: s.excludes.filter((e) => !isExactPath(e) || paths.some((p) => e.startsWith(p === '/' ? '/' : p + '/'))) })}
+                  except={s.excludes.filter(isExactPath)} onExceptChange={(ex) => upd(s.key, { excludes: [...s.excludes.filter((p) => !isExactPath(p)), ...ex] })}
+                  hint="Os caminhos são os do agente. Na árvore, desmarque uma subpasta dentro de uma pasta marcada para deixá-la de fora." />
+                <PathList agentId={agentId} label="Padrões de exclusão (opcional)" items={s.excludes.filter((p) => !isExactPath(p))} empty="Nenhum padrão."
+                  typeLabel="Adicionar um padrão (ex.: *.tmp)" placeholder="*.log  ou  cache/"
+                  onChange={(pats) => upd(s.key, { excludes: [...pats, ...s.excludes.filter(isExactPath)] })}
+                  hint={<><code>*.log</code>: arquivos por nome · <code>cache/</code>: pastas com esse nome, em qualquer lugar.</>} />
+              </>)}
+              {s.kind === 'database' && <DbSection db={s.db} setDb={(db) => upd(s.key, { db })} agentId={agentId} job={s.job} />}
+              {s.kind === 'mikrotik' && <MikrotikSection mt={s.mt} setMt={(mt) => upd(s.key, { mt })} agentId={agentId} jobId={s.job?.id} />}
+            </div>
+          )}
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">Adicionar etapa:</span>
+        {(Object.keys(STEP_KIND) as StepKind[]).map((k) => <Button key={k} type="button" variant="ghost" onClick={() => add(k)}><Icon name="mais" size={16} />{STEP_KIND[k].label}</Button>)}
+      </div>
+      <p className="text-xs text-muted">As etapas rodam em sequência, cada uma com o seu arquivo de backup e o seu histórico; a agenda, o storage e a retenção são os do job. Se uma etapa falhar, as outras continuam. Bancos em contêiner usam o acesso ao Docker do agente {agentName}; na rede, o agente precisa alcançar o servidor do banco.</p>
+      {tree && cur && (
+        <TreePicker title={`O que salvar em ${agentName} (${cur.label})`} intro="Marque as pastas e os arquivos. Marcar uma pasta inclui tudo o que há dentro dela; desmarque uma subpasta para deixá-la de fora." agentId={agentId}
+          roots={['/']} initial={cur.paths} initialExcludes={cur.excludes.filter(isExactPath)} confirmLabel="Usar a seleção" onClose={() => setTree(null)}
+          onConfirm={(paths, ex) => { upd(cur.key, { paths, excludes: [...cur.excludes.filter((p) => !isExactPath(p)), ...ex] }); setTree(null) }} />
+      )}
+    </div>
   )
 }
 

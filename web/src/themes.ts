@@ -5,13 +5,14 @@ export type ThemeMode = 'auto' | 'light' | 'dark'
 
 /** Temas embutidos: id do tema e o bloco de CSS (index.css) de cada modo. dark_only: o tema é sempre escuro. */
 export const THEMES: { id: string; label: string; light: string; dark: string; dark_only?: boolean }[] = [
-  { id: 'coruja', label: 'Coruja', light: 'coruja', dark: 'noturno' },
+  { id: 'coruja', label: 'Coruja', light: 'coruja', dark: 'coruja', dark_only: true },
+  { id: 'preto-verde', label: 'Preto e Verde', light: 'preto-verde', dark: 'preto-verde', dark_only: true },
+  { id: 'ametista', label: 'Ametista', light: 'ametista', dark: 'noturno' },
   { id: 'floresta', label: 'Floresta', light: 'floresta', dark: 'floresta-escuro' },
   { id: 'oceano', label: 'Oceano', light: 'oceano', dark: 'oceano-escuro' },
   { id: 'grafite', label: 'Grafite', light: 'grafite', dark: 'grafite-escuro' },
   { id: 'bordo', label: 'Bordô', light: 'bordo', dark: 'bordo-escuro' },
   { id: 'terracota', label: 'Terracota', light: 'terracota', dark: 'terracota-escuro' },
-  { id: 'onix', label: 'Ônix (preto)', light: 'onix', dark: 'onix', dark_only: true },
 ]
 
 export const MODES: { id: ThemeMode; label: string }[] = [
@@ -25,12 +26,13 @@ export const VAR_KEYS = ['bg', 'surface', 'text', 'muted', 'border', 'primary', 
 
 // Cores dos embutidos (só para as amostras na tela de Aparência; as de verdade estão em index.css).
 export const BUILTIN_SWATCH: Record<string, { light: string[]; dark: string[] }> = {
-  coruja: { light: ['#f6f5fb', '#3b2a6b', '#f5a524'], dark: ['#12101c', '#8b73e8', '#f5a524'] },
+  coruja: { light: ['#000000', '#f4f4f5', '#e3b341'], dark: ['#000000', '#f4f4f5', '#e3b341'] },
+  'preto-verde': { light: ['#000000', '#22c55e', '#fbbf24'], dark: ['#000000', '#22c55e', '#fbbf24'] },
+  ametista: { light: ['#f6f5fb', '#3b2a6b', '#f5a524'], dark: ['#12101c', '#8b73e8', '#f5a524'] },
   floresta: { light: ['#f1f6f2', '#1f6b45', '#e0a526'], dark: ['#0f1712', '#4fbf86', '#e8b648'] },
   oceano: { light: ['#f1f7f9', '#0b5f74', '#e8693f'], dark: ['#0a1519', '#45c4da', '#ff8d63'] },
   grafite: { light: ['#f3f4f6', '#2c3541', '#1f7fd1'], dark: ['#101216', '#a9bccf', '#5ab2ff'] },
   bordo: { light: ['#faf5f6', '#7b1e34', '#a97616'], dark: ['#170d10', '#e68aa0', '#e8b54d'] },
-  onix: { light: ['#000000', '#f4f4f5', '#e3b341'], dark: ['#000000', '#f4f4f5', '#e3b341'] },
   terracota: { light: ['#fbf6f2', '#a8441a', '#6b4fc4'], dark: ['#18110d', '#f39461', '#b6a1ff'] },
 }
 
@@ -51,7 +53,7 @@ export function applyTheme(id: string, custom: CustomTheme[] = [], mode: ThemeMo
   const root = document.documentElement
   VAR_KEYS.forEach((k) => root.style.removeProperty(cssName(k)))
   const builtin = THEMES.find((t) => t.id === ok) ?? THEMES[0]
-  root.setAttribute('data-theme', ct ? (m === 'dark' ? 'noturno' : 'coruja') : builtin[m])
+  root.setAttribute('data-theme', ct ? 'pacote' : builtin[m])
   root.setAttribute('data-theme-id', ok)
   root.setAttribute('data-mode', m)
   if (ct) {

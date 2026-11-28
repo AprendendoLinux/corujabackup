@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AprendendoLinux/corujabackup/internal/notify"
+	"github.com/AprendendoLinux/corujabackup/internal/report"
 )
 
 var tinyPNG, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
@@ -100,14 +101,29 @@ func TestPacoteDeTemaImportaAplicaEPreserva(t *testing.T) {
 	if c, _, _ := pub.raw("GET", "/api/branding/themes/acme/logo", nil, ""); c != 404 {
 		t.Fatalf("logo do tema removido deveria sumir: %d", c)
 	}
-	// o antigo tema "noturno" vira Coruja no modo escuro
+	// nomes antigos: "noturno" (o escuro da Coruja roxa) vira Ametista no modo escuro; "onix" (o preto) é a Coruja
 	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "noturno", "themes": []any{}, "mode": "light"})
-	if _, m2 = pub.do("GET", "/api/branding", nil); m2["theme"] != "coruja" || m2["mode"] != "dark" {
+	if _, m2 = pub.do("GET", "/api/branding", nil); m2["theme"] != "ametista" || m2["mode"] != "dark" {
 		t.Fatalf("noturno: %v %v", m2["theme"], m2["mode"])
 	}
+	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "onix", "themes": []any{}, "mode": "dark"})
+	if _, m2 = pub.do("GET", "/api/branding", nil); m2["theme"] != "coruja" {
+		t.Fatalf("onix: %v", m2["theme"])
+	}
+	for _, t2 := range []string{"preto-verde", "ametista", "terracota"} {
+		adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": t2, "themes": []any{}, "mode": "auto"})
+	}
 
-	// E-mail/PDF: cores do documento e logo do pacote.
+	// E-mail/PDF: a coruja só no tema Coruja; nos outros temas embutidos, sem logo (o nome do sistema)
+	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "terracota", "themes": []any{}})
+	if b := notify.LoadBrand(context.Background(), e.api.Store); len(b.LogoPNG) != 0 {
+		t.Fatal("terracota não usa a coruja como logo nos documentos")
+	}
 	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "coruja", "themes": []any{}})
+	if b := notify.LoadBrand(context.Background(), e.api.Store); !bytes.Equal(b.LogoPNG, report.DefaultLogo) {
+		t.Fatal("o tema Coruja usa a coruja como logo nos documentos")
+	}
+	// E-mail/PDF: cores do documento e logo do pacote.
 	if c, _, _ := adm.raw("POST", "/api/branding/themes/import", pkg, "application/zip"); c != 200 {
 		t.Fatal("reimportação")
 	}

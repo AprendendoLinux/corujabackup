@@ -272,7 +272,7 @@ func (s *Store) PurgeNotifications(ctx context.Context, olderThan time.Time) err
 
 // RunsBetween devolve as execuções iniciadas (ou previstas) no intervalo, da mais recente para a mais antiga.
 func (s *Store) RunsBetween(ctx context.Context, from, to time.Time) ([]Run, error) {
-	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE COALESCE(r.started_at, r.scheduled_for, r.created_at) >= ? AND COALESCE(r.started_at, r.scheduled_for, r.created_at) < ? ORDER BY COALESCE(r.started_at, r.scheduled_for, r.created_at) DESC, r.id DESC", from.UTC(), to.UTC())
+	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE r.group_uid IS NULL AND COALESCE(r.started_at, r.scheduled_for, r.created_at) >= ? AND COALESCE(r.started_at, r.scheduled_for, r.created_at) < ? ORDER BY COALESCE(r.started_at, r.scheduled_for, r.created_at) DESC, r.id DESC", from.UTC(), to.UTC())
 	if err != nil {
 		return nil, err
 	}

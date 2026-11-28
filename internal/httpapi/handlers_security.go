@@ -184,6 +184,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	line(`coruja_agents{state="revoked"} %d`, rev)
 
 	jobs, _ := s.Store.ListJobs(ctx)
+	jobs = store.TopLevel(jobs)
 	last, _ := s.Store.LastRuns(ctx)
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].ID < jobs[j].ID })
 	names := map[int64]string{}

@@ -77,12 +77,31 @@ footer.pe a{color:var(--muted)}footer.pe a:hover{color:var(--text)}
 .doc h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.02em;margin:10px 0 6px}
 .doc h2{font-size:20px;margin:30px 0 6px;color:var(--gold)}
 .doc p,.doc li{color:#d4d4d8}.doc i{color:var(--muted)}
+.telas-destaque{display:grid;grid-template-columns:1fr 210px;gap:28px;align-items:end;margin-top:34px}
+.tela{display:block;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface);text-decoration:none;color:inherit;box-shadow:0 18px 50px rgb(0 0 0 / .55);transition:border-color .2s,transform .2s}
+.tela:hover{border-color:#5c4813;transform:translateY(-3px)}
+.tela .barra{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid var(--border);background:var(--surface2)}
+.tela .barra i{width:9px;height:9px;border-radius:50%;background:#3f3f46}.tela .barra i:first-child{background:#7a5f1a}
+.tela img{display:block;width:100%;height:auto}
+.celular{border:1px solid #3f3f46;border-radius:30px;padding:9px;background:#0a0a0b;box-shadow:0 18px 50px rgb(0 0 0 / .6)}
+.celular .tela{border-radius:22px;box-shadow:none}
+.legenda{margin:12px 2px 0}.legenda b{display:block;font-size:16px}.legenda span{color:var(--muted);font-size:14px}
+.ancora{scroll-margin-top:90px}
+.telas-grade{display:grid;grid-template-columns:1fr 1fr;gap:34px 28px;margin-top:40px}
+.lb{display:none;position:fixed;inset:0;z-index:50;background:rgb(0 0 0 / .9);padding:24px;align-items:center;justify-content:center}
+.lb:target{display:flex}
+.lb .fundo{position:absolute;inset:0;cursor:zoom-out}
+.lb figure{position:relative;margin:0;max-width:min(1440px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.lb img{max-width:100%;max-height:calc(100vh - 110px);width:auto;height:auto;object-fit:contain;border:1px solid var(--border);border-radius:12px;align-self:center}
+.lb figcaption{text-align:center;color:var(--muted);font-size:14px}.lb figcaption b{color:var(--text)}
+.lb .x{position:absolute;top:14px;right:18px;z-index:1;color:var(--text);text-decoration:none;font-size:30px;line-height:1;padding:4px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--border)}
+@media (max-width:900px){.telas-destaque{grid-template-columns:1fr}.telas-destaque .cel{max-width:230px;justify-self:center}.telas-grade{grid-template-columns:1fr}}
 @media (max-width:900px){.hero .wrap{grid-template-columns:1fr}.coruja{width:min(240px,60vw);grid-row:1}.grade{grid-template-columns:1fr 1fr}.fluxo{grid-template-columns:1fr}.seta{transform:rotate(90deg);justify-self:center}.dois{grid-template-columns:1fr}}
 @media (max-width:600px){.grade{grid-template-columns:1fr}header.top nav{margin-left:0;width:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:8px}.hero{padding:44px 0}section{padding:52px 0}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}</style></head><body>
 <div class="aviso"><b>Projeto em desenvolvimento.</b> O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</div>
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
-<nav><a href="/#recursos">Recursos</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/#instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
+<nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/#instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
 <main class="doc"><div class="card"><h1>Política de privacidade</h1><p><i>Atualizada em 26/11/2026.</i></p>
 <h2>Quem trata os seus dados</h2>
 <p>O Coruja Backup é um software <b>auto-hospedado</b>: ele roda nos servidores de quem o instala. Os autores do projeto <b>não operam nenhum serviço que receba, armazene ou processe</b> os seus arquivos, tokens ou dados pessoais.</p>

@@ -30,7 +30,7 @@ export function useFavicon(brand: Branding) {
     let current = 0
     const update = () => {
       const mine = ++current
-      const fallback = () => setIcon('/favicon.png', 'image/png')
+      const fallback = () => (activeTheme() || 'coruja') === 'coruja' ? setIcon('/favicon.png', 'image/png') : setIcon(themedIcon(), 'image/svg+xml')
       const url = logoURL(brand, activeTheme() || brand.theme)
       if (!url) { fallback(); return }
       const img = new Image()
@@ -66,5 +66,30 @@ export default function Logo({ size = 36 }: { size?: number }) {
   if (src) {
     return <img src={src} alt={brand.name} height={size} style={{ height: size, maxWidth: size * 4, objectFit: 'contain' }} />
   }
-  return <img src="/logo-coruja.png" alt={brand.name} width={size} height={size} style={{ width: size, height: size, objectFit: 'contain' }} />
+  if (tid === 'coruja' || !tid) { // o tema Coruja tem a coruja de verdade como logo
+    return <img src="/logo-coruja.png" alt={brand.name} width={size} height={size} style={{ width: size, height: size, objectFit: 'contain' }} />
+  }
+  return ( // os outros temas: a corujinha desenhada nas cores do tema
+    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label={brand.name}>
+      <rect width="64" height="64" rx="14" fill="var(--primary)" />
+      <path d={OWL_BODY} fill="var(--accent)" />
+      <circle cx="24" cy="31" r="7" fill="#fff" />
+      <circle cx="40" cy="31" r="7" fill="#fff" />
+      <circle cx="24" cy="31" r="3.2" fill="var(--primary)" />
+      <circle cx="40" cy="31" r="3.2" fill="var(--primary)" />
+      <path d="M29 38h6l-3 6z" fill="var(--primary)" />
+    </svg>
+  )
+}
+
+const OWL_BODY = 'M14 14l9 7h18l9-7v22c0 11-8 18-18 18S14 47 14 36z'
+
+/** Ícone da aba dos temas sem a coruja em PNG: a corujinha desenhada, nas cores atuais do tema. */
+function themedIcon(): string {
+  const c = getComputedStyle(document.documentElement)
+  const v = (k: string, d: string) => c.getPropertyValue(k).trim() || d
+  const pr = v('--primary', '#3b2a6b'), ac = v('--accent', '#f5a524')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${pr}"/><path d="${OWL_BODY}" fill="${ac}"/>` +
+    `<circle cx="24" cy="31" r="7" fill="#fff"/><circle cx="40" cy="31" r="7" fill="#fff"/><circle cx="24" cy="31" r="3.2" fill="${pr}"/><circle cx="40" cy="31" r="3.2" fill="${pr}"/><path d="M29 38h6l-3 6z" fill="${pr}"/></svg>`
+  return 'data:image/svg+xml,' + encodeURIComponent(svg)
 }

@@ -38,7 +38,6 @@ func (b Brand) Credit() string {
 
 func DefaultBrand() Brand {
 	return Brand{Name: "Coruja Backup", Primary: "#111113", Accent: "#9a7413", Bg: "#f5f5f4", Text: "#0c0c0d", Muted: "#57575c", Border: "#e4e4e7", Ok: "#1a8a4c", Danger: "#c22f2f", Version: "0.0.8",
-		LogoPNG: DefaultLogo, LogoMIME: "image/png",
 		CreditLabel: DefaultCreditLabel, CreditName: DefaultCreditName, CreditURL: DefaultCreditURL}
 }
 

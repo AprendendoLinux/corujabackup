@@ -47,8 +47,11 @@ func LoadBrand(ctx context.Context, st *store.Store) report.Brand {
 			b.CreditLabel, b.CreditName, b.CreditURL = c.Label, c.Name, c.URL
 		}
 	}
-	vars := builtinColors["coruja"] // DefaultBrand já traz a coruja padrão como logo; um logo próprio ou do tema substitui
+	vars := builtinColors["coruja"]
 	theme := m["brand.theme"]
+	if theme == "" || theme == "coruja" || theme == "onix" { // o tema Coruja tem a coruja como logo (um logo próprio substitui)
+		b.LogoPNG, b.LogoMIME = report.DefaultLogo, "image/png"
+	}
 	if c, ok := builtinColors[theme]; ok {
 		vars = c
 	} else if theme != "" {

@@ -199,10 +199,12 @@ func TestHistoryAgrupaPorDiaNoFuso(t *testing.T) {
 	}
 }
 
-// Sem logo próprio, e-mail e PDF usam a coruja padrão (um PNG de verdade, embutido).
+// A coruja padrão de e-mail e PDF (tema Coruja) é um PNG de verdade, embutido.
 func TestLogoPadrao(t *testing.T) {
-	b := DefaultBrand()
-	if len(b.LogoPNG) < 1000 || !strings.HasPrefix(string(b.LogoPNG), "\x89PNG") || b.LogoMIME != "image/png" {
-		t.Fatalf("logo padrão: %d bytes, %s", len(b.LogoPNG), b.LogoMIME)
+	if len(DefaultLogo) < 1000 || !strings.HasPrefix(string(DefaultLogo), "\x89PNG") {
+		t.Fatalf("logo padrão: %d bytes", len(DefaultLogo))
+	}
+	if len(DefaultBrand().LogoPNG) != 0 {
+		t.Fatal("sem tema definido, quem escolhe o logo é LoadBrand (só o tema Coruja usa a coruja)")
 	}
 }

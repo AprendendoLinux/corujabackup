@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AprendendoLinux/corujabackup/internal/notify"
+	"github.com/AprendendoLinux/corujabackup/internal/report"
 )
 
 var tinyPNG, _ = base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
@@ -113,8 +114,16 @@ func TestPacoteDeTemaImportaAplicaEPreserva(t *testing.T) {
 		adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": t2, "themes": []any{}, "mode": "auto"})
 	}
 
-	// E-mail/PDF: cores do documento e logo do pacote.
+	// E-mail/PDF: a coruja só no tema Coruja; nos outros temas embutidos, sem logo (o nome do sistema)
+	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "terracota", "themes": []any{}})
+	if b := notify.LoadBrand(context.Background(), e.api.Store); len(b.LogoPNG) != 0 {
+		t.Fatal("terracota não usa a coruja como logo nos documentos")
+	}
 	adm.mustOK("PUT", "/api/branding", map[string]any{"name": "Acme", "theme": "coruja", "themes": []any{}})
+	if b := notify.LoadBrand(context.Background(), e.api.Store); !bytes.Equal(b.LogoPNG, report.DefaultLogo) {
+		t.Fatal("o tema Coruja usa a coruja como logo nos documentos")
+	}
+	// E-mail/PDF: cores do documento e logo do pacote.
 	if c, _, _ := adm.raw("POST", "/api/branding/themes/import", pkg, "application/zip"); c != 200 {
 		t.Fatal("reimportação")
 	}

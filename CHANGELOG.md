@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não publicado]
+## [0.0.35] - Agente do Server não fica mais preso num token antigo
 - **Correção: agente do Server preso num token antigo:** se o Server reiniciasse antes de o agente da própria máquina (`agent`) se matricular, ele gravava um token novo, mas o agente continuava oferecendo o que leu na subida e era recusado ("token inválido, expirado ou já utilizado") até ser reiniciado também. Agora, enquanto não está matriculado, o agente relê o arquivo do token a cada conexão do Server e usa o mais novo. **Exige agente 0.0.35.**
 
 ## [0.0.34] - Jobs com várias etapas e o novo tema Coruja

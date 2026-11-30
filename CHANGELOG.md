@@ -1,5 +1,10 @@
 # Changelog
 
+## [Não publicado] - Job: seletor de compartilhamentos e etapas mais curtas
+- **Seletor de compartilhamentos:** no job, o campo do compartilhamento SMB ou da exportação NFS abre uma janela no estilo do seletor de pastas, com a lista que o equipamento devolve (com ícones, filtro quando há muitos e o atual marcado) e um campo para digitar o nome, em vez da fileira de etiquetas embaixo do campo.
+- **Editor de job sem rolagem:** a etapa Storage foi dividida em **Storage** (storage, acesso, compartilhamento, pasta, Testar gravação, como gravar e retenção) e **Cópia local** (formato, pasta no agente e cópias que ficam lá). Storage e acesso, e compartilhamento e pasta, ficam lado a lado, e "Como gravar" vira dois cartões. Numa tela de notebook, cada etapa cabe sem barra de rolagem.
+- Correção: "Pasta no exportação" passa a ser "Pasta na exportação".
+
 ## [0.0.40] - Testar gravação no job
 - **Testar gravação no passo Storage do job:** o botão **Testar gravação** faz o agente do job gravar, reler, renomear e apagar um arquivo pequeno **na pasta final do job** (acesso + compartilhamento + pasta base + pasta do job, inclusive a automática), como num backup, criando as pastas que faltarem. Mostra na hora se o acesso escolhido tem permissão de gravar ali (e o espaço livre, quando o storage informa). Vale para storages de rede e pasta local; operadores também podem usar.
 

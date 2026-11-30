@@ -139,24 +139,19 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <h2 id="configurar">5. Token e porta</h2>
 <p>O pacote instala o serviço <code>coruja-agent</code>, que já sobe esperando o token. O token gerado no painel e a porta vão em <code>/etc/coruja-agent/coruja-agent.conf</code>.</p>
 <div class="gerador" id="gerador" hidden>
-<h3>Gere os comandos com o seu token</h3>
-<p>Cole o token do painel (<b>Agentes › Novo agente</b>), confira a porta e clique em <b>Gerar comandos</b>: eles saem prontos para copiar e colar na máquina do agente. O token fica só no seu navegador; nada é enviado.</p>
+<h3>Gere o comando com o seu token</h3>
+<p>Com o pacote instalado (seção 3 ou 4), cole o token do painel (<b>Agentes › Novo agente</b>), confira a porta e clique em <b>Gerar comando</b>: ele sai pronto para copiar e colar na máquina do agente. O token fica só no seu navegador; nada é enviado.</p>
 <div class="campos">
-<label>Sistema da máquina do agente<select id="g-sis"><option value="deb">Debian, Ubuntu, Mint e derivados</option><option value="rpm">Oracle Linux, AlmaLinux, Rocky, CentOS, RHEL</option></select></label>
-<label>Porta do agente<input id="g-porta" type="text" inputmode="numeric" value="23847" autocomplete="off" aria-describedby="g-erro"></label>
 <label class="largo">Token de matrícula<input id="g-token" type="text" placeholder="cb1...." autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="g-erro"></label>
+<label>Porta do agente<input id="g-porta" type="text" inputmode="numeric" value="23847" autocomplete="off" aria-describedby="g-erro"></label>
 </div>
-<label class="marcar"><input id="g-instalar" type="checkbox" checked> Incluir a instalação (repositório e pacote)</label>
-<p><button type="button" class="gerar" id="g-gerar">Gerar comandos</button></p>
+<p><button type="button" class="gerar" id="g-gerar">Gerar comando</button></p>
 <p id="g-erro" class="erro" role="alert"></p>
 <div id="g-resultado" hidden>
 <pre id="g-saida"></pre>
 <p class="lembrete" id="g-lembrete"></p>
 </div>
 </div>
-<p>Ou à mão (o painel também mostra este comando preenchido):</p>
-<pre>sudo sed -i -e 's|^TOKEN=.*|TOKEN=<span class="c">cb1....</span>|' -e 's|^PORTA=.*|PORTA=23847|' /etc/coruja-agent/coruja-agent.conf
-<span class="k">sudo systemctl restart coruja-agent</span></pre>
 <p class="lembrete">⚠ Lembrete: libere a porta do agente (<b>23847/tcp</b>, ou a que você escolheu) no firewall da máquina, só para o IP do Server: é por ela que o Server conecta no agente.</p>
 <p>Acompanhe com <code>sudo journalctl -u coruja-agent -f</code>. Sem Docker na máquina, bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados (<code>mysqldump</code>, <code>pg_dump</code>, <code>mongodump</code>).</p>
 

@@ -206,7 +206,8 @@ function AgentWizard({ onChange, onClose }: { onChange: () => void; onClose: () 
 
 type Method = 'compose' | 'run' | 'deb' | 'rpm'
 
-const RELEASE = 'https://github.com/AprendendoLinux/corujabackup/releases/latest/download'
+/** Repositório APT/YUM do agente, assinado com GPG (GitHub Pages, 0.0.37): instala e atualiza pelo gerenciador de pacotes. */
+const REPO = 'https://aprendendolinux.github.io/corujabackup'
 
 /** Passo de instalação: primeiro pergunta como instalar e só então mostra o comando daquele jeito. */
 function Created({ c }: { c: NewAgent }) {
@@ -243,10 +244,12 @@ function Created({ c }: { c: NewAgent }) {
   // pacote (sem Docker, 0.0.36): token e porta vão para /etc/coruja-agent/coruja-agent.conf
   const conf = `sudo sed -i -e 's|^TOKEN=.*|TOKEN=${c.token}|' -e 's|^PORTA=.*|PORTA=${port}|' /etc/coruja-agent/coruja-agent.conf
 sudo systemctl restart coruja-agent`
-  const deb = `curl -fLo /tmp/coruja-agent.deb ${RELEASE}/coruja-agent_$(dpkg --print-architecture).deb
-sudo apt install -y /tmp/coruja-agent.deb
+  const deb = `curl -fsSL ${REPO}/coruja-backup.gpg | sudo tee /usr/share/keyrings/coruja-backup.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] ${REPO}/apt stable main" | sudo tee /etc/apt/sources.list.d/coruja-backup.list >/dev/null
+sudo apt-get update && sudo apt-get install -y coruja-agent
 ${conf}`
-  const rpm = `sudo yum install -y ${RELEASE}/coruja-agent.$(uname -m).rpm
+  const rpm = `sudo curl -fsSLo /etc/yum.repos.d/coruja-backup.repo ${REPO}/coruja-backup.repo
+sudo yum install -y coruja-agent
 ${conf}`
   const text: Record<Method, string> = { compose, run, deb, rpm }
   const pkg = method === 'deb' || method === 'rpm'
@@ -285,7 +288,7 @@ ${conf}`
               : <>Com ufw: <code>{`sudo ufw allow from IP_DO_SERVER to any port ${port} proto tcp`}</code></>}</li>
           <li>O agente roda como o serviço <code>coruja-agent</code> (systemd), lê a máquina inteira e guarda os backups locais em <code>/var/backups/coruja-agent</code>. O token e a porta ficam em <code>/etc/coruja-agent/coruja-agent.conf</code> (dá para editar à mão e rodar <code>sudo systemctl restart coruja-agent</code>); log: <code>sudo journalctl -u coruja-agent -f</code>.</li>
           <li><b>Sem Docker</b>, bancos em contêiner e o teste de restauração real ficam indisponíveis. Bancos <b>pela rede</b> usam os clientes instalados na máquina: <code>mysqldump</code>/<code>mariadb-dump</code>, <code>pg_dump</code> ou <code>mongodump</code>.</li>
-          <li>Para atualizar depois, rode de novo {method === 'deb' ? 'os dois primeiros comandos' : 'o primeiro comando'} (o agente continua matriculado).{method === 'deb' && <> O download usa o <code>curl</code> (se faltar: <code>sudo apt install curl</code>).</>}</li>
+          <li>O pacote vem do repositório assinado do Coruja Backup: as versões novas chegam com {method === 'deb' ? <code>sudo apt-get update && sudo apt-get upgrade</code> : <code>sudo yum update coruja-agent</code>} (o agente continua matriculado).{method === 'deb' && <> Os comandos usam o <code>curl</code> (se faltar: <code>sudo apt-get install -y curl</code>).</>}</li>
         </ul>
         ) : (
         <ul className="list-disc space-y-1 pl-5 text-muted">

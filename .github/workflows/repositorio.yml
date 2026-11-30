@@ -1,0 +1,53 @@
+name: Repositório
+# Repositório APT e YUM do agente (0.0.37), no GitHub Pages: https://aprendendolinux.github.io/corujabackup/
+# Depois de cada Release (ou à mão), junta os pacotes .deb/.rpm das 3 releases mais novas, assina com a chave do
+# repositório (segredo REPO_GPG_PRIVATE_KEY) e publica. Instalação: apt-get install coruja-agent / yum install coruja-agent.
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: repositorio
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pacotes das 3 releases mais novas
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p pkgs
+          for tag in $(gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName'); do
+            # só os nomes com versão (as cópias de nome fixo ficam de fora); releases antigas sem pacote são puladas
+            gh release download "$tag" -D pkgs -p 'coruja-agent_*-1_*.deb' -p 'coruja-agent-*-1.*.rpm' || true
+          done
+          ls -l pkgs
+          ls pkgs/*.deb pkgs/*.rpm >/dev/null
+      - name: Montar e assinar (contêiner Debian, o mesmo do teste local)
+        env:
+          REPO_GPG_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
+        run: |
+          docker run --rm -e REPO_GPG_KEY -e UID_GID="$(id -u):$(id -g)" -v "$PWD":/src -w /src debian:12 sh -ec '
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg apt-utils createrepo-c rpm >/dev/null
+            sh scripts/build-repo.sh pkgs site-repo
+            chown -R "$UID_GID" site-repo'
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site-repo
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

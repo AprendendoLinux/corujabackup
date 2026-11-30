@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
@@ -229,5 +230,42 @@ func TestTestarGravacaoDoJob(t *testing.T) {
 	od := addCloud(t, e, "od", "connected")
 	if code, _ := adm.do("POST", "/api/clouds/"+itoa(int(od))+"/write-test", map[string]any{"agent_id": ag.ID, "job_name": "x"}); code != 409 {
 		t.Fatalf("nuvem: %d", code)
+	}
+}
+
+// Histórico: cada execução guarda em que storage ficou (nome e compartilhamento), como era ao terminar.
+func TestHistoricoGuardaStorage(t *testing.T) {
+	e := newEnv(t)
+	realClouds(e)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-hist")
+	ctx := context.Background()
+	nas := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "NAS", "config": map[string]any{"type": "smb", "host": "nas.local"}, "label": "ti", "access": map[string]any{"user": "ti", "password": "x"},
+	})["id"].(float64))
+	jid := int64(adm.mustOK("POST", "/api/jobs", map[string]any{"name": "site", "agent_id": ag.ID, "paths": []string{"/srv"}, "keep": 3,
+		"cloud_account_id": nas, "cloud_keep": 3, "dest_share": "TI"})["id"].(float64))
+	now := time.Now().UTC()
+	report := func(uid, cloud, kind string) {
+		t.Helper()
+		if err := e.api.Store.ApplyReport(ctx, store.Report{UID: uid, JobID: jid, AgentID: ag.ID, Trigger: "manual", Final: true, Status: "ok",
+			StartedAt: now, FinishedAt: now.Add(time.Second), CloudStatus: cloud, BackupKind: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report("00000000-0000-0000-0000-000000000001", "ok", "incremental")
+	report("00000000-0000-0000-0000-000000000002", "", "full") // não foi ao storage
+	// trocar o storage do job depois não muda o histórico
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(jid)), map[string]any{"clear_cloud": true})
+	got := map[string]map[string]any{}
+	for _, r := range adm.mustOK("GET", "/api/runs", nil)["runs"].([]any) {
+		m := r.(map[string]any)
+		got[m["uid"].(string)] = m
+	}
+	if r := got["00000000-0000-0000-0000-000000000001"]; r["dest_name"] != "NAS › TI" || r["backup_kind"] != "incremental" {
+		t.Fatalf("execução no storage: %v", r)
+	}
+	if r := got["00000000-0000-0000-0000-000000000002"]; r["dest_name"] != "" || r["backup_kind"] != "full" {
+		t.Fatalf("execução só no agente: %v", r)
 	}
 }

@@ -65,17 +65,19 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
       <Card className="overflow-x-auto p-0">
         <table className="w-full text-sm">
           <thead className="border-b border-border text-left text-muted">
-            <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Estado</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
+            <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Storage</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
           </thead>
           <tbody>
-            {runs.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
+            {runs.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
             {runs.map((r) => (
               <tr key={r.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => setOpen(r.id)}>
-                <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}{r.backup_kind === 'incremental' ? ' · incremental' : ''}</div></td>
-                <td className="p-3"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
-                <td className="p-3"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}{r.cloud_status === 'ok' && <div className="mt-1 text-xs text-muted">☁ no storage</div>}{r.cloud_status === 'failed' && <div className="mt-1 text-xs text-danger">☁ envio falhou</div>}</td>
-                <td className="p-3 text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
-                <td className="p-3 text-muted">{fmtBytes(r.bytes_output)}</td>
+                <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
+                <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
+                <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
+                <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}</td>
+                <td className="p-3"><StorageCell r={r} /></td>
+                <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
+                <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
                 <td className="p-3 text-muted">{r.files || '—'}</td>
               </tr>
             ))}
@@ -180,7 +182,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'Pasta (arquivos abertos)' : 'Arquivo'} v={r.output_name || '—'} /></div>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
         </>)}
-        {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'falhou'})`} v={r.cloud_path || '—'} /></div>}
+        {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'envio falhou'})`} v={r.dest_name ? `${r.dest_name} › ${r.cloud_path || '—'}` : r.cloud_path || '—'} /></div>}
       </dl>
 
       {groupRun > 0 && <button className="text-sm text-primary hover:underline" onClick={() => onOpen(groupRun)}>← Esta é uma etapa de um job com várias etapas: ver a execução completa</button>}
@@ -317,6 +319,26 @@ cp -a "${where}/etc/exemplo.conf" /etc/exemplo.conf
       <CopyBox text={text} />
       {run.cloud_path && <p className="text-xs text-muted">Cópia no storage: <code>{run.cloud_path}</code>.</p>}
       <p className="text-xs text-muted">Teste a restauração num ambiente separado antes de aplicar em produção.</p>
+    </div>
+  )
+}
+
+/** Full ou incremental: só se sabe ao terminar (antes disso, ou sem backup gerado, fica um traço). */
+function KindTag({ r }: { r: Run }) {
+  if (r.status !== 'ok' && r.status !== 'warning') return <span className="text-muted">—</span>
+  return r.backup_kind === 'incremental'
+    ? <span className="inline-flex rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Incremental</span>
+    : <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-xs font-medium">Full</span>
+}
+
+/** Em que storage o backup ficou (foto do momento da execução) e se o envio foi conferido. */
+function StorageCell({ r }: { r: Run }) {
+  if (r.cloud_status === 'none') return <span className="text-xs text-muted">{r.status === 'ok' || r.status === 'warning' ? 'só no agente' : '—'}</span>
+  const name = r.dest_name || 'storage'
+  return (
+    <div className="max-w-[12rem]">
+      <div className="truncate" title={name}>☁ {name}</div>
+      {r.cloud_status === 'ok' ? <div className="text-xs text-muted">enviado e conferido</div> : <div className="text-xs text-danger">envio falhou</div>}
     </div>
   )
 }

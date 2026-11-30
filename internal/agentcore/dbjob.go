@@ -301,6 +301,8 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 			return nil, err
 		}
 		return json.Marshal(r)
+	case "backup_files":
+		return c.backupFiles(ctx, m.Payload)
 	case "dest_folders":
 		var req struct {
 			Config netdest.Config `json:"config"`

@@ -9,6 +9,9 @@ import { FolderList, FolderPicker } from '../Picker'
 type Entry = { name: string; dir: boolean; link?: boolean; size: number; modified: number; here: boolean; files?: number }
 type Listing = { dir: string; entries: Entry[]; files: number; incremental: boolean; chain: number }
 type Version = { archive: string; size: number; modified: number; backups: number; latest: string }
+/** O que ainda existe de cada backup (0.0.37): ok, apagado (missing) ou com a cadeia incompleta (broken). */
+type RunPresence = { state: 'ok' | 'missing' | 'broken'; missing?: string[]; no_full?: boolean }
+type Presence = { checked: boolean; where: string[]; errors: string[]; runs: Record<string, RunPresence>; problems: number }
 
 const fmtWhen = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
 const fmtUnix = (n: number) => (n ? new Date(n * 1000).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -31,7 +34,18 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [runId, setRunId] = useState(0)
   const [err, setErr] = useState('')
+  const [presence, setPresence] = useState<Presence | null>(null)
+  const [checking, setChecking] = useState(false)
   useEffect(() => { api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => { setJobs(r.jobs); if (!jobParam) { const f = r.jobs.find((j) => j.kind !== 'mikrotik' && j.kind !== 'group'); if (f) setJobId(f.id) } }).catch((x) => setErr((x as ApiError).message)) }, [jobParam])
+  // confere onde os backups ficam (pasta do agente, storage, nuvem) o que ainda existe: marca apagados e cadeias incompletas
+  useEffect(() => {
+    setPresence(null)
+    if (!jobId) return
+    let vivo = true
+    setChecking(true)
+    api<Presence>('GET', `/api/jobs/${jobId}/presence`).then((p) => { if (vivo) setPresence(p) }).catch(() => { /* sem conferência: nada marcado */ }).finally(() => { if (vivo) setChecking(false) })
+    return () => { vivo = false }
+  }, [jobId])
   useEffect(() => {
     setRuns(null); setRunId(0)
     if (!jobId) return
@@ -43,6 +57,7 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
   }, [jobId])
   const job = jobs.find((j) => j.id === jobId)
   const run = runs?.find((r) => r.id === runId) ?? null
+  const pres = (id: number): RunPresence | undefined => (presence?.checked ? presence.runs[String(id)] : undefined)
   const byArchive = useMemo(() => new Map((runs ?? []).map((r) => [r.output_name, r])), [runs])
   const groups = useMemo(() => {
     const g: { day: string; runs: Run[] }[] = []
@@ -72,33 +87,55 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
       {runs && runs.length > 0 && job && (
         <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
           <Card className="min-w-0 p-0">
-            <div className="border-b border-border px-4 py-3"><h2 className="font-semibold">Linha do tempo</h2><p className="text-xs text-muted">{runs.length} backup(s); o mais recente no topo</p></div>
+            <div className="border-b border-border px-4 py-3"><h2 className="font-semibold">Linha do tempo</h2><p className="text-xs text-muted">{runs.length} backup(s); o mais recente no topo</p>
+              <p className="mt-1 text-xs text-muted" aria-live="polite">
+                {checking ? <span className="inline-flex items-center gap-1.5"><Spinner /> conferindo os arquivos…</span>
+                  : presence?.checked ? (presence.problems ? <span className="text-danger">{presence.problems} backup(s) não podem ser restaurados</span> : <>arquivos conferidos: {presence.where.join(', ')}</>)
+                  : presence ? <span title={presence.errors.join('; ')}>arquivos não conferidos: {presence.errors[0]}</span> : null}
+              </p></div>
             <ol className="scroll-fino max-h-[70vh] overflow-y-auto p-2" aria-label="Backups">
               {groups.map((g) => (
                 <li key={g.day}>
                   <div className="px-2 pb-1 pt-2 text-xs font-medium text-muted">{g.day}</div>
                   <ul className="space-y-1">
-                    {g.runs.map((r) => (
+                    {g.runs.map((r) => { const p = pres(r.id); return (
                       <li key={r.id}>
                         <button type="button" onClick={() => setRunId(r.id)} aria-current={r.id === runId}
                           className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition ${r.id === runId ? 'bg-primary text-primary-contrast' : 'hover:bg-bg'}`}>
                           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${r.backup_kind === 'incremental' ? 'border-2 border-current' : 'bg-current'}`} aria-hidden />
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium tabular-nums">{new Date(r.started_at ?? r.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                          <span className={`min-w-0 flex-1 ${p?.state === 'missing' ? 'opacity-60' : ''}`}>
+                            <span className={`block font-medium tabular-nums ${p?.state === 'missing' ? 'line-through' : ''}`}>{new Date(r.started_at ?? r.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
                             <span className={`block truncate text-xs ${r.id === runId ? 'opacity-80' : 'text-muted'}`}>{r.backup_kind === 'incremental' ? 'incremental' : 'full'} · {fmtBytes(r.bytes_output)}{r.status === 'warning' ? ' · com avisos' : ''}</span>
+                            {p && p.state !== 'ok' && <span className={`block text-xs font-medium ${r.id === runId ? '' : 'text-danger'}`}>{p.state === 'missing' ? '⚠ arquivo apagado' : '⚠ cadeia incompleta'}</span>}
                           </span>
                         </button>
                       </li>
-                    ))}
+                    ) })}
                   </ul>
                 </li>
               ))}
             </ol>
           </Card>
-          {run && job.kind === 'database' && <DbRestore key={run.id} me={me} run={run} />}
-          {run && job.kind === 'files' && <Browser key={run.id} me={me} job={job} run={run} byArchive={byArchive} onPick={(id) => setRunId(id)} />}
+          {run && (
+            <div className="min-w-0 space-y-3">
+              {(pres(run.id)?.state ?? 'ok') !== 'ok' && <Unrestorable p={pres(run.id)!} />}
+              {job.kind === 'database' && <DbRestore key={run.id} me={me} run={run} />}
+              {job.kind === 'files' && <Browser key={run.id} me={me} job={job} run={run} byArchive={byArchive} onPick={(id) => setRunId(id)} />}
+            </div>
+          )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Aviso do backup que não pode ser restaurado: o arquivo dele sumiu, ou falta uma peça da cadeia antes dele. */
+function Unrestorable({ p }: { p: RunPresence }) {
+  return (
+    <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm">
+      {p.state === 'missing'
+        ? <><b>O arquivo deste backup não existe mais</b> (a retenção ou alguém o apagou). Escolha outro ponto na linha do tempo.</>
+        : <><b>Cadeia incompleta:</b> este incremental só tem o que mudou e depende {p.no_full ? 'de um backup full que nem está mais no histórico' : <>de {p.missing!.length > 1 ? 'arquivos' : 'um arquivo'} que não {p.missing!.length > 1 ? 'existem' : 'existe'} mais: <span className="break-all font-mono text-xs">{p.missing!.join(', ')}</span></>}. A restauração não teria de onde partir: escolha um backup a partir do full seguinte.</>}
     </div>
   )
 }

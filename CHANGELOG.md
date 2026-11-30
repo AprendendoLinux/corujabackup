@@ -1,5 +1,8 @@
 # Changelog
 
+## [0.0.40] - Testar gravação no job
+- **Testar gravação no passo Storage do job:** o botão **Testar gravação** faz o agente do job gravar, reler, renomear e apagar um arquivo pequeno **na pasta final do job** (acesso + compartilhamento + pasta base + pasta do job, inclusive a automática), como num backup, criando as pastas que faltarem. Mostra na hora se o acesso escolhido tem permissão de gravar ali (e o espaço livre, quando o storage informa). Vale para storages de rede e pasta local; operadores também podem usar.
+
 ## [0.0.39] - Storage de rede = equipamento, com vários acessos
 - **Um storage por equipamento, não por compartilhamento:** o storage de rede passa a ser o **equipamento** (o NAS ou servidor: tipo, endereço e porta). As credenciais viram **acessos**: um equipamento pode ter vários, um por usuário, cada um com as permissões dele (no NFS, o UID/GID de quem grava). O **compartilhamento SMB** ou a **exportação NFS** é escolhido em **cada job**, junto com o acesso, e a pasta dentro dele. Trocar a senha ou o endereço do NAS passa a ser feito num lugar só.
 - **Procurar compartilhamentos:** no job, **Procurar…** pede ao equipamento a lista de compartilhamentos (SMB; os administrativos, como `C$`, ficam de fora) ou de exportações (NFS, como no `showmount -e`), com o acesso escolhido. O teste do storage e de cada acesso entra com o usuário e mostra o que achou. **Exige agente 0.0.39** para listar (com agente antigo, digite o nome).

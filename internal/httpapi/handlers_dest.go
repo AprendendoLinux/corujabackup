@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/agentsrv"
+	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
@@ -358,6 +359,72 @@ func (s *Server) destShares(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 	}
 	payload, _ := json.Marshal(cfg)
 	s.agentCallNewer(w, r, agentID, "dest_access_test", payload, 70*time.Second, "listar os compartilhamentos (ou digite o nome)")
+}
+
+// destWriteTest é o "Testar gravação" do job: o agente do job grava, relê, renomeia e apaga um arquivo pequeno na pasta
+// final do job (acesso + compartilhamento + pasta base + pasta do job, criando as pastas que faltarem), como num backup.
+func (s *Server) destWriteTest(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	id, ok := pathID(r)
+	if !ok || s.Clouds == nil {
+		writeErr(w, 400, "id inválido")
+		return
+	}
+	var in struct {
+		AgentID  int64  `json:"agent_id"`
+		AccessID int64  `json:"access_id"`
+		Share    string `json:"share"`
+		Base     string `json:"base"`
+		Folder   string `json:"folder"`
+		JobName  string `json:"job_name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	ag, err := s.Store.AgentByID(r.Context(), in.AgentID)
+	if err != nil {
+		writeErr(w, 400, "escolha o agente do job: é ele que grava no storage")
+		return
+	}
+	cfg, err := s.Clouds.Compose(r.Context(), id, in.AccessID, netdest.Location{Share: in.Share, Base: in.Base})
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	if cfg == nil {
+		writeErr(w, 409, "o teste de gravação vale para storages de rede e pasta local (as nuvens são testadas na tela Storages)")
+		return
+	}
+	folder := strings.TrimSpace(in.Folder)
+	if folder == "" {
+		if strings.TrimSpace(in.JobName) == "" {
+			writeErr(w, 400, "dê um nome ao job (a pasta automática usa o nome dele) ou escolha a pasta no storage")
+			return
+		}
+		folder = autoCloudFolder(ag.Name, in.JobName)
+	}
+	if folder, err = cloud.CleanFolder(folder); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := cfg.Normalize(); err != nil { // valida compartilhamento e pasta base antes de juntar a pasta do job
+		if netdest.HasLocation(cfg.Type) && strings.TrimSpace(in.Share) == "" {
+			writeErr(w, 400, "escolha o compartilhamento (ou a exportação NFS) antes de testar")
+			return
+		}
+		writeErr(w, 400, err.Error())
+		return
+	}
+	cfg.BasePath = path.Join(cfg.BasePath, folder)
+	if err := cfg.Normalize(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if msg := destAgentCheck(cfg, ag); msg != "" {
+		writeErr(w, 422, msg)
+		return
+	}
+	payload, _ := json.Marshal(cfg)
+	s.agentCall(w, r, ag.ID, "dest_test", payload, 85*time.Second)
 }
 
 // pushJobsOfAccount reenvia a definição dos jobs que usam um storage aos agentes deles (credenciais ou endereço mudaram).

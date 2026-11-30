@@ -192,3 +192,42 @@ func TestConversaoStoragesAntigos(t *testing.T) {
 		t.Fatalf("segunda conversão: %d %v", n, err)
 	}
 }
+
+// "Testar gravação" do job: grava na pasta final do job (compartilhamento + pasta base + pasta do job).
+func TestTestarGravacaoDoJob(t *testing.T) {
+	e := newEnv(t)
+	realClouds(e)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-grava")
+	nas := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "NAS", "config": map[string]any{"type": "smb", "host": "nas.local"}, "label": "ti", "access": map[string]any{"user": "ti", "password": "x"},
+	})["id"].(float64))
+	url := "/api/clouds/" + itoa(int(nas)) + "/write-test"
+	if code, m := adm.do("POST", url, map[string]any{"agent_id": ag.ID, "job_name": "Site"}); code != 400 || !strings.Contains(m["error"].(string), "compartilhamento") {
+		t.Fatalf("sem compartilhamento: %d %v", code, m)
+	}
+	if code, _ := adm.do("POST", url, map[string]any{"agent_id": ag.ID, "share": "TI"}); code != 400 {
+		t.Fatalf("pasta automática sem o nome do job: %d", code)
+	}
+	if code, _ := adm.do("POST", url, map[string]any{"agent_id": 0, "share": "TI", "job_name": "Site"}); code != 400 {
+		t.Fatalf("sem agente: %d", code)
+	}
+	e.hub.callOut = []byte(`{"detail":"ok"}`)
+	adm.mustOK("POST", url, map[string]any{"agent_id": ag.ID, "share": "TI", "base": "bk", "job_name": "Meu Site"})
+	c := e.hub.calls[len(e.hub.calls)-1]
+	if !strings.HasPrefix(c, "dest_test:") || !strings.Contains(c, `"share":"TI"`) || !strings.Contains(c, `"base_path":"bk/Coruja Backup/srv-grava/meu-site"`) {
+		t.Fatalf("pasta automática: %s", c)
+	}
+	adm.mustOK("POST", url, map[string]any{"agent_id": ag.ID, "share": "TI", "folder": "diarios/web"})
+	if c := e.hub.calls[len(e.hub.calls)-1]; !strings.Contains(c, `"base_path":"diarios/web"`) {
+		t.Fatalf("pasta escolhida: %s", c)
+	}
+	if code, _ := adm.do("POST", url, map[string]any{"agent_id": ag.ID, "share": "TI", "folder": "../fora"}); code != 400 {
+		t.Fatalf("pasta inválida: %d", code)
+	}
+	// nuvem não tem teste de gravação aqui
+	od := addCloud(t, e, "od", "connected")
+	if code, _ := adm.do("POST", "/api/clouds/"+itoa(int(od))+"/write-test", map[string]any{"agent_id": ag.ID, "job_name": "x"}); code != 409 {
+		t.Fatalf("nuvem: %d", code)
+	}
+}

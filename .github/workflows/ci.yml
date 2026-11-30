@@ -56,5 +56,5 @@ jobs:
           done
       - name: Instalar e remover (Debian e AlmaLinux)
         run: |
-          docker run --rm -v "$PWD/dist":/p:ro debian:12 sh -ec 'dpkg -i /p/*.deb; coruja-agent -version; test -f /etc/coruja-agent/agent.env; dpkg --purge coruja-agent'
-          docker run --rm -v "$PWD/dist":/p:ro almalinux:9 sh -ec 'rpm -i /p/*.rpm; coruja-agent -version; test -f /etc/coruja-agent/agent.env; rpm -e coruja-agent'
+          docker run --rm -v "$PWD/dist":/p:ro debian:12 sh -ec 'dpkg -i /p/*.deb; coruja-agent -version; grep -q ^PORTA= /etc/coruja-agent/coruja-agent.conf; dpkg --purge coruja-agent'
+          docker run --rm -v "$PWD/dist":/p:ro almalinux:9 sh -ec 'rpm -i /p/*.rpm; coruja-agent -version; grep -q ^PORTA= /etc/coruja-agent/coruja-agent.conf; rpm -e coruja-agent'

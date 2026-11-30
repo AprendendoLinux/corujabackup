@@ -112,13 +112,14 @@ sudo apt install -y /tmp/coruja-agent.deb
 # Oracle Linux, AlmaLinux, Rocky, CentOS, RHEL e derivados
 sudo yum install -y https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent.$(uname -m).rpm
 
-# nos dois: o token gerado no painel (o serviço já está no ar, esperando por ele)
-echo 'cb1....' | sudo tee /etc/coruja-agent/token >/dev/null
+# nos dois: o token gerado no painel e a porta vão para /etc/coruja-agent/coruja-agent.conf
+sudo sed -i -e 's|^TOKEN=.*|TOKEN=cb1....|' -e 's|^PORTA=.*|PORTA=23847|' /etc/coruja-agent/coruja-agent.conf
+sudo systemctl restart coruja-agent
 ```
 
 - **Distribuições testadas:** instalação, subida do agente e remoção em Debian 10, 11, 12 e 13; Ubuntu 18.04, 20.04, 22.04 e 24.04; Linux Mint 22; CentOS 7; Oracle Linux 7, 8 e 9; Rocky Linux 8 e 9; AlmaLinux 8, 9 e 10. O ciclo completo com systemd (matrícula, backup full e incremental, restauração, banco pela rede, atualização do pacote) foi testado em AlmaLinux 9 e Debian 12. Precisa do **systemd** e de kernel **3.2+** (o CentOS/RHEL 6 e mais antigos ficam de fora). `amd64` e `arm64`. O binário é estático: o pacote não instala dependências.
 - **Firewall:** libere a porta (`23847`) **só para o IP do Server**. firewalld: `sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept' && sudo firewall-cmd --reload`; ufw: `sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp`.
-- **Configuração:** `/etc/coruja-agent/agent.env` (porta, pastas e restrições, com as mesmas variáveis da tabela abaixo). Depois de editar: `sudo systemctl restart coruja-agent`. Log: `sudo journalctl -u coruja-agent -f`.
+- **Configuração:** `/etc/coruja-agent/coruja-agent.conf`, no formato `CHAVE=valor`: `TOKEN` (o token de matrícula gerado no painel) e `PORTA` (onde o agente espera o Server; padrão `23847`, a mesma cadastrada no painel), mais as opções avançadas com os nomes da tabela abaixo (pastas e restrições). Depois de editar: `sudo systemctl restart coruja-agent`. Enquanto o agente não está matriculado, ele relê o arquivo e usa o token assim que ele aparecer. O arquivo é só do root (`600`); uma variável definida no ambiente vale mais que o arquivo. Log: `sudo journalctl -u coruja-agent -f`.
 - **Pastas:** credencial e fila em `/var/lib/coruja-agent`; backups locais em `/var/backups/coruja-agent` (ou na pasta escolhida no job). O agente roda como **root** e enxerga a máquina inteira (como o `/host` da imagem).
 - **Bancos:** sem Docker, bancos **em contêiner** e o **teste de restauração real** ficam indisponíveis (use o modo **rede** e a conferência estrutural). O modo rede usa os clientes instalados na máquina: `mysqldump`/`mariadb-dump` (pacote `mariadb-client`, `default-mysql-client` ou `mysql`), `pg_dump` (`postgresql-client`) e `mongodump` (`mongodb-database-tools`). Sem o cliente, a execução diz qual instalar. Com o Docker instalado na máquina, o agente o usa normalmente.
 - **SELinux** (RHEL e derivados): o serviço roda sem confinamento próprio (`unconfined_service_t`, o padrão dos serviços instalados por pacote), então não deve precisar de ajustes; ainda não foi testado numa máquina com SELinux em `enforcing`.
@@ -149,7 +150,8 @@ echo 'cb1....' | sudo tee /etc/coruja-agent/token >/dev/null
 | :--- | :--- | :--- |
 | `CORUJA_LISTEN` | `:23847` | Porta onde o agente espera a conexão do Server (publique-a na stack) |
 | `CORUJA_TOKEN` | — | Token de matrícula (uso único; depois o agente guarda a própria credencial) |
-| `CORUJA_TOKEN_FILE` | — | Arquivo de onde ler o token (o agente espera ele aparecer); no pacote: `/etc/coruja-agent/token` |
+| `CORUJA_TOKEN_FILE` | — | Arquivo de onde ler o token (o agente espera ele aparecer; usado pelo agente local do Server) |
+| `CORUJA_CONFIG` | `/etc/coruja-agent/coruja-agent.conf` (se existir) | Arquivo de configuração `CHAVE=valor` (`TOKEN`, `PORTA` e as variáveis desta tabela) |
 | `CORUJA_HOST_ROOT` | `/` | Onde o servidor está montado dentro do contêiner |
 | `CORUJA_BACKUP_DIR` | `/backups` | Onde os arquivos de backup são gravados (no pacote: `/var/backups/coruja-agent`) |
 | `CORUJA_DATA_DIR` | `/var/lib/coruja-agent` | Credencial, agenda local e fila de resultados |

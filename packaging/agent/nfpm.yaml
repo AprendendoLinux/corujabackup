@@ -23,8 +23,8 @@ contents:
   - src: packaging/agent/coruja-agent.service
     dst: /usr/lib/systemd/system/coruja-agent.service
     file_info: { mode: 0644 }
-  - src: packaging/agent/agent.env.padrao # sem segredos (no repositório, *.env fica de fora)
-    dst: /etc/coruja-agent/agent.env
+  - src: packaging/agent/coruja-agent.conf # token e porta (o token fica só na máquina: 600)
+    dst: /etc/coruja-agent/coruja-agent.conf
     type: config|noreplace
     file_info: { mode: 0600 }
   - dst: /etc/coruja-agent

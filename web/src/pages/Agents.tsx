@@ -240,14 +240,14 @@ function Created({ c }: { c: NewAgent }) {
     '  -v /var/run/docker.sock:/var/run/docker.sock \\',
     '  ghcr.io/aprendendolinux/corujabackup-agent:latest',
   ].join('\n')
-  // pacote (sem Docker, 0.0.36): o serviço sobe na instalação e espera o token no arquivo
-  const portLine = port === '23847' ? '' : `sudo sed -i 's/^CORUJA_LISTEN=.*/CORUJA_LISTEN=:${port}/' /etc/coruja-agent/agent.env && sudo systemctl restart coruja-agent\n`
-  const tokenLine = `echo '${c.token}' | sudo tee /etc/coruja-agent/token >/dev/null`
+  // pacote (sem Docker, 0.0.36): token e porta vão para /etc/coruja-agent/coruja-agent.conf
+  const conf = `sudo sed -i -e 's|^TOKEN=.*|TOKEN=${c.token}|' -e 's|^PORTA=.*|PORTA=${port}|' /etc/coruja-agent/coruja-agent.conf
+sudo systemctl restart coruja-agent`
   const deb = `curl -fLo /tmp/coruja-agent.deb ${RELEASE}/coruja-agent_$(dpkg --print-architecture).deb
 sudo apt install -y /tmp/coruja-agent.deb
-${portLine}${tokenLine}`
+${conf}`
   const rpm = `sudo yum install -y ${RELEASE}/coruja-agent.$(uname -m).rpm
-${portLine}${tokenLine}`
+${conf}`
   const text: Record<Method, string> = { compose, run, deb, rpm }
   const pkg = method === 'deb' || method === 'rpm'
   const options: { id: Method; title: string; text: string }[] = [
@@ -283,7 +283,7 @@ ${portLine}${tokenLine}`
             {method === 'rpm'
               ? <>Com firewalld: <code>{`sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=${port} protocol=tcp accept' && sudo firewall-cmd --reload`}</code></>
               : <>Com ufw: <code>{`sudo ufw allow from IP_DO_SERVER to any port ${port} proto tcp`}</code></>}</li>
-          <li>O agente roda como o serviço <code>coruja-agent</code> (systemd), lê a máquina inteira e guarda os backups locais em <code>/var/backups/coruja-agent</code>. Configuração: <code>/etc/coruja-agent/agent.env</code>; log: <code>sudo journalctl -u coruja-agent -f</code>.</li>
+          <li>O agente roda como o serviço <code>coruja-agent</code> (systemd), lê a máquina inteira e guarda os backups locais em <code>/var/backups/coruja-agent</code>. O token e a porta ficam em <code>/etc/coruja-agent/coruja-agent.conf</code> (dá para editar à mão e rodar <code>sudo systemctl restart coruja-agent</code>); log: <code>sudo journalctl -u coruja-agent -f</code>.</li>
           <li><b>Sem Docker</b>, bancos em contêiner e o teste de restauração real ficam indisponíveis. Bancos <b>pela rede</b> usam os clientes instalados na máquina: <code>mysqldump</code>/<code>mariadb-dump</code>, <code>pg_dump</code> ou <code>mongodump</code>.</li>
           <li>Para atualizar depois, rode de novo {method === 'deb' ? 'os dois primeiros comandos' : 'o primeiro comando'} (o agente continua matriculado).{method === 'deb' && <> O download usa o <code>curl</code> (se faltar: <code>sudo apt install curl</code>).</>}</li>
         </ul>

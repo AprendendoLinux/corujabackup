@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/agentcore"
 	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
@@ -21,6 +20,18 @@ import (
 )
 
 func main() {
+	// pacote .deb/.rpm: /etc/coruja-agent/coruja-agent.conf (token, porta e opções); antes dos flags, que leem o ambiente
+	cfgFile := configPath()
+	if cfgFile != "" {
+		vals, err := readConfig(cfgFile)
+		if err == nil {
+			err = applyConfig(cfgFile, vals, slog.New(slog.NewTextHandler(os.Stdout, nil)))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "arquivo de configuração inválido:", err)
+			os.Exit(2)
+		}
+	}
 	listen := flag.String("listen", envOr("CORUJA_LISTEN", ":23847"), "porta onde o agente espera a conexão do Server")
 	token := flag.String("token", os.Getenv("CORUJA_TOKEN"), "token de matrícula (gerado na interface web; uso único)")
 	tokenFile := flag.String("token-file", os.Getenv("CORUJA_TOKEN_FILE"), "arquivo de onde ler o token de matrícula (agente local do Server: ele grava o token ali)")
@@ -51,15 +62,24 @@ func main() {
 		log.Info("Docker não encontrado nesta máquina: bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados aqui (mysqldump, pg_dump, mongodump)")
 	}
 
+	// de onde reler o token até a matrícula: o arquivo entregue pelo Server (agente local) ou o de configuração (pacote)
+	var readTok func() string
+	tokWhere := ""
+	switch {
+	case *tokenFile != "":
+		readTok, tokWhere = func() string { return agentcore.ReadTokenFile(*tokenFile) }, *tokenFile
+	case cfgFile != "":
+		readTok, tokWhere = func() string { return configToken(cfgFile) }, cfgFile
+	}
 	stPath := filepath.Join(*dataDir, "agent.json")
 	st, err := agentcore.LoadCredentials(stPath)
 	if err != nil {
 		st = nil
-		if strings.TrimSpace(*token) == "" && *tokenFile != "" {
-			*token = waitTokenFile(ctx, log, *tokenFile)
+		if strings.TrimSpace(*token) == "" && readTok != nil {
+			*token = waitToken(ctx, log, tokWhere, readTok)
 		}
 		if strings.TrimSpace(*token) == "" {
-			log.Error("agente ainda não matriculado: informe o token gerado na interface (CORUJA_TOKEN)")
+			log.Error("agente ainda não matriculado: informe o token gerado na interface (CORUJA_TOKEN, ou TOKEN em " + DefaultConfig + ")")
 			os.Exit(2)
 		}
 	}
@@ -86,7 +106,7 @@ func main() {
 	}
 	log.Info("agente iniciado", "versão", version.Version, "agente", id, "origem_do_host", *hostRoot, "pasta_de_backups", *backupDir)
 	go core.Run(ctx)
-	if err := agentcore.Listen(ctx, log, agentcore.ListenConfig{Addr: *listen, Token: strings.TrimSpace(*token), TokenFile: *tokenFile, StatePath: stPath}, st, core); err != nil {
+	if err := agentcore.Listen(ctx, log, agentcore.ListenConfig{Addr: *listen, Token: strings.TrimSpace(*token), TokenRead: readTok, TokenWhere: tokWhere, StatePath: stPath}, st, core); err != nil {
 		log.Error("o agente não pôde iniciar", "erro", err.Error())
 		os.Exit(1)
 	}
@@ -108,26 +128,6 @@ func splitList(v string) []string {
 		}
 	}
 	return out
-}
-
-// waitTokenFile espera o Server gravar o token de matrícula (agente local) e o devolve. "" se o agente for encerrado antes.
-func waitTokenFile(ctx context.Context, log *slog.Logger, path string) string {
-	logged := false
-	for {
-		if t := agentcore.ReadTokenFile(path); t != "" {
-			log.Info("token de matrícula lido do arquivo", "arquivo", path)
-			return t
-		}
-		if !logged {
-			log.Info("aguardando o token de matrícula no arquivo (gerado em Agentes › Adicionar, na interface)", "arquivo", path)
-			logged = true
-		}
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-time.After(3 * time.Second):
-		}
-	}
 }
 
 // inContainer diz se o agente roda num contêiner (a imagem oficial define CORUJA_CONTAINER=1; o Docker cria /.dockerenv).

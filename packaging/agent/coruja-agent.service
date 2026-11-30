@@ -6,8 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Configuração: /etc/coruja-agent/agent.env (depois de editar: systemctl restart coruja-agent)
-EnvironmentFile=/etc/coruja-agent/agent.env
+# Configuração (token, porta e opções): /etc/coruja-agent/coruja-agent.conf (depois de editar: systemctl restart coruja-agent)
+Environment=CORUJA_CONFIG=/etc/coruja-agent/coruja-agent.conf
 ExecStart=/usr/bin/coruja-agent
 # O backup lê a máquina inteira e grava na pasta escolhida no painel: o agente roda como root.
 User=root

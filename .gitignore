@@ -8,3 +8,4 @@ docker-compose.dev.yml
 *.env
 *-db.txt
 .claude/
+/dist/

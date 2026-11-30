@@ -1,6 +1,7 @@
 package bkname
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +114,93 @@ func TestFullManual(t *testing.T) {
 	// um full manual sem nenhum agendado antes abre o grupo
 	if d := Retention(files("web-20261125-150000-manual.tar.gz", "web-20261129-030000.tar.gz"), "web", 1, 0, time.Time{}); names(d) != "web-20261125-150000-manual.tar.gz" {
 		t.Fatalf("manual sozinho: %v", names(d))
+	}
+}
+
+// Formato novo (0.0.36): <agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs, com _inc/_manual.
+func TestNomeNovo(t *testing.T) {
+	at := time.Date(2026, 11, 28, 17, 30, 5, 0, time.UTC)
+	p := Prefix("ClubeNaval337", "Site do Clube")
+	if p != "clubenaval337_site-do-clube" {
+		t.Fatal(p)
+	}
+	for kind, want := range map[string]string{
+		KindFull:   "clubenaval337_site-do-clube_2026-11-28_17h-30m-05s.tar.gz",
+		KindInc:    "clubenaval337_site-do-clube_2026-11-28_17h-30m-05s_inc.tar.gz",
+		KindManual: "clubenaval337_site-do-clube_2026-11-28_17h-30m-05s_manual.tar.gz",
+	} {
+		n := NameKind(p, at, kind)
+		if n != want || !Any.MatchString(n) {
+			t.Fatalf("%s: %s", kind, n)
+		}
+		if s, k, ok := ParseKind(n, p); !ok || k != kind || s != "20261128-173005" {
+			t.Fatalf("%s: %s %s %v", n, s, k, ok)
+		}
+		if pp, ok := PrefixOf(n); !ok || pp != p {
+			t.Fatalf("PrefixOf(%s) = %s", n, pp)
+		}
+	}
+	if d := DirName(p, at); d != "clubenaval337_site-do-clube_2026-11-28_17h-30m-05s" || !IsDir(d) {
+		t.Fatal(d)
+	}
+	// o prefixo novo também reconhece os nomes antigos do mesmo job, e nenhum de outro job ou agente
+	if _, k, ok := ParseKind("site-do-clube-20261101-000000-inc.tar.gz", p); !ok || k != KindInc {
+		t.Fatal("nome antigo do mesmo job")
+	}
+	for _, bad := range []string{
+		"outro_site-do-clube_2026-11-28_17h-30m-05s.tar.gz",           // outro agente
+		"clubenaval337_site-do-clube-2_2026-11-28_17h-30m-05s.tar.gz", // outro job
+		"clubenaval337_site_2026-11-28_17h-30m-05s.tar.gz",            // outro job (prefixo menor)
+		"clubenaval337_site-do-clube_2026-11-28_17h-30m.tar.gz",       // carimbo incompleto
+		"clubenaval337_site-do-clube_2026-13-28_17h-30m-05s.tar.gz",   // data impossível
+		"site-do-clube-x-20261101-000000.tar.gz",                      // outro job (antigo)
+	} {
+		if _, _, ok := ParseKind(bad, p); ok {
+			t.Errorf("%s não é do job", bad)
+		}
+	}
+	// prefixo antigo (Server antigo) continua gerando e lendo o formato antigo
+	if n := NameKind("site", at, KindInc); n != "site-20261128-173005-inc.tar.gz" {
+		t.Fatal(n)
+	}
+	if pp, ok := PrefixOf("site-20261128-173005-inc.tar.gz"); !ok || pp != "site" {
+		t.Fatal(pp)
+	}
+	if len(Taken(p, at)) != 4 {
+		t.Fatal("Taken")
+	}
+}
+
+// Atualização: o full ficou no nome antigo e os incrementais seguintes já saem no novo. A cadeia é uma só e a retenção
+// trata os dois formatos juntos (sem cortar a cadeia).
+func TestCadeiaAtravessaAAtualizacao(t *testing.T) {
+	p := "srv_site"
+	fs := files(
+		"site-20261101-030000.tar.gz",
+		"site-20261102-030000-inc.tar.gz",
+		"srv_site_2026-11-03_03h-00m-00s_inc.tar.gz",
+		"srv_site_2026-11-08_03h-00m-00s.tar.gz",
+		"srv_site_2026-11-09_03h-00m-00s_inc.tar.gz",
+		"outro_site_2026-11-09_03h-00m-00s.tar.gz", // outro agente na mesma pasta: nunca entra
+	)
+	ch := Chains(fs, p)
+	if len(ch) != 2 || names(ch[0]) != "site-20261101-030000.tar.gz,site-20261102-030000-inc.tar.gz,srv_site_2026-11-03_03h-00m-00s_inc.tar.gz" {
+		t.Fatalf("%d cadeias: %v", len(ch), ch)
+	}
+	if got := ChainUpTo(fs, p, "srv_site_2026-11-03_03h-00m-00s_inc.tar.gz"); len(got) != 3 || got[0] != "site-20261101-030000.tar.gz" {
+		t.Fatal(got)
+	}
+	del := Retention(fs, p, 1, 0, time.Time{})
+	if names(del) != "srv_site_2026-11-03_03h-00m-00s_inc.tar.gz,site-20261102-030000-inc.tar.gz,site-20261101-030000.tar.gz" {
+		t.Fatal(names(del))
+	}
+	re := regexp.MustCompile(`^` + Pattern(p) + `$`)
+	for _, n := range []string{"site-20261101-030000.tar.gz", "srv_site_2026-11-03_03h-00m-00s_inc.tar.gz", "srv_site_2026-11-03_03h-00m-00s"} {
+		if !re.MatchString(n) {
+			t.Errorf("Pattern deveria reconhecer %s", n)
+		}
+	}
+	if re.MatchString("outro_site_2026-11-09_03h-00m-00s.tar.gz") {
+		t.Error("Pattern não pode reconhecer outro agente")
 	}
 }

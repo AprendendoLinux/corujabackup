@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
@@ -49,12 +50,17 @@ func (s *Server) FetchBackup(req *pb.FetchRequest, stream grpc.ServerStreamingSe
 	}
 	folder, name := path.Split(run.CloudPath)
 	body, size, err := s.Cloud.OpenRange(ctx, *job.CloudAccountID, strings.TrimSuffix(folder, "/"), name, req.Offset, req.Length)
+	if errors.Is(err, cloud.ErrNotFound) { // apagado da nuvem: o agente usa isso para saber que a cadeia quebrou (0.0.36)
+		return status.Error(codes.NotFound, name+" não está mais na nuvem")
+	}
 	if err != nil {
 		slog.Warn("não foi possível ler da nuvem para o agente", "agente", a.Name, "arquivo", run.CloudPath, "erro", err.Error())
 		return status.Error(codes.Unavailable, "não foi possível ler "+name+" da nuvem: "+err.Error())
 	}
 	defer body.Close()
-	slog.Info("entregando arquivo da nuvem ao agente", "agente", a.Name, "arquivo", run.CloudPath, "início", req.Offset, "bytes", size)
+	if req.Length != 1 { // 1 byte é só a conferência da cadeia antes de um incremental: sem poluir o log
+		slog.Info("entregando arquivo da nuvem ao agente", "agente", a.Name, "arquivo", run.CloudPath, "início", req.Offset, "bytes", size)
+	}
 	if err := stream.Send(&pb.FetchChunk{Size: size}); err != nil {
 		return err
 	}

@@ -129,7 +129,7 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		return
 	}
 	act := &pb.AgentAction{Kind: "extract", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Target: in.Target, Sha256: run.SHA256}
-	if _, inc, _ := bkname.Parse(run.OutputName, slug.Of(job.Name)); inc {
+	if _, inc, _ := bkname.Parse(run.OutputName, runPrefix(job, run.OutputName)); inc {
 		// incremental: o agente precisa do full e de todos os incrementais anteriores da cadeia, em ordem
 		chain, shas, msg := s.chainFor(r, job, run)
 		if msg != "" {
@@ -146,6 +146,15 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	writeJSON(w, 202, map[string]string{"target": in.Target})
 }
 
+// runPrefix é o prefixo com que o backup foi gravado (o do próprio nome): a cadeia continua certa mesmo depois de o
+// agente ou o job mudar de nome. O formato novo (<agente>_<job>) também aceita os nomes antigos do mesmo job.
+func runPrefix(job *store.Job, name string) string {
+	if p, ok := bkname.PrefixOf(name); ok {
+		return p
+	}
+	return slug.Of(job.Name)
+}
+
 // chainFor monta a cadeia (full + incrementais até run) a partir das execuções bem-sucedidas do job.
 func (s *Server) chainFor(r *http.Request, job *store.Job, run *store.Run) ([]string, []string, string) {
 	runs, err := s.Store.ListRuns(r.Context(), job.ID, "", 5000)
@@ -160,11 +169,12 @@ func (s *Server) chainFor(r *http.Request, job *store.Job, run *store.Run) ([]st
 			sha[x.OutputName] = x.SHA256
 		}
 	}
-	chain := bkname.ChainUpTo(files, slug.Of(job.Name), run.OutputName)
+	prefix := runPrefix(job, run.OutputName)
+	chain := bkname.ChainUpTo(files, prefix, run.OutputName)
 	if len(chain) == 0 {
 		return nil, nil, "esta execução não terminou bem e não pode ser restaurada"
 	}
-	if _, inc, _ := bkname.Parse(chain[0], slug.Of(job.Name)); inc {
+	if _, inc, _ := bkname.Parse(chain[0], prefix); inc {
 		return nil, nil, "a cadeia deste incremental está incompleta: o backup full dela não está mais no histórico"
 	}
 	shas := make([]string, len(chain))

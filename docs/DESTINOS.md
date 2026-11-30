@@ -28,7 +28,7 @@ Nos storages desta página (não nas nuvens), o job escolhe **como gravar**:
 Nos jobs de pastas e arquivos, **Storage → Formato do backup**:
 
 - **Compactado (.tar.gz)** (padrão): um arquivo por execução, como sempre. Vale também nas nuvens.
-- **Pasta com os arquivos abertos:** cada execução vira uma pasta `<job>-AAAAMMDD-HHMMSS/` com a árvore original, arquivo por arquivo, gravada **direto** no storage (ou na pasta do backup local, num job sem storage). Dá para abrir e copiar sem o Coruja.
+- **Pasta com os arquivos abertos:** cada execução vira uma pasta `<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs/` com a árvore original, arquivo por arquivo, gravada **direto** no storage (ou na pasta do backup local, num job sem storage). Dá para abrir e copiar sem o Coruja.
   - A pasta é gravada como `<nome>.coruja-part` e só recebe o nome final com tudo conferido; uma falha ou um cancelamento a apagam. Uma provisória deixada por um agente que parou no meio é apagada na execução seguinte.
   - Cada arquivo tem o SHA-256 calculado na leitura da origem e é conferido depois de gravado (relido do storage, na conferência completa).
   - **Incrementais:** o que não mudou vira um **link físico** para o arquivo da pasta anterior. Cada pasta continua completa por si. Pasta local, NFS e SFTP (servidor OpenSSH) têm link físico; **SMB e FTP não têm**, então cada pasta é uma cópia completa.

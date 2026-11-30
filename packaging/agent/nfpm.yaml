@@ -1,0 +1,47 @@
+# Pacotes .deb e .rpm do agente (0.0.36), para máquinas sem Docker. Gerados por scripts/build-packages.sh e pelo
+# workflow Release, a partir do mesmo binário estático (Go, sem dependências) das imagens.
+#   VERSION=0.0.36 ARCH=amd64 nfpm package -f packaging/agent/nfpm.yaml -p deb -t dist/
+name: coruja-agent
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+release: 1
+section: admin
+priority: optional
+maintainer: Henrique Fagundes <henrique@aprendendolinux.com>
+vendor: Coruja Backup
+homepage: https://github.com/AprendendoLinux/corujabackup
+license: MIT
+description: |-
+  Agente do Coruja Backup.
+  Faz backup de pastas, bancos de dados (MySQL, MariaDB, PostgreSQL, MongoDB) e roteadores MikroTik desta máquina,
+  comandado pelo Server do Coruja Backup, que se conecta a ele pela porta 23847.
+contents:
+  - src: dist/pkg/coruja-agent # o binário da arquitetura ARCH, copiado aqui antes de empacotar
+    dst: /usr/bin/coruja-agent
+    file_info: { mode: 0755 }
+  - src: packaging/agent/coruja-agent.service
+    dst: /usr/lib/systemd/system/coruja-agent.service
+    file_info: { mode: 0644 }
+  - src: packaging/agent/coruja-agent.conf # token e porta (o token fica só na máquina: 600)
+    dst: /etc/coruja-agent/coruja-agent.conf
+    type: config|noreplace
+    file_info: { mode: 0600 }
+  - dst: /etc/coruja-agent
+    type: dir
+    file_info: { mode: 0700 }
+  - dst: /var/lib/coruja-agent
+    type: dir
+    file_info: { mode: 0700 }
+scripts:
+  postinstall: packaging/agent/postinstall.sh
+  preremove: packaging/agent/preremove.sh
+  postremove: packaging/agent/postremove.sh
+deb:
+  compression: gzip # zstd não instala no Debian 10 nem no Ubuntu 18.04
+  fields:
+    Bugs: https://github.com/AprendendoLinux/corujabackup/issues
+rpm:
+  compression: gzip # zstd não instala no CentOS/Oracle Linux 7
+  group: Applications/Archiving
+  summary: Agente do Coruja Backup

@@ -33,7 +33,6 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/ratelimit"
 	"github.com/AprendendoLinux/corujabackup/internal/secrets"
-	"github.com/AprendendoLinux/corujabackup/internal/slug"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
@@ -90,6 +89,11 @@ func SpecFromJob(j store.Job) *pb.JobSpec {
 // specFor monta a definição do job enviada ao agente (decifrando a configuração de banco, se houver).
 func (s *Server) specFor(j store.Job) *pb.JobSpec {
 	sp := SpecFromJob(j)
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		sp.FilePrefix = s.Store.JobFilePrefix(ctx, &j) // nome dos arquivos: <agente>_<job> (agentes antigos ignoram)
+		cancel()
+	}
 	if j.CloudAccountID != nil {
 		sp.CloudAccountId = *j.CloudAccountID
 		if s.Cloud != nil { // destino de rede: o agente precisa da configuração (cifrada no Server, protegida pelo TLS)
@@ -535,7 +539,7 @@ func (s *Server) jobForUpload(ctx context.Context, a *store.Agent, jobID int64, 
 	if j.CloudAccountID == nil || s.Cloud == nil {
 		return nil, errors.New("este job não tem destino de nuvem")
 	}
-	if !backupNameRE.MatchString(fileName) || len(fileName) > 200 || !strings.HasPrefix(fileName, slug.Of(j.Name)+"-") {
+	if !backupNameRE.MatchString(fileName) || len(fileName) > 200 || !bkname.Owns(fileName, s.Store.JobFilePrefix(ctx, j)) {
 		return nil, errors.New("nome de arquivo fora do padrão do job")
 	}
 	return j, nil

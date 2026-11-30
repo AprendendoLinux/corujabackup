@@ -25,7 +25,7 @@ func TestJobMikrotikReal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	spec := &pb.MikrotikSpec{Host: host, User: "coruja", Password: os.Getenv("CORUJA_TEST_MIKROTIK_SENHA"), Export: true, ExportSensitive: true, Binary: true, BackupPassword: "senha-do-backup-1"}
-	if _, err := runMikrotik(ctx, "Roteador", spec, "rt", t.TempDir(), time.UTC, time.Now(), discard(), nil); err == nil || !strings.Contains(err.Error(), "impressão digital") {
+	if _, err := runMikrotik(ctx, "roteador", spec, "rt", t.TempDir(), time.UTC, time.Now(), discard(), nil); err == nil || !strings.Contains(err.Error(), "impressão digital") {
 		t.Fatalf("sem impressão digital confirmada não pode rodar: %v", err)
 	}
 	info, err := mikrotik.Test(ctx, MikrotikConfigFrom(spec))
@@ -36,7 +36,7 @@ func TestJobMikrotikReal(t *testing.T) {
 	bk := t.TempDir()
 	var logs []string
 	h := Hooks{Logf: func(l, f string, a ...any) { logs = append(logs, l+": "+f) }}
-	res, err := runMikrotik(ctx, "Roteador", spec, "rt", bk, time.UTC, time.Now(), h, nil)
+	res, err := runMikrotik(ctx, "roteador", spec, "rt", bk, time.UTC, time.Now(), h, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

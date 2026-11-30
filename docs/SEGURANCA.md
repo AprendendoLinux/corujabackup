@@ -19,7 +19,7 @@
 
 ## O que **não** está coberto (leia)
 - **Quem controla o Server controla os agentes:** ele define o que será salvo e para onde. Por isso as **listas de permissão do agente** existem: use-as.
-- **`docker.sock` = controle total do Docker do host.** Desde a 0.0.33 o socket é **obrigatório** em todo agente (o agente não sobe sem ele). Proteja a máquina do agente como a do próprio Docker e restrinja `CORUJA_ALLOWED_CONTAINERS` aos contêineres de banco.
+- **`docker.sock` = controle total do Docker do host.** Desde a 0.0.33 o socket é **obrigatório** no agente em contêiner (ele não sobe sem o socket); no pacote `.deb`/`.rpm` (0.0.36) é opcional, e o agente só usa o Docker se ele estiver instalado na máquina. Proteja a máquina do agente como a do próprio Docker e restrinja `CORUJA_ALLOWED_CONTAINERS` aos contêineres de banco.
 - O agente roda como **root** (precisa ler arquivos de outros donos). O compose reduz as capacidades a `DAC_READ_SEARCH` e `DAC_OVERRIDE`.
 - As credenciais de banco ficam em texto no disco do **agente** (`/var/lib/coruja-agent/jobs.json`, permissão 600): quem controla o agente já alcança o banco.
 - Os backups em `/backups` e na nuvem **não são cifrados por este sistema** (a segurança vale a da pasta e da conta). Se precisar de criptografia do arquivo, cifre a pasta/volume ou use a criptografia do provedor.
@@ -56,7 +56,7 @@ Para "clicar e selecionar", o Server pede ao agente a listagem de uma pasta.
 ## Gravação no servidor (`/host-rw`)
 Para a **pasta do backup local** ser escolhida no painel, o agente precisa gravar no servidor. A stack padrão monta `/:/host-rw`.
 - **O que muda no risco:** com essa montagem, quem dominar o **contêiner do agente** pode alterar qualquer arquivo do servidor, o que equivale a root nele. Sem ela, o agente só grava em `/backups` e `/destinos` (e storages "pasta local" com pasta escolhida deixam de funcionar).
-- **O que o agente faz com ela:** grava somente os arquivos de backup (`<job>-AAAAMMDD-HHMMSS.tar.gz`, ou a pasta `<job>-AAAAMMDD-HHMMSS/` no backup em pasta, e temporários) na pasta escolhida, e a retenção só apaga arquivos e pastas com esse padrão e o nome do job. A origem continua sendo lida por `/host`, somente leitura. Atalhos e `/`, `/proc`, `/sys`, `/dev` e `/run` não são aceitos.
+- **O que o agente faz com ela:** grava somente os arquivos de backup (`<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs.tar.gz`, ou a pasta `<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs/` no backup em pasta, e temporários) na pasta escolhida, e a retenção só apaga arquivos e pastas com esse padrão e o nome do job. A origem continua sendo lida por `/host`, somente leitura. Atalhos e `/`, `/proc`, `/sys`, `/dev` e `/run` não são aceitos.
 - **Server comprometido:** ele pode mandar gravar backups em outra pasta permitida. `CORUJA_BACKUP_ROOTS`, definido na stack do agente, limita isso e não pode ser mudado pelo painel.
 - **Para não conceder a permissão:** remova a linha `/:/host-rw`; o backup local fica na pasta padrão do agente.
 

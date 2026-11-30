@@ -5,6 +5,7 @@ package dbdump
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -72,6 +73,9 @@ func (LocalRunner) Run(ctx context.Context, c Cmd) (int, string, error) {
 	}
 	if ctx.Err() != nil {
 		return -1, tb.String(), ctx.Err()
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return -1, tb.String(), fmt.Errorf("%s não está instalado na máquina do agente: instale o cliente do banco (pacote do sistema) e tente de novo", c.Args[0])
 	}
 	return -1, tb.String(), fmt.Errorf("não foi possível executar %s: %w", c.Args[0], err)
 }

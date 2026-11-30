@@ -1,0 +1,20 @@
+[Unit]
+Description=Coruja Backup - agente
+Documentation=https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Configuração (token, porta e opções): /etc/coruja-agent/coruja-agent.conf (depois de editar: systemctl restart coruja-agent)
+Environment=CORUJA_CONFIG=/etc/coruja-agent/coruja-agent.conf
+ExecStart=/usr/bin/coruja-agent
+# O backup lê a máquina inteira e grava na pasta escolhida no painel: o agente roda como root.
+User=root
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

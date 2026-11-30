@@ -57,6 +57,8 @@ LABEL org.opencontainers.image.title="Coruja Backup Agent" \
 # mariadb-connector-c traz o plugin caching_sha2_password, a autenticação padrão do MySQL 8 (sem ele, o login falha).
 RUN apk add --no-cache ca-certificates tzdata mariadb-client mariadb-connector-c postgresql17-client mongodb-tools && mkdir -p /var/lib/coruja-agent /destinos
 COPY --from=gobuild /out/coruja-agent /usr/local/bin/coruja-agent
+# o agente sabe que está no contêiner: aqui o Docker é obrigatório (fora dele, no pacote .deb/.rpm, é opcional)
+ENV CORUJA_CONTAINER=1
 VOLUME /var/lib/coruja-agent
 # Roda como root: a Fase 2 precisa ler pastas do host (montadas somente leitura).
 EXPOSE 23847

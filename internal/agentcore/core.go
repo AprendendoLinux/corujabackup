@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
+	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
@@ -115,15 +116,15 @@ func New(cfg Config, st *State, log *slog.Logger) *Core {
 		}
 		if job.Mikrotik != nil {
 			if chosen != "" {
-				return runMikrotik(ctx, job.Name, job.Mikrotik, ".", chosen, loc, now, h, job.out)
+				return runMikrotik(ctx, job.prefix(), job.Mikrotik, ".", chosen, loc, now, h, job.out)
 			}
-			return runMikrotik(ctx, job.Name, job.Mikrotik, job.Subdir, c.cfg.BackupDir, loc, now, h, job.out)
+			return runMikrotik(ctx, job.prefix(), job.Mikrotik, job.Subdir, c.cfg.BackupDir, loc, now, h, job.out)
 		}
 		if job.DB != nil {
 			if chosen != "" {
-				return runDatabase(ctx, job.Name, job.DB, ".", c.docker, chosen, loc, now, h, job.out)
+				return runDatabase(ctx, job.prefix(), job.DB, ".", c.docker, chosen, loc, now, h, job.out)
 			}
-			return runDatabase(ctx, job.Name, job.DB, job.Subdir, c.docker, c.cfg.BackupDir, loc, now, h, job.out)
+			return runDatabase(ctx, job.prefix(), job.DB, job.Subdir, c.docker, c.cfg.BackupDir, loc, now, h, job.out)
 		}
 		job.DestPath, job.Artifacts, job.OwnDirs = chosen, c.artifactDirs(), c.ownDirs()
 		return RunFiles(ctx, job, c.cfg.HostRoot, c.cfg.BackupDir, loc, now, h)
@@ -412,7 +413,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	if err != nil {
 		loc = time.UTC
 	}
-	job := FilesJob{Name: r.spec.Name, Paths: r.spec.Paths, Excludes: r.spec.Excludes, Subdir: r.spec.DestSubdir, Keep: int(r.spec.Keep), SkipRetention: true}
+	job := FilesJob{Name: r.spec.Name, Prefix: specPrefix(r.spec), Paths: r.spec.Paths, Excludes: r.spec.Excludes, Subdir: r.spec.DestSubdir, Keep: int(r.spec.Keep), SkipRetention: true}
 	switch r.spec.Kind {
 	case "database":
 		job.DB = r.spec.Db
@@ -425,6 +426,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	// incremental: full no dia marcado (ou quando não há base confiável); nos outros dias, só o que mudou
 	var plan *incPlan
 	var prevSnap *Snapshot
+	chainBroken := false // a cadeia anterior perdeu arquivos: este vira full e a execução termina com aviso
 	sig := ""
 	if (r.spec.Kind == "files" || r.spec.Kind == "") && r.spec.BackupMode == ModeIncremental && c.st != nil {
 		sig = jobSig(c.cfg.HostRoot, r.spec.Paths, r.spec.Excludes)
@@ -439,7 +441,16 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 			plan.manual = r.mode == RunFull
 		} else if isDirBackup(prevSnap.Last) != (r.spec.Format == FormatDir) {
 			logf("info", "backup full: o formato do job mudou (.tar.gz ↔ pasta)")
+		} else if !bkname.Owns(prevSnap.Last, job.prefix()) {
+			// a restauração monta a cadeia pelo prefixo do nome: um incremental com outro prefixo não acharia o full
+			logf("info", "backup full: o nome do agente ou do job mudou (os arquivos passam a se chamar %s_…): começa uma cadeia nova", job.prefix())
+		} else if cc, cerr := c.checkChainIfArchive(ctx, r.spec, prevSnap); cerr == nil && len(cc.missing) > 0 {
+			logf("warn", "backup full: %s", cc.brokenReason())
+			chainBroken = true
 		} else {
+			if cerr != nil {
+				logf("warn", "não foi possível conferir se a cadeia ainda está no destino (%v): segue o incremental", cerr)
+			}
 			plan.base = prevSnap
 			logf("info", "backup incremental (cadeia iniciada em %s, base %s)", prevSnap.Chain, prevSnap.Last)
 		}
@@ -471,6 +482,10 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		}
 	} else {
 		res, err = c.runExec(ctx, job, loc, started, base, logf)
+	}
+
+	if chainBroken && err == nil {
+		res.Warnings++ // alguém (ou algo) apagou backups: merece notificação
 	}
 
 	cloudStatus, cloudErr := "none", error(nil)
@@ -777,7 +792,7 @@ func (c *Core) artifactDirs() []ArtifactDir {
 	for _, j := range specs {
 		if strings.HasPrefix(j.DestSubdir, "/") {
 			if p, err := c.localDir(j.DestSubdir); err == nil {
-				out = append(out, ArtifactDir{Path: p, Prefix: Slug(j.Name)})
+				out = append(out, ArtifactDir{Path: p, Prefix: specPrefix(j)})
 			}
 		}
 		// storage "pasta local" com caminho escolhido: os backups enviados para lá também ficam fora das origens
@@ -785,7 +800,7 @@ func (c *Core) artifactDirs() []ArtifactDir {
 			if cfg, err := destConfig(j.Dest); err == nil && cfg.Normalize() == nil && cfg.Path != "" {
 				if p, err := c.localDir(cfg.Path); err == nil {
 					if folder, err := netdest.CleanPath(j.Dest.Folder); err == nil {
-						out = append(out, ArtifactDir{Path: filepath.Join(p, filepath.FromSlash(cfg.BasePath), filepath.FromSlash(folder)), Prefix: Slug(j.Name)})
+						out = append(out, ArtifactDir{Path: filepath.Join(p, filepath.FromSlash(cfg.BasePath), filepath.FromSlash(folder)), Prefix: specPrefix(j)})
 					}
 				}
 			}

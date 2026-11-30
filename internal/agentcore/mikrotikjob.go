@@ -25,7 +25,8 @@ func MikrotikConfigFrom(s *pb.MikrotikSpec) mikrotik.Config {
 
 // runMikrotik salva um roteador MikroTik: o export .rsc (com e/ou sem dados sensíveis), o .backup cifrado e um
 // info.txt com a identificação, empacotados em <slug>-AAAAMMDD-HHMMSS.tar.gz e conferidos como os outros backups.
-func runMikrotik(ctx context.Context, name string, spec *pb.MikrotikSpec, subdir, backupDir string, loc *time.Location, now time.Time, h Hooks, out archiveOut) (Result, error) {
+// runMikrotik: prefix é o prefixo dos arquivos (specPrefix).
+func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subdir, backupDir string, loc *time.Location, now time.Time, h Hooks, out archiveOut) (Result, error) {
 	if spec == nil {
 		return Result{}, errors.New("job de MikroTik sem configuração")
 	}
@@ -120,5 +121,5 @@ func runMikrotik(ctx context.Context, name string, spec *pb.MikrotikSpec, subdir
 	if err := save("info.txt", []byte(txt.String())); err != nil {
 		return Result{}, err
 	}
-	return packWork(ctx, work, dest, Slug(name), loc, now, h, out, files, total, "arquivos do roteador")
+	return packWork(ctx, work, dest, prefix, loc, now, h, out, files, total, "arquivos do roteador")
 }

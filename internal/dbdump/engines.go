@@ -17,7 +17,7 @@ import (
 // @@PASS@@ pelo conteúdo das variáveis CB_USER/CB_PASS. Assim a senha nunca aparece na linha de comando de quem chama
 // (nem na lista de processos do host).
 const wrapper = `T=; for c in $(echo "$1" | tr '|' ' '); do if command -v "$c" >/dev/null 2>&1; then T=$c; break; fi; done
-[ -n "$T" ] || { echo "cliente de banco não encontrado: $1" >&2; exit 127; }
+[ -n "$T" ] || { echo "cliente de banco não encontrado ($(echo "$1" | sed 's/|/ ou /g')): no modo rede, instale-o na máquina do agente (MySQL/MariaDB: pacote mariadb-client ou mysql; PostgreSQL: postgresql-client; MongoDB: mongodb-database-tools)" >&2; exit 127; }
 shift; n=$#; i=0
 while [ $i -lt $n ]; do a=$1; shift; case "$a" in @@USER@@) a=$CB_USER;; @@PASS@@) a=$CB_PASS;; esac; set -- "$@" "$a"; i=$((i+1)); done
 exec "$T" "$@"`

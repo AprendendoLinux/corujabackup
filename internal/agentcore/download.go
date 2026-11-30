@@ -115,7 +115,7 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 		}
 		single = strings.TrimPrefix(p, "/")
 	}
-	fname := strings.TrimSuffix(strings.TrimSuffix(act.FileName, ".tar.gz"), "-inc") + ".zip"
+	fname := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(act.FileName, ".tar.gz"), "-inc"), "_inc") + ".zip"
 	if single != "" {
 		fname = path.Base(single)
 	}

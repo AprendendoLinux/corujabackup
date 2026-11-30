@@ -42,7 +42,11 @@ type ListenConfig struct {
 	Addr      string // ex.: ":23847"
 	Token     string // token de matrícula (só na primeira vez)
 	TokenFile string // arquivo de onde veio o token (agente local do Server): relido a cada conexão até a matrícula
-	StatePath string // onde a credencial fica gravada
+	// TokenRead, se definido, substitui TokenFile: relê o token (ex.: TOKEN do coruja-agent.conf do pacote); TokenWhere
+	// diz de onde, para o log.
+	TokenRead  func() string
+	TokenWhere string
+	StatePath  string // onde a credencial fica gravada
 }
 
 // oneShot entrega ao gRPC a conexão já aberta pelo Server (uma única vez: sem ela, a sessão termina).
@@ -60,7 +64,7 @@ func oneShot(c net.Conn) func(context.Context, string) (net.Conn, error) {
 // (impressão digital fixada, vinda do token de matrícula). A primeira conexão faz a matrícula; as seguintes usam a
 // credencial gravada. Uma conexão nova substitui a anterior.
 //
-// Com TokenFile, enquanto o agente não está matriculado, o arquivo é relido a cada conexão: se o Server reiniciou antes
+// Com TokenFile (ou TokenRead), enquanto o agente não está matriculado, o token é relido a cada conexão: se o Server reiniciou antes
 // da matrícula, ele gravou ali um token novo e o antigo deixou de valer.
 func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credentials, core *Core) error {
 	var fp string
@@ -72,6 +76,10 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 			return err
 		}
 		fp = tk.Fingerprint
+	}
+	read, where := cfg.TokenRead, cfg.TokenWhere // de onde reler o token até a matrícula
+	if read == nil && cfg.TokenFile != "" {
+		read, where = func() string { return ReadTokenFile(cfg.TokenFile) }, cfg.TokenFile
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
@@ -105,11 +113,11 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 		go func() {
 			defer func() { <-slots }()
 			mu.Lock()
-			if cur == nil && cfg.TokenFile != "" {
-				if t := ReadTokenFile(cfg.TokenFile); t != "" && t != tok {
+			if cur == nil && read != nil {
+				if t := read(); t != "" && t != tok {
 					if tk, err := enroll.Parse(t); err == nil {
 						tok, fp = t, tk.Fingerprint
-						log.Info("o Server entregou um token de matrícula novo: usando o novo", "arquivo", cfg.TokenFile)
+						log.Info("token de matrícula novo no arquivo: usando o novo", "arquivo", where)
 					}
 				}
 			}

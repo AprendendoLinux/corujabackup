@@ -126,6 +126,9 @@ message JobSpec {
   // enabled=false), executado em sequência quando o principal dispara.
   repeated int64 steps = 20;
   string step_label = 21;          // etapa: o nome dela dentro do job principal
+  // Prefixo dos arquivos de backup (0.0.36): <agente>_<job> (bkname.Prefix), calculado pelo Server com o nome do agente no
+  // painel. Vazio (Server antigo) = o agente usa o formato antigo, <job>-AAAAMMDD-HHMMSS.
+  string file_prefix = 22;
 }
 
 // MikrotikSpec: roteador MikroTik acessado pelo agente via SSH (credenciais só pelo canal TLS; no agente, arquivo 600).

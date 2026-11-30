@@ -43,11 +43,12 @@ func DBConfigFrom(d *pb.DbSpec) dbdump.Config {
 // RunDatabase faz o dump dos bancos, confere (estrutura e, se configurado, restauração real num servidor descartável),
 // empacota tudo em <slug>-AAAAMMDD-HHMMSS.tar.gz e verifica o arquivo. Segue o mesmo contrato de RunFiles.
 func RunDatabase(ctx context.Context, name string, spec *pb.DbSpec, subdir string, dk *dockerapi.Client, backupDir string, loc *time.Location, now time.Time, h Hooks) (Result, error) {
-	return runDatabase(ctx, name, spec, subdir, dk, backupDir, loc, now, h, nil)
+	return runDatabase(ctx, Slug(name), spec, subdir, dk, backupDir, loc, now, h, nil)
 }
 
 // runDatabase: com out (modo direto), o dump é feito numa pasta temporária do agente e o .tar.gz vai direto ao storage.
-func runDatabase(ctx context.Context, name string, spec *pb.DbSpec, subdir string, dk *dockerapi.Client, backupDir string, loc *time.Location, now time.Time, h Hooks, out archiveOut) (Result, error) {
+// runDatabase: prefix é o prefixo dos arquivos (specPrefix).
+func runDatabase(ctx context.Context, prefix string, spec *pb.DbSpec, subdir string, dk *dockerapi.Client, backupDir string, loc *time.Location, now time.Time, h Hooks, out archiveOut) (Result, error) {
 	var res Result
 	if spec == nil {
 		return res, errors.New("job de banco sem configuração")
@@ -94,7 +95,7 @@ func runDatabase(ctx context.Context, name string, spec *pb.DbSpec, subdir strin
 	for _, f := range dumped.Files {
 		srcBytes += f.Bytes
 	}
-	packed, err := packWork(ctx, work, dest, Slug(name), loc, now, h, out, int64(len(dumped.Files)), srcBytes, "bancos/arquivos")
+	packed, err := packWork(ctx, work, dest, prefix, loc, now, h, out, int64(len(dumped.Files)), srcBytes, "bancos/arquivos")
 	packed.Warnings += res.Warnings // avisos do dump e do teste de restauração
 	packed.DBs = &DBContents{Engine: dumped.Engine, Version: dumped.Version, Files: dumped.Files}
 	return packed, err

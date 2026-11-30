@@ -1129,8 +1129,11 @@ type JobSpec struct {
 	Format         string                 `protobuf:"bytes,19,opt,name=format,proto3" json:"format,omitempty"`                                          // "tar" (padrão: .tar.gz) | "dir" (pasta com os arquivos abertos; agente 0.0.29+, só fora da nuvem)
 	// Job com várias etapas (kind="group", agente 0.0.34+): os ids das etapas, na ordem. Cada etapa é um job próprio (sem agenda:
 	// enabled=false), executado em sequência quando o principal dispara.
-	Steps         []int64 `protobuf:"varint,20,rep,packed,name=steps,proto3" json:"steps,omitempty"`
-	StepLabel     string  `protobuf:"bytes,21,opt,name=step_label,json=stepLabel,proto3" json:"step_label,omitempty"` // etapa: o nome dela dentro do job principal
+	Steps     []int64 `protobuf:"varint,20,rep,packed,name=steps,proto3" json:"steps,omitempty"`
+	StepLabel string  `protobuf:"bytes,21,opt,name=step_label,json=stepLabel,proto3" json:"step_label,omitempty"` // etapa: o nome dela dentro do job principal
+	// Prefixo dos arquivos de backup (0.0.36): <agente>_<job> (bkname.Prefix), calculado pelo Server com o nome do agente no
+	// painel. Vazio (Server antigo) = o agente usa o formato antigo, <job>-AAAAMMDD-HHMMSS.
+	FilePrefix    string `protobuf:"bytes,22,opt,name=file_prefix,json=filePrefix,proto3" json:"file_prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1308,6 +1311,13 @@ func (x *JobSpec) GetSteps() []int64 {
 func (x *JobSpec) GetStepLabel() string {
 	if x != nil {
 		return x.StepLabel
+	}
+	return ""
+}
+
+func (x *JobSpec) GetFilePrefix() string {
+	if x != nil {
+		return x.FilePrefix
 	}
 	return ""
 }
@@ -3069,7 +3079,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x03Ack\x12\x17\n" +
 	"\aunix_ms\x18\x01 \x01(\x03R\x06unixMs\"!\n" +
 	"\aRevoked\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf2\x04\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x93\x05\n" +
 	"\aJobSpec\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\x03R\x05jobId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3095,7 +3105,9 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x06format\x18\x13 \x01(\tR\x06format\x12\x14\n" +
 	"\x05steps\x18\x14 \x03(\x03R\x05steps\x12\x1d\n" +
 	"\n" +
-	"step_label\x18\x15 \x01(\tR\tstepLabel\"\xa6\x02\n" +
+	"step_label\x18\x15 \x01(\tR\tstepLabel\x12\x1f\n" +
+	"\vfile_prefix\x18\x16 \x01(\tR\n" +
+	"filePrefix\"\xa6\x02\n" +
 	"\fMikrotikSpec\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x12\n" +

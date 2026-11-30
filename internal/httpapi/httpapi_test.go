@@ -647,6 +647,7 @@ func TestExecucaoManualRelatoriosEPermissoes(t *testing.T) {
 type fakeClouds struct {
 	created int
 	dests   map[int64]*netdest.Config // contas que são storages de rede
+	files   []string                  // arquivos da pasta da nuvem (Files)
 }
 
 func (f *fakeClouds) Create(_ context.Context, name, typ string, cfg cloudmgr.AccountConfig) (int64, *cloud.Device, error) {
@@ -663,6 +664,9 @@ func (f *fakeClouds) Test(context.Context, int64) (string, cloud.Quota, error) {
 func (f *fakeClouds) Invalidate(int64) {}
 func (f *fakeClouds) Folders(_ context.Context, id int64, parent string) ([]string, error) {
 	return []string{"zeta", "Alfa", "com/barra", "..", "Alfa"}, nil
+}
+func (f *fakeClouds) Files(_ context.Context, id int64, folder string) ([]string, error) {
+	return f.files, nil
 }
 func (f *fakeClouds) BeginWeb(_ context.Context, name, typ, origin string) (string, string, error) {
 	return "https://login.test/?o=" + origin, "nonce." + name, nil

@@ -505,6 +505,31 @@ func (m *Manager) OpenRange(ctx context.Context, accountID int64, folder, name s
 	return p.OpenRange(ctx, f, name, off, n)
 }
 
+// Files lista os nomes dos arquivos de uma pasta da nuvem (pasta inexistente = lista vazia): a página Restaurar confere
+// o que ainda existe.
+func (m *Manager) Files(ctx context.Context, accountID int64, folder string) ([]string, error) {
+	f, err := cloud.CleanFolder(folder)
+	if err != nil {
+		return nil, err
+	}
+	p, err := m.Provider(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := p.List(ctx, f)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return []string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(list))
+	for _, x := range list {
+		out = append(out, x.Name)
+	}
+	return out, nil
+}
+
 // OpenConfigForTest expõe a configuração decifrada (somente para testes).
 func (m *Manager) OpenConfigForTest(a *store.CloudAccount) (AccountConfig, error) {
 	return m.openConfig(a)

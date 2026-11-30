@@ -58,6 +58,7 @@ type CloudAdmin interface {
 	FinishWeb(ctx context.Context, state, code string) (int64, error)
 	Open(ctx context.Context, accountID int64, folder, name string) (io.ReadCloser, int64, error)
 	Folders(ctx context.Context, accountID int64, parent string) ([]string, error)
+	Files(ctx context.Context, accountID int64, folder string) ([]string, error)
 }
 
 type Server struct {
@@ -167,6 +168,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/runs/{id}/index", s.authed(roleOperator, s.indexRun))
 	mux.HandleFunc("POST /api/runs/{id}/restore", s.authed(roleOperator, s.restoreRun))
 	mux.HandleFunc("GET /api/jobs/{id}/versions", s.authed(roleOperator, s.jobVersions))
+	mux.HandleFunc("GET /api/jobs/{id}/presence", s.authed(roleOperator, s.jobPresence))
 	mux.HandleFunc("POST /api/runs/{id}/download", s.authed(roleOperator, s.prepareDownload))
 	mux.HandleFunc("GET /api/runs/{id}/databases", s.authed(roleOperator, s.runDatabases))
 	mux.HandleFunc("POST /api/runs/{id}/restore-db", s.authed(roleOperator, s.restoreDatabases))

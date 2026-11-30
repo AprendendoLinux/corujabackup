@@ -40,3 +40,21 @@ jobs:
         run: |
           docker buildx build --target server --build-arg VERSION=ci .
           docker buildx build --target agent --build-arg VERSION=ci .
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26" }
+      - name: Pacotes .deb e .rpm do agente
+        run: |
+          mkdir -p dist/pkg
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/pkg/coruja-agent ./cmd/agent
+          for fmt in deb rpm; do
+            docker run --rm -v "$PWD":/src -w /src -u "$(id -u):$(id -g)" -e VERSION=0.0.0 -e ARCH=amd64 \
+              goreleaser/nfpm:v2.49.0 package -f packaging/agent/nfpm.yaml -p "$fmt" -t dist/
+          done
+      - name: Instalar e remover (Debian e AlmaLinux)
+        run: |
+          docker run --rm -v "$PWD/dist":/p:ro debian:12 sh -ec 'dpkg -i /p/*.deb; coruja-agent -version; test -f /etc/coruja-agent/agent.env; dpkg --purge coruja-agent'
+          docker run --rm -v "$PWD/dist":/p:ro almalinux:9 sh -ec 'rpm -i /p/*.rpm; coruja-agent -version; test -f /etc/coruja-agent/agent.env; rpm -e coruja-agent'

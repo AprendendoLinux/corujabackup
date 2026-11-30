@@ -52,7 +52,7 @@ func DefaultImage(engine, version string) string {
 // o número de tabelas/coleções restauradas é igual ao da origem. É a prova de que o backup realmente se restaura.
 func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Output, h Hooks) error {
 	if dk == nil || !dk.Available(ctx) {
-		return errors.New("o Docker não está acessível no agente")
+		return errors.New("o Docker não está acessível neste agente: o teste de restauração real precisa dele (sem Docker, use a conferência estrutural)")
 	}
 	image := cfg.RestoreImage
 	if image == "" {

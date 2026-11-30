@@ -10,7 +10,7 @@
 | Caminho dos dados | **agente → nuvem direto**, com sessão de upload emitida pelo Server | credenciais ficam só no Server; o tráfego pesado não passa por ele |
 | Nuvem | interface `Provider` por pacote (OneDrive/Graph e Google Drive/Drive v3 primeiro) | extensível; verificação por `quickXorHash` (OneDrive) e `md5` (Drive) |
 | Bancos | drivers (`mysqldump`, `pg_dump`, `mongodump`…), também via `docker exec` | mesma interface para qualquer SGBD |
-| Docker no agente | `docker.sock` **obrigatório** (desde a 0.0.33) | dumps dentro dos contêineres de banco e teste de restauração; sem ele o agente não sobe |
+| Docker no agente | `docker.sock` **obrigatório no contêiner** (desde a 0.0.33); **opcional** no pacote `.deb`/`.rpm` (0.0.36) | dumps dentro dos contêineres de banco e teste de restauração; sem ele, o agente da imagem não sobe e o do pacote fica sem esses dois recursos |
 | Distribuição | GitHub (código, releases e imagens em Packages/ghcr.io) | sem Docker Hub neste projeto |
 
 ## Regras aprendidas (da versão anterior em Bash)

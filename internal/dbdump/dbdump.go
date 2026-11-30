@@ -153,7 +153,7 @@ func ResolveRunner(ctx context.Context, cfg *Config, dk *dockerapi.Client) (Runn
 		return LocalRunner{}, nil
 	}
 	if dk == nil || !dk.Available(ctx) {
-		return nil, errors.New("o Docker não está acessível no agente (monte /var/run/docker.sock no contêiner do agente)")
+		return nil, errors.New("o Docker não está acessível neste agente: para bancos em contêiner, o agente precisa do Docker (no contêiner do agente, monte /var/run/docker.sock); sem Docker, use o modo rede")
 	}
 	ins, err := dk.Inspect(ctx, cfg.Container)
 	if err != nil {

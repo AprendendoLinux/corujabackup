@@ -1,7 +1,7 @@
 # Instalação
 
 ## Requisitos
-- Docker 24+ com Compose v2 no servidor do **Server** e nos servidores dos **agentes**.
+- Docker 24+ com Compose v2 no servidor do **Server**. Nos **agentes**, Docker (imagem) **ou** o pacote `.deb`/`.rpm`, sem Docker (veja [Agente sem Docker](#agente-sem-docker-pacote-deb-ou-rpm)).
 - O Server precisa de um MySQL 8.x (o compose já traz um). O **Server precisa alcançar cada agente** na porta dele (padrão `23847`).
 - Arquiteturas: `amd64` e `arm64`.
 
@@ -96,10 +96,34 @@ docker run -d --name corujabackup-agent --restart always -p 23847:23847 \
 - `/srv/coruja-agente` guarda a credencial do agente, a agenda local e a fila de resultados (o agente a deixa fora dos backups). Numa instalação anterior à 0.0.31, com o volume `coruja-agent-data` (ou `<projeto>_agent-data`), copie o conteúdo dele para a pasta antes de trocar: `docker run --rm -v coruja-agent-data:/de -v /srv/coruja-agente:/para alpine cp -a /de/. /para/`. Sem isso, o agente precisa ser matriculado de novo.
 - `/host` (somente leitura) é o que o agente pode salvar: por padrão, o `/` inteiro. Os caminhos dos jobs são os do **servidor** (ex.: `/etc`).
 - `/host-rw` permite escolher no painel a **pasta do backup local** em qualquer disco do servidor, vendo o espaço livre. Ele dá ao agente permissão de gravação no servidor (veja [Segurança](SEGURANCA.md)). `/backups` é a pasta padrão do agente.
-- **Docker socket** (`-v /var/run/docker.sock:/var/run/docker.sock`): **obrigatório** desde a 0.0.33; sem ele o agente não sobe. Permite o dump dentro dos contêineres de banco e o teste de restauração em contêineres descartáveis. Dá ao agente controle total do Docker do servidor: restrinja com `CORUJA_ALLOWED_CONTAINERS`.
+- **Docker socket** (`-v /var/run/docker.sock:/var/run/docker.sock`): **obrigatório no contêiner** desde a 0.0.33; sem ele o agente da imagem não sobe (no pacote `.deb`/`.rpm` ele é opcional). Permite o dump dentro dos contêineres de banco e o teste de restauração em contêineres descartáveis. Dá ao agente controle total do Docker do servidor: restrinja com `CORUJA_ALLOWED_CONTAINERS`.
 - **Restrinja o agente** (recomendado): `CORUJA_ALLOWED_PATHS=/etc,/srv,/home` e `CORUJA_ALLOWED_CONTAINERS=db-*,mongo`.
 - **Firewall:** libere a porta publicada (`23847` no exemplo) **só para o IP do Server**.
 - O arquivo `deploy/docker-compose.agent.yml` traz tudo isso, com `cap_drop: ALL` e só as capacidades necessárias.
+
+### Agente sem Docker (pacote .deb ou .rpm)
+Para máquinas sem Docker (0.0.36+). O mesmo agente, como serviço do systemd (`coruja-agent`). Em **Agentes > Novo agente**, escolha **pacote .deb** ou **pacote .rpm**: o painel mostra os comandos com o token. Em resumo:
+
+```bash
+# Debian, Ubuntu, Mint e derivados
+curl -fLo /tmp/coruja-agent.deb https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent_$(dpkg --print-architecture).deb
+sudo apt install -y /tmp/coruja-agent.deb
+
+# Oracle Linux, AlmaLinux, Rocky, CentOS, RHEL e derivados
+sudo yum install -y https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent.$(uname -m).rpm
+
+# nos dois: o token gerado no painel (o serviço já está no ar, esperando por ele)
+echo 'cb1....' | sudo tee /etc/coruja-agent/token >/dev/null
+```
+
+- **Distribuições testadas:** instalação, subida do agente e remoção em Debian 10, 11, 12 e 13; Ubuntu 18.04, 20.04, 22.04 e 24.04; Linux Mint 22; CentOS 7; Oracle Linux 7, 8 e 9; Rocky Linux 8 e 9; AlmaLinux 8, 9 e 10. O ciclo completo com systemd (matrícula, backup full e incremental, restauração, banco pela rede, atualização do pacote) foi testado em AlmaLinux 9 e Debian 12. Precisa do **systemd** e de kernel **3.2+** (o CentOS/RHEL 6 e mais antigos ficam de fora). `amd64` e `arm64`. O binário é estático: o pacote não instala dependências.
+- **Firewall:** libere a porta (`23847`) **só para o IP do Server**. firewalld: `sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept' && sudo firewall-cmd --reload`; ufw: `sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp`.
+- **Configuração:** `/etc/coruja-agent/agent.env` (porta, pastas e restrições, com as mesmas variáveis da tabela abaixo). Depois de editar: `sudo systemctl restart coruja-agent`. Log: `sudo journalctl -u coruja-agent -f`.
+- **Pastas:** credencial e fila em `/var/lib/coruja-agent`; backups locais em `/var/backups/coruja-agent` (ou na pasta escolhida no job). O agente roda como **root** e enxerga a máquina inteira (como o `/host` da imagem).
+- **Bancos:** sem Docker, bancos **em contêiner** e o **teste de restauração real** ficam indisponíveis (use o modo **rede** e a conferência estrutural). O modo rede usa os clientes instalados na máquina: `mysqldump`/`mariadb-dump` (pacote `mariadb-client`, `default-mysql-client` ou `mysql`), `pg_dump` (`postgresql-client`) e `mongodump` (`mongodb-database-tools`). Sem o cliente, a execução diz qual instalar. Com o Docker instalado na máquina, o agente o usa normalmente.
+- **SELinux** (RHEL e derivados): o serviço roda sem confinamento próprio (`unconfined_service_t`, o padrão dos serviços instalados por pacote), então não deve precisar de ajustes; ainda não foi testado numa máquina com SELinux em `enforcing`.
+- **Atualizar:** rode de novo o download e a instalação; o serviço reinicia na versão nova e continua matriculado. **Remover:** `sudo apt remove coruja-agent` / `sudo yum remove coruja-agent`. Os backups **nunca** são apagados; `sudo apt purge coruja-agent` apaga também a configuração e a credencial (o agente precisa ser matriculado de novo).
+- **Gerar os pacotes** a partir do código: `scripts/build-packages.sh 0.0.36` (em contêineres; saem em `dist/`).
 
 ## 3. Primeiros passos
 1. **Nuvem** (opcional): no **Google Drive** das imagens oficiais não há nada a registrar: escolha o provedor, abra o link e digite o código (o aplicativo padrão do Coruja só acessa os arquivos que ele mesmo cria). Para OneDrive, ou para usar o seu próprio aplicativo do Google, registre um aplicativo no provedor e informe o Client ID (a tela explica o passo a passo).
@@ -125,11 +149,12 @@ docker run -d --name corujabackup-agent --restart always -p 23847:23847 \
 | :--- | :--- | :--- |
 | `CORUJA_LISTEN` | `:23847` | Porta onde o agente espera a conexão do Server (publique-a na stack) |
 | `CORUJA_TOKEN` | — | Token de matrícula (uso único; depois o agente guarda a própria credencial) |
+| `CORUJA_TOKEN_FILE` | — | Arquivo de onde ler o token (o agente espera ele aparecer); no pacote: `/etc/coruja-agent/token` |
 | `CORUJA_HOST_ROOT` | `/` | Onde o servidor está montado dentro do contêiner |
-| `CORUJA_BACKUP_DIR` | `/backups` | Onde os arquivos de backup são gravados |
+| `CORUJA_BACKUP_DIR` | `/backups` | Onde os arquivos de backup são gravados (no pacote: `/var/backups/coruja-agent`) |
 | `CORUJA_DATA_DIR` | `/var/lib/coruja-agent` | Credencial, agenda local e fila de resultados |
 | `CORUJA_ALLOWED_PATHS` | vazio (tudo) | Pastas permitidas (lista separada por vírgula) |
 | `CORUJA_BACKUP_ROOTS` | vazio (tudo) | Onde o backup local pode ser gravado quando escolhido no painel |
-| `CORUJA_HOST_WRITE` | `/host-rw` | Raiz gravável do servidor, como o agente a enxerga |
+| `CORUJA_HOST_WRITE` | `/host-rw` | Raiz gravável do servidor, como o agente a enxerga (fora de contêiner: `/`) |
 | `CORUJA_ALLOWED_CONTAINERS` | vazio (todos) | Contêineres de banco permitidos (padrões `*` e `?`) |
 | `CORUJA_DOCKER_SOCKET` | `/var/run/docker.sock` | Caminho do socket do Docker |

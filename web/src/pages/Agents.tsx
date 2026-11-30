@@ -204,7 +204,9 @@ function AgentWizard({ onChange, onClose }: { onChange: () => void; onClose: () 
   )
 }
 
-type Method = 'compose' | 'run'
+type Method = 'compose' | 'run' | 'deb' | 'rpm'
+
+const RELEASE = 'https://github.com/AprendendoLinux/corujabackup/releases/latest/download'
 
 /** Passo de instalação: primeiro pergunta como instalar e só então mostra o comando daquele jeito. */
 function Created({ c }: { c: NewAgent }) {
@@ -238,9 +240,21 @@ function Created({ c }: { c: NewAgent }) {
     '  -v /var/run/docker.sock:/var/run/docker.sock \\',
     '  ghcr.io/aprendendolinux/corujabackup-agent:latest',
   ].join('\n')
+  // pacote (sem Docker, 0.0.36): o serviço sobe na instalação e espera o token no arquivo
+  const portLine = port === '23847' ? '' : `sudo sed -i 's/^CORUJA_LISTEN=.*/CORUJA_LISTEN=:${port}/' /etc/coruja-agent/agent.env && sudo systemctl restart coruja-agent\n`
+  const tokenLine = `echo '${c.token}' | sudo tee /etc/coruja-agent/token >/dev/null`
+  const deb = `curl -fLo /tmp/coruja-agent.deb ${RELEASE}/coruja-agent_$(dpkg --print-architecture).deb
+sudo apt install -y /tmp/coruja-agent.deb
+${portLine}${tokenLine}`
+  const rpm = `sudo yum install -y ${RELEASE}/coruja-agent.$(uname -m).rpm
+${portLine}${tokenLine}`
+  const text: Record<Method, string> = { compose, run, deb, rpm }
+  const pkg = method === 'deb' || method === 'rpm'
   const options: { id: Method; title: string; text: string }[] = [
     { id: 'compose', title: 'docker-compose.yml', text: 'Para colar como stack no Portainer ou subir com docker compose up -d. Mais fácil de atualizar depois.' },
     { id: 'run', title: 'docker run', text: 'Um único comando no terminal da máquina, sem arquivo de configuração.' },
+    { id: 'deb', title: 'pacote .deb', text: 'Sem Docker: Debian, Ubuntu, Mint e derivados. Instala o serviço coruja-agent.' },
+    { id: 'rpm', title: 'pacote .rpm', text: 'Sem Docker: Oracle Linux, AlmaLinux, Rocky, CentOS, RHEL e derivados (7 em diante).' },
   ]
   return (
     <div className="space-y-4 text-sm">
@@ -260,15 +274,27 @@ function Created({ c }: { c: NewAgent }) {
       </div>
       {method && (<>
         <div>
-          <div className="mb-1 font-medium">{method === 'compose' ? 'Cole esta stack no Portainer (ou salve como docker-compose.yml e rode docker compose up -d)' : 'Rode este comando na máquina do agente'}</div>
-          <CopyBox text={method === 'compose' ? compose : run} />
+          <div className="mb-1 font-medium">{method === 'compose' ? 'Cole esta stack no Portainer (ou salve como docker-compose.yml e rode docker compose up -d)' : pkg ? 'Rode estes comandos na máquina do agente (como um usuário com sudo)' : 'Rode este comando na máquina do agente'}</div>
+          <CopyBox text={text[method]} />
         </div>
+        {pkg ? (
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>Libere a porta <b>{port}</b> desta máquina <b>só para o IP do Server</b>: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.{' '}
+            {method === 'rpm'
+              ? <>Com firewalld: <code>{`sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=${port} protocol=tcp accept' && sudo firewall-cmd --reload`}</code></>
+              : <>Com ufw: <code>{`sudo ufw allow from IP_DO_SERVER to any port ${port} proto tcp`}</code></>}</li>
+          <li>O agente roda como o serviço <code>coruja-agent</code> (systemd), lê a máquina inteira e guarda os backups locais em <code>/var/backups/coruja-agent</code>. Configuração: <code>/etc/coruja-agent/agent.env</code>; log: <code>sudo journalctl -u coruja-agent -f</code>.</li>
+          <li><b>Sem Docker</b>, bancos em contêiner e o teste de restauração real ficam indisponíveis. Bancos <b>pela rede</b> usam os clientes instalados na máquina: <code>mysqldump</code>/<code>mariadb-dump</code>, <code>pg_dump</code> ou <code>mongodump</code>.</li>
+          <li>Para atualizar depois, rode de novo {method === 'deb' ? 'os dois primeiros comandos' : 'o primeiro comando'} (o agente continua matriculado).{method === 'deb' && <> O download usa o <code>curl</code> (se faltar: <code>sudo apt install curl</code>).</>}</li>
+        </ul>
+        ) : (
         <ul className="list-disc space-y-1 pl-5 text-muted">
           <li>Libere a porta <b>{port}</b> desta máquina <b>só para o IP do Server</b>: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</li>
           <li>O agente lê os arquivos em <code>/host</code> (somente leitura). <code>/host-rw</code> só é usado para gravar o backup local na pasta escolhida no job.</li>
           <li>Os backups locais ficam em <code>/srv/coruja-backups</code> (pode trocar a pasta antes de subir).</li>
           <li>O acesso ao Docker (<code>/var/run/docker.sock</code>) é <b>obrigatório</b>: sem ele o agente não sobe. Ele permite o dump dentro dos contêineres de banco e o teste de restauração.</li>
         </ul>
+        )}
         <details className="text-muted">
           <summary className="cursor-pointer select-none">Ver só o token</summary>
           <div className="mt-2"><CopyBox text={c.token} /></div>

@@ -41,10 +41,14 @@ func main() {
 		log.Warn("CORUJA_SERVER é ignorada: desde a versão 0.0.17 é o Server que conecta no agente (pode remover da stack)")
 	}
 
-	// O acesso ao Docker é obrigatório: bancos em contêiner, teste de restauração e o próprio agente dependem dele.
+	// No contêiner, o acesso ao Docker é obrigatório (a stack sempre monta o socket). Instalado direto na máquina (pacote
+	// .deb/.rpm, 0.0.36), é opcional: sem ele, só os bancos em contêiner e o teste de restauração real ficam de fora.
 	if err := checkDocker(os.Getenv("CORUJA_DOCKER_SOCKET")); err != nil {
-		log.Error(err.Error())
-		os.Exit(2)
+		if inContainer() {
+			log.Error(err.Error())
+			os.Exit(2)
+		}
+		log.Info("Docker não encontrado nesta máquina: bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados aqui (mysqldump, pg_dump, mongodump)")
 	}
 
 	stPath := filepath.Join(*dataDir, "agent.json")
@@ -111,11 +115,11 @@ func waitTokenFile(ctx context.Context, log *slog.Logger, path string) string {
 	logged := false
 	for {
 		if t := agentcore.ReadTokenFile(path); t != "" {
-			log.Info("token de matrícula lido do arquivo entregue pelo Server", "arquivo", path)
+			log.Info("token de matrícula lido do arquivo", "arquivo", path)
 			return t
 		}
 		if !logged {
-			log.Info("aguardando o Server entregar o token de matrícula", "arquivo", path)
+			log.Info("aguardando o token de matrícula no arquivo (gerado em Agentes › Adicionar, na interface)", "arquivo", path)
 			logged = true
 		}
 		select {
@@ -124,6 +128,15 @@ func waitTokenFile(ctx context.Context, log *slog.Logger, path string) string {
 		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// inContainer diz se o agente roda num contêiner (a imagem oficial define CORUJA_CONTAINER=1; o Docker cria /.dockerenv).
+func inContainer() bool {
+	if os.Getenv("CORUJA_CONTAINER") != "" {
+		return true
+	}
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
 }
 
 // checkDocker exige o socket do Docker montado no agente (- /var/run/docker.sock:/var/run/docker.sock).

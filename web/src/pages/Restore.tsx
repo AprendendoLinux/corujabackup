@@ -312,6 +312,9 @@ function RestoreForm({ me, run, paths: initial, onDone }: { me: User; run: Run; 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
   const [mode, setMode] = useState<'restores' | 'dest' | 'original'>('restores')
   const original = mode === 'original'
+  // permissões 777: marcadas por padrão nas pastas; no local original, desmarcadas (e com aviso se marcadas)
+  const [openPerms, setOpenPerms] = useState(true)
+  function pick(m: 'restores' | 'dest' | 'original') { setMode(m); setOpenPerms(m !== 'original') }
   const [target, setTarget] = useState(`restaurar-${stamp}`)
   const [dest, setDest] = useState('') // pasta do servidor escolhida na navegação (absoluta)
   const [picking, setPicking] = useState(false)
@@ -337,13 +340,13 @@ function RestoreForm({ me, run, paths: initial, onDone }: { me: User; run: Run; 
   const [done, setDone] = useState<'' | 'ok' | 'failed'>('')
   const since = useRef(0)
   async function go() {
-    if (original && !(await confirmar({ title: 'Sobrescrever no local original?', message: `Os ${paths.length} item(ns) marcados voltam para o lugar de origem no agente, SUBSTITUINDO os arquivos que estiverem lá agora. Não há como desfazer.`, confirmLabel: 'Restaurar e sobrescrever', danger: true }))) return
+    if (original && !(await confirmar({ title: 'Sobrescrever no local original?', message: `Os ${paths.length} item(ns) marcados voltam para o lugar de origem no agente, SUBSTITUINDO os arquivos que estiverem lá agora.${openPerms ? ' Eles ficam com permissão 777 (qualquer usuário lê e altera).' : ''} Não há como desfazer.`, confirmLabel: 'Restaurar e sobrescrever', danger: true }))) return
     if (mode === 'dest' && !(await confirmar({ title: `Restaurar em ${dest}?`, message: `Os ${paths.length} item(ns) marcados vão para ${dest} (ex.: ${example}). Se já houver arquivos com o mesmo nome lá, eles são SUBSTITUÍDOS; o resto da pasta não é tocado.`, confirmLabel: 'Restaurar nesta pasta', danger: true }))) return
     setErr(''); setBusy(true)
     try {
       const before = await api<{ logs: RunLog[] }>('GET', `/api/runs/${run.id}`)
       since.current = Math.max(10000, ...before.logs.map((l) => l.seq))
-      await api('POST', `/api/runs/${run.id}/restore`, { paths, original, target: mode === 'restores' ? target : '', dest: mode === 'dest' ? dest : '' })
+      await api('POST', `/api/runs/${run.id}/restore`, { paths, original, target: mode === 'restores' ? target : '', dest: mode === 'dest' ? dest : '', open_perms: openPerms })
       setLogs([])
     } catch (x) { setErr((x as ApiError).message); setBusy(false) }
   }
@@ -365,12 +368,12 @@ function RestoreForm({ me, run, paths: initial, onDone }: { me: User; run: Run; 
       <p>{paths.length} item(ns) do backup <b>{run.backup_kind === 'incremental' ? 'incremental' : 'full'}</b> de <b>{run.started_at ? new Date(run.started_at).toLocaleString('pt-BR') : '—'}</b> <span className="text-muted">({run.output_name})</span>. Pastas marcadas incluem tudo o que há dentro delas.</p>
       <fieldset className="space-y-2" disabled={busy || done !== ''}>
         <label className={`flex items-start gap-2.5 rounded-lg border p-3 ${mode === 'restores' ? 'border-primary' : 'border-border'}`}>
-          <input type="radio" name="destino" className="mt-1" checked={mode === 'restores'} onChange={() => setMode('restores')} />
+          <input type="radio" name="destino" className="mt-1" checked={mode === 'restores'} onChange={() => pick('restores')} />
           <span className="flex-1"><b className="block">Numa pasta de restauração (seguro)</b><span className="text-xs text-muted">Nada no servidor é alterado: os arquivos vão para <code>restores/&lt;nome&gt;</code> na pasta de backups do agente, com os caminhos completos.</span>
             {mode === 'restores' && <Input className="mt-2 font-mono" value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Nome da pasta de restauração" />}</span>
         </label>
         <label className={`flex items-start gap-2.5 rounded-lg border p-3 ${mode === 'dest' ? 'border-accent' : 'border-border'} ${me.role !== 'admin' ? 'opacity-60' : ''}`}>
-          <input type="radio" name="destino" className="mt-1" checked={mode === 'dest'} disabled={me.role !== 'admin'} onChange={() => { setMode('dest'); if (!dest) setPicking(true) }} />
+          <input type="radio" name="destino" className="mt-1" checked={mode === 'dest'} disabled={me.role !== 'admin'} onChange={() => { pick('dest'); if (!dest) setPicking(true) }} />
           <span className="min-w-0 flex-1"><b className="block">Numa pasta do servidor (escolher)</b><span className="text-xs text-muted">{me.role === 'admin' ? 'Navegue nas pastas do servidor e escolha onde os itens entram. Arquivos com o mesmo nome lá são substituídos. Precisa do volume /:/host-rw no agente.' : 'Só administradores podem gravar em pastas do servidor.'}</span>
             {mode === 'dest' && <>
               <button type="button" aria-label="Pasta do servidor: escolher" onClick={() => setPicking(true)}
@@ -383,8 +386,13 @@ function RestoreForm({ me, run, paths: initial, onDone }: { me: User; run: Run; 
           </span>
         </label>
         <label className={`flex items-start gap-2.5 rounded-lg border p-3 ${original ? 'border-danger' : 'border-border'} ${me.role !== 'admin' ? 'opacity-60' : ''}`}>
-          <input type="radio" name="destino" className="mt-1" checked={original} disabled={me.role !== 'admin'} onChange={() => setMode('original')} />
+          <input type="radio" name="destino" className="mt-1" checked={original} disabled={me.role !== 'admin'} onChange={() => pick('original')} />
           <span><b className="block">No local original (sobrescreve)</b><span className="text-xs text-muted">{me.role === 'admin' ? 'Os arquivos voltam para onde estavam, substituindo os atuais. Precisa do volume /:/host-rw no agente.' : 'Só administradores podem sobrescrever arquivos do servidor.'}</span></span>
+        </label>
+        <label className="flex items-start gap-2.5 px-1 pt-1">
+          <input type="checkbox" className="mt-1" checked={openPerms} onChange={(e) => setOpenPerms(e.target.checked)} />
+          <span><b className="block">Liberar permissões (777)</b><span className="text-xs text-muted">O que for restaurado fica com leitura, gravação e execução para todos os usuários da máquina: dá para abrir, copiar e alterar sem ser root. Desmarcado, cada arquivo volta com o dono e as permissões do backup.</span>
+            {original && openPerms && <span className="mt-1 block text-xs text-danger">Atenção: no local original, 777 vale para os itens escolhidos e o que há dentro deles. Em pastas do sistema isso pode quebrar serviços (o sudo recusa /etc/sudoers com 777, o SSH recusa chaves em ~/.ssh) e expor senhas (/etc/shadow).</span>}</span>
         </label>
       </fieldset>
       <ErrorBox message={err} />

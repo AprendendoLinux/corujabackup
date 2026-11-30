@@ -218,6 +218,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
 
 function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction: (path: string, body?: unknown, ok?: string) => Promise<void> }) {
   const [target, setTarget] = useState('')
+  const [openPerms, setOpenPerms] = useState(true) // tudo o que for extraído sai com 777
   const [guide, setGuide] = useState(false)
   const inCloud = run.cloud_status === 'ok'
   const isDir = isDirBackup(run.output_name)
@@ -231,7 +232,8 @@ function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction
         {inCloud && !job.net_destination && <a className="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-sm font-medium text-primary-contrast hover:opacity-90" href={`/api/runs/${run.id}/download`}>⬇ Baixar da nuvem</a>}
         {run.cloud_status === 'failed' && job.has_cloud && !isDir && <Button variant="ghost" onClick={async () => await confirmar({ title: 'Reenviar ao storage?', message: 'O arquivo local deste backup é enviado de novo e conferido.', confirmLabel: 'Reenviar', icon: 'enviar' }) && onAction(`/api/runs/${run.id}/reupload`, undefined)}>☁ Reenviar ao storage</Button>}
         <input aria-label="Pasta de destino" className="w-56 rounded-lg border border-border bg-surface px-3 py-2 text-sm" placeholder="pasta de restauração (opcional)" value={target} onChange={(e) => setTarget(e.target.value)} />
-        <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/extract`, { target }, undefined)}>{isDir ? '📂 Copiar a pasta para o agente' : '📂 Extrair no agente'}</Button>
+        <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/extract`, { target, open_perms: openPerms }, undefined)}>{isDir ? '📂 Copiar a pasta para o agente' : '📂 Extrair no agente'}</Button>
+        {<label className="flex items-center gap-1.5 text-xs" title="O que for extraído fica com leitura, gravação e execução para todos os usuários da máquina (sem precisar ser root para abrir)."><input type="checkbox" checked={openPerms} onChange={(e) => setOpenPerms(e.target.checked)} /> Liberar permissões (777)</label>}
         {job.kind === 'files' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🔎 Navegar e restaurar arquivos</a>}
         {job.kind === 'database' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🗄 Restaurar banco…</a>}
         <button className="text-primary hover:underline" onClick={() => setGuide(!guide)}>{guide ? 'Ocultar guia' : 'Como restaurar manualmente'}</button>

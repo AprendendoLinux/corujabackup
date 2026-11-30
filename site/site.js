@@ -25,7 +25,6 @@
     b.type = 'button'; b.className = 'copiar'; b.textContent = 'Copiar';
     b.setAttribute('aria-label', 'Copiar os comandos');
     b.addEventListener('click', function () {
-      if (pre.hasAttribute('data-incompleto')) { b.textContent = 'Preencha o token'; setTimeout(function () { b.textContent = 'Copiar'; }, 1800); return; }
       copiar(pre.textContent.replace(/\s+$/, '') + '\n').then(function () {
         b.textContent = 'Copiado!'; b.classList.add('ok');
       }, function () {
@@ -37,17 +36,17 @@
   Array.prototype.forEach.call(document.querySelectorAll('pre'), botaoCopiar);
 
   // ------------------------------------------------------------------ gerador
+  // Os comandos só aparecem depois de "Gerar comandos", com o token e a porta conferidos. Mudou algum campo? Somem de
+  // novo até gerar outra vez (nunca fica na tela um comando que não é o dos campos).
   var g = document.getElementById('gerador');
   if (!g) return;
   var sis = document.getElementById('g-sis'), token = document.getElementById('g-token'), porta = document.getElementById('g-porta'),
-    ip = document.getElementById('g-ip'), instalar = document.getElementById('g-instalar'), erro = document.getElementById('g-erro'),
-    saida = document.getElementById('g-saida');
+    instalar = document.getElementById('g-instalar'), botao = document.getElementById('g-gerar'), erro = document.getElementById('g-erro'),
+    resultado = document.getElementById('g-resultado'), saida = document.getElementById('g-saida'), lembrete = document.getElementById('g-lembrete');
   g.hidden = false;
 
   // o que vai para o comando é conferido antes: nada de aspas, espaços ou caracteres que o shell interprete
   var TOKEN_RE = /^cb1\.[A-Za-z0-9._-]{10,400}$/;
-  var IPV4_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}(\/([12]?\d|3[0-2]))?$/;
-  var IPV6_RE = /^[0-9A-Fa-f:]{2,39}(\/(\d{1,2}|1[01]\d|12[0-8]))?$/;
 
   function linha(classe, texto) {
     var s = document.createElement('span');
@@ -55,18 +54,19 @@
     s.textContent = texto;
     return s;
   }
+  function esconder() { resultado.hidden = true; }
   function gerar() {
-    var t = token.value.trim(), p = porta.value.trim(), i = ip.value.trim(), deb = sis.value === 'deb', problemas = [];
-    var tokOk = TOKEN_RE.test(t);
-    if (t && !tokOk) problemas.push('o token não parece um token do Coruja (começa com cb1. e não tem espaços): copie de novo do painel');
-    var pn = Number(p);
-    var portaOk = /^\d{1,5}$/.test(p) && pn >= 1 && pn <= 65535;
-    if (!portaOk) problemas.push('a porta precisa ser um número de 1 a 65535');
-    var v6 = i.indexOf(':') >= 0, ipOk = !i || (v6 ? IPV6_RE.test(i) : IPV4_RE.test(i));
-    if (!ipOk) problemas.push('o IP do Server não é válido (ex.: 203.0.113.10 ou 203.0.113.0/24)');
-    erro.textContent = problemas.length ? 'Confira: ' + problemas.join('; ') + '.' : '';
-
-    var P = portaOk ? String(pn) : '23847', T = tokOk ? t : 'COLE_O_TOKEN_DO_PAINEL', n = 1, out = [];
+    var t = token.value.trim(), p = porta.value.trim(), pn = Number(p), problemas = [];
+    if (!t) problemas.push('cole o token de matrícula gerado no painel');
+    else if (!TOKEN_RE.test(t)) problemas.push('o token não parece um token do Coruja (começa com cb1. e não tem espaços): copie de novo do painel');
+    if (!(/^\d{1,5}$/.test(p) && pn >= 1 && pn <= 65535)) problemas.push('a porta precisa ser um número de 1 a 65535');
+    if (problemas.length) {
+      erro.textContent = 'Confira: ' + problemas.join('; ') + '.';
+      esconder();
+      return;
+    }
+    erro.textContent = '';
+    var deb = sis.value === 'deb', P = String(pn), n = 1, out = [];
     function cab(txt) { out.push(linha('c', '# ' + (n++) + ') ' + txt)); }
     function cmd(txt, destaque) { out.push(linha(destaque ? 'k' : '', txt)); }
     if (instalar.checked) {
@@ -81,23 +81,17 @@
       }
     }
     cab('token e porta em /etc/coruja-agent/coruja-agent.conf, e o serviço reiniciado');
-    cmd("sudo sed -i -e 's|^TOKEN=.*|TOKEN=" + T + "|' -e 's|^PORTA=.*|PORTA=" + P + "|' /etc/coruja-agent/coruja-agent.conf");
+    cmd("sudo sed -i -e 's|^TOKEN=.*|TOKEN=" + t + "|' -e 's|^PORTA=.*|PORTA=" + P + "|' /etc/coruja-agent/coruja-agent.conf");
     cmd('sudo systemctl restart coruja-agent', true);
-    if (i && ipOk) {
-      cab('firewall: a porta ' + P + ' liberada só para o Server (' + i + ')');
-      if (deb) {
-        cmd('sudo ufw allow from ' + i + ' to any port ' + P + ' proto tcp');
-      } else {
-        cmd("sudo firewall-cmd --permanent --add-rich-rule='rule family=" + (v6 ? 'ipv6' : 'ipv4') + ' source address=' + i + ' port port=' + P + " protocol=tcp accept'");
-        cmd('sudo firewall-cmd --reload');
-      }
-    } else {
-      cab('firewall: libere a porta ' + P + ' só para o IP do Server (informe o IP acima para gerar o comando)');
-    }
     while (saida.firstChild) saida.removeChild(saida.firstChild);
-    out.forEach(function (s, k) { if (k) saida.appendChild(document.createTextNode('\n')); saida.appendChild(s); });
-    if (tokOk && portaOk && ipOk) saida.removeAttribute('data-incompleto'); else saida.setAttribute('data-incompleto', '');
+    out.forEach(function (el, k) { if (k) saida.appendChild(document.createTextNode('\n')); saida.appendChild(el); });
+    lembrete.textContent = '';
+    lembrete.appendChild(linha('', '⚠ Lembrete: libere a porta '));
+    var b = document.createElement('b'); b.textContent = P + '/tcp'; lembrete.appendChild(b);
+    lembrete.appendChild(linha('', ' no firewall desta máquina, só para o IP do Server: é por ela que o Server conecta no agente.'));
+    resultado.hidden = false;
   }
-  [sis, token, porta, ip, instalar].forEach(function (el) { el.addEventListener('input', gerar); el.addEventListener('change', gerar); });
-  gerar();
+  botao.addEventListener('click', gerar);
+  [token, porta].forEach(function (el) { el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); gerar(); } }); });
+  [sis, token, porta, instalar].forEach(function (el) { el.addEventListener('input', esconder); el.addEventListener('change', esconder); });
 })();

@@ -1,9 +1,9 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { CLOUD_LABEL, CloudAccount, DeviceInfo, User, api, ApiError, fmtBytes, fmtDate } from '../api'
+import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, User, api, ApiError, fmtBytes, fmtDate } from '../api'
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal } from '../ui'
 import { confirmar } from '../Dialogs'
 import { CLOUD_ICON } from '../icons'
-import NetDestination, { AgentSelect, NET_TYPES, useAgents } from './NetDestination'
+import NetDestination, { ACCESS_TYPES, AccessForm, NET_TYPES, TestDestination } from './NetDestination'
 
 // Catálogo de destinos. ok = disponível; soon = em construção (colorido); off = previsto (cinza).
 type Prov = { id: string; label: string; hint: string; state: 'ok' | 'soon' | 'off' }
@@ -62,29 +62,6 @@ function ProviderGrid({ onPick }: { onPick: (id: string) => void }) {
   )
 }
 
-// Teste de um destino de rede já salvo: quem testa é um agente.
-function TestDestination({ account }: { account: CloudAccount }) {
-  const agents = useAgents()
-  const [agent, setAgent] = useState(0)
-  const [msg, setMsg] = useState('')
-  const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function run() {
-    setMsg(''); setErr(''); setBusy(true)
-    try { const r = await api<{ detail: string }>('POST', '/api/destinations/test', { agent_id: agent, id: account.id }); setMsg(`Funcionando: ${r.detail}.`) }
-    catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
-  }
-  return (
-    <div className="space-y-3 text-sm">
-      <p className="text-muted">Escolha o agente que vai acessar o storage ({account.account_label}).</p>
-      <AgentSelect agents={agents} value={agent} onChange={setAgent} />
-      {msg && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">{msg}</div>}
-      <ErrorBox message={err} />
-      <Button onClick={run} disabled={busy || !agent}>{busy ? 'Testando…' : 'Testar'}</Button>
-    </div>
-  )
-}
-
 // Login por popup: abre a janela já no clique (senão o navegador bloqueia), pede o endereço ao Server, espera o código que
 // a página de retorno entrega por postMessage (só aceita a origem do intermediário) e conclui no Server.
 async function popupLogin(body: Record<string, unknown>, broker: string) {
@@ -117,7 +94,8 @@ export default function Clouds({ me }: { me: User }) {
   const [info, setInfo] = useState('')
   const [defs, setDefs] = useState<Defs>({})
   const [wizard, setWizard] = useState<{ id?: number; device?: DeviceInfo; name?: string; type?: string } | null>(null)
-  const [testing, setTesting] = useState<CloudAccount | null>(null)
+  const [testing, setTesting] = useState<{ account: CloudAccount; access?: DestAccess } | null>(null)
+  const [accessEdit, setAccessEdit] = useState<{ account: CloudAccount; access?: DestAccess } | null>(null)
   const isAdmin = me.role === 'admin'
 
   const load = useCallback(() => {
@@ -148,7 +126,7 @@ export default function Clouds({ me }: { me: User }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Storages</h1>
-          <p className="text-sm text-muted">Onde os backups são guardados. Nas nuvens, as credenciais ficam só no Server; nos storages de rede, quem acessa é o agente.</p>
+          <p className="text-sm text-muted">Onde os backups são guardados. Nas nuvens, as credenciais ficam só no Server; nos storages de rede, quem acessa é o agente. Cada storage de rede é um equipamento, com um ou mais acessos; o compartilhamento é escolhido em cada job.</p>
         </div>
         {isAdmin && <Button onClick={() => setWizard({})}>+ Novo storage</Button>}
       </div>
@@ -160,7 +138,7 @@ export default function Clouds({ me }: { me: User }) {
         {accounts.map((a) => {
           const pct = a.quota_total ? Math.min(100, Math.round((a.quota_used / a.quota_total) * 100)) : 0
           return (
-            <Card key={a.id}>
+            <Card key={a.id} className="min-w-0">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-3">
                   <ProviderIcon id={a.type} size={36} />
@@ -178,11 +156,37 @@ export default function Clouds({ me }: { me: User }) {
                   <div className="mt-1 text-xs text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} usados ({pct}%) · verificado {fmtDate(a.quota_checked_at)}</div>
                 </div>
               )}
+              {ACCESS_TYPES.includes(a.type) && (
+                <div className="mt-3 rounded-lg border border-border">
+                  <div className="flex items-center justify-between border-b border-border px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <span>Acessos</span>
+                    {isAdmin && <button type="button" className="text-xs font-medium normal-case tracking-normal text-primary hover:underline" onClick={() => setAccessEdit({ account: a })}>+ Acesso</button>}
+                  </div>
+                  {(a.accesses ?? []).length === 0 && <p className="px-3 py-2 text-sm text-muted">Nenhum acesso.</p>}
+                  <ul className="divide-y divide-border">
+                    {(a.accesses ?? []).map((x) => (
+                      <li key={x.id} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
+                        <div className="min-w-0 flex-1 truncate" title={`${x.label} · ${x.summary} · ${x.jobs} job(s)`}>
+                          <span className="font-medium">{x.label}</span>
+                          <span className="text-muted"> · {x.summary || '—'} · {x.jobs} job(s)</span>
+                        </div>
+                        {isAdmin && (
+                          <Actions>
+                            <IconButton icon="testar" label={`Testar o acesso ${x.label}`} onClick={() => setTesting({ account: a, access: x })} />
+                            <IconButton icon="editar" label={`Editar o acesso ${x.label}`} onClick={() => setAccessEdit({ account: a, access: x })} />
+                            <IconButton icon="excluir" tone="danger" label={`Excluir o acesso ${x.label}`} onClick={async () => await confirmar({ title: `Excluir o acesso "${x.label}"?`, message: `Ele deixa de existir em ${a.name}. Jobs que o usam precisam trocar de acesso antes.`, danger: true }) && act(() => api('DELETE', `/api/destinations/${a.id}/accesses/${x.id}`), 'Acesso excluído.')} />
+                          </Actions>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="text-muted">{a.jobs} job(s) usando</span>
                 <Actions>
                   {me.role !== 'viewer' && a.status !== 'pending' && !NET_TYPES.includes(a.type) && <IconButton icon="testar" label="Testar conexão" onClick={() => test(a)} />}
-                  {isAdmin && NET_TYPES.includes(a.type) && <IconButton icon="testar" label="Testar conexão" onClick={() => setTesting(a)} />}
+                  {isAdmin && a.type === 'local' && <IconButton icon="testar" label="Testar conexão" onClick={() => setTesting({ account: a })} />}
                   {isAdmin && !NET_TYPES.includes(a.type) && <IconButton icon="reautorizar" label="Reautorizar" onClick={() => reauth(a)} />}
                   {isAdmin && <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o storage "${a.name}"?`, message: 'Os arquivos já enviados não são apagados.', danger: true }) && act(() => api('DELETE', `/api/clouds/${a.id}`))} />}
                 </Actions>
@@ -192,7 +196,10 @@ export default function Clouds({ me }: { me: User }) {
         })}
       </div>
 
-      {testing && <Modal title={`Testar "${testing.name}"`} onClose={() => setTesting(null)}><TestDestination account={testing} /></Modal>}
+      {testing && <Modal title={`Testar "${testing.account.name}"${testing.access ? ` · ${testing.access.label}` : ''}`} onClose={() => setTesting(null)}><TestDestination account={testing.account} access={testing.access} /></Modal>}
+      {accessEdit && <Modal title={accessEdit.access ? `Editar o acesso "${accessEdit.access.label}"` : `Novo acesso em "${accessEdit.account.name}"`} onClose={() => setAccessEdit(null)}>
+        <AccessForm account={accessEdit.account} access={accessEdit.access} onSaved={() => { setAccessEdit(null); setInfo('Acesso salvo.'); load() }} />
+      </Modal>}
       {wizard && <Modal wide={!wizard.type && !wizard.device} title={wizard.device ? 'Autorizar o acesso' : wizard.type ? `Conectar ${PROV_BY_ID[wizard.type]?.label ?? 'storage'}` : 'Novo storage'} onClose={() => { setWizard(null); load() }}>
         {wizard.device && wizard.id
           ? <Authorize id={wizard.id} name={wizard.name ?? ''} device={wizard.device} onDone={() => { setWizard(null); setInfo('Conta conectada com sucesso.'); load() }} />

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -268,5 +269,50 @@ func TestNormalize(t *testing.T) {
 	c := Config{Type: TypeFTP, Host: "10.0.0.1", User: "a"}
 	if err := c.Normalize(); err != nil || c.TLS != TLSExplicit || c.Port != 21 || c.Verify != VerifyFull {
 		t.Fatalf("padrões: %v %+v", err, c)
+	}
+}
+
+func TestPartesDoStorage(t *testing.T) {
+	uid := 7
+	for _, c := range []Config{
+		{Type: TypeSMB, Host: "nas", Port: 445, User: "u", Password: "p", Domain: "D", Share: "S", BasePath: "b/c", Verify: VerifyFull},
+		{Type: TypeNFS, Host: "nas", Export: "/srv/x", UID: &uid, GID: &uid, BasePath: "y", Verify: VerifySize},
+		{Type: TypeSFTP, Host: "h", Port: 22, User: "u", PrivateKey: "k", HostKey: "SHA256:z", BasePath: "/abs", Verify: VerifyFull},
+		{Type: TypeFTP, Host: "h", Port: 21, User: "u", Password: "p", TLS: TLSExplicit, SkipVerify: true, Verify: VerifyFull},
+	} {
+		eq, acc, loc := c.Split()
+		if eq.User != "" || eq.Password != "" || eq.PrivateKey != "" || eq.Share != "" || eq.Export != "" || eq.BasePath != "" || eq.UID != nil {
+			t.Fatalf("o equipamento ficou com dados do acesso ou do local: %+v", eq)
+		}
+		got := Join(eq, acc, loc)
+		if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", c) {
+			t.Fatalf("ida e volta:\n%+v\n%+v", c, got)
+		}
+	}
+	local := Config{Type: TypeLocal, Path: "/mnt/usb", Verify: VerifyFull}
+	eq, acc, loc := local.Split()
+	if got := Join(eq, acc, loc); got.Path != "/mnt/usb" {
+		t.Fatalf("pasta local: %+v", got)
+	}
+	// sem compartilhamento: vale para o teste do acesso, não para gravar
+	smb := Config{Type: TypeSMB, Host: "nas", User: "u"}
+	if err := smb.NormalizeNoLocation(); err != nil {
+		t.Fatal(err)
+	}
+	if err := smb.Normalize(); err == nil {
+		t.Fatal("gravar no SMB exige o compartilhamento")
+	}
+	nfs := Config{Type: TypeNFS, Host: "nas"}
+	if err := nfs.NormalizeNoLocation(); err != nil {
+		t.Fatal(err)
+	}
+	if err := nfs.Normalize(); err == nil {
+		t.Fatal("gravar no NFS exige a exportação")
+	}
+	if s := (Access{User: "u", Domain: "D"}).Summary(TypeSMB); s != `D\u` {
+		t.Fatal(s)
+	}
+	if s := (Access{UID: &uid}).Summary(TypeNFS); s != "UID 7, GID 0" {
+		t.Fatal(s)
 	}
 }

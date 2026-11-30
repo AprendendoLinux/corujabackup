@@ -674,9 +674,38 @@ func (f *fakeClouds) BeginWeb(_ context.Context, name, typ, origin string) (stri
 func (f *fakeClouds) BeginWebReauth(_ context.Context, id int64, origin string) (string, string, error) {
 	return "https://login.test/?re=1", "nonce.re", nil
 }
-func (f *fakeClouds) CreateDestination(context.Context, string, netdest.Config) (int64, error) {
-	return 77, nil
+func (f *fakeClouds) CreateDestination(context.Context, string, netdest.Config, string, netdest.Access) (int64, int64, error) {
+	return 77, 0, nil
 }
+func (f *fakeClouds) Compose(_ context.Context, id, _ int64, loc netdest.Location) (*netdest.Config, error) {
+	d := f.dests[id]
+	if d == nil {
+		return nil, nil
+	}
+	_, acc, own := d.Split() // o fake guarda tudo junto (formato antigo): o local do job vale quando informado
+	if loc.Share == "" {
+		loc.Share = own.Share
+	}
+	if loc.Base == "" {
+		loc.Base = own.Base
+	}
+	c := netdest.Join(*d, acc, loc)
+	return &c, nil
+}
+func (f *fakeClouds) JobDest(ctx context.Context, j store.Job) (*netdest.Config, error) {
+	if j.CloudAccountID == nil {
+		return nil, nil
+	}
+	return f.Compose(ctx, *j.CloudAccountID, 0, netdest.Location{Share: j.DestShare, Base: j.DestBase})
+}
+func (f *fakeClouds) AddAccess(context.Context, int64, string, netdest.Access) (int64, error) {
+	return 0, nil
+}
+func (f *fakeClouds) UpdateAccess(context.Context, int64, string, *netdest.Access) error { return nil }
+func (f *fakeClouds) MergedAccess(_ context.Context, _ int64, a netdest.Access) (netdest.Access, error) {
+	return a, nil
+}
+func (f *fakeClouds) DeleteAccess(context.Context, int64) error { return nil }
 func (f *fakeClouds) DestConfig(_ context.Context, id int64) (*netdest.Config, error) {
 	return f.dests[id], nil
 }

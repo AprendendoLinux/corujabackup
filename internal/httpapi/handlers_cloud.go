@@ -9,6 +9,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
+	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
@@ -16,8 +17,9 @@ var cloudNameRE = regexp.MustCompile(`^[\p{L}\p{N}._(][\p{L}\p{N}._ ()&,'-]{1,99
 
 type cloudView struct {
 	store.CloudAccount
-	Jobs  int  `json:"jobs"`
-	Popup bool `json:"popup"`
+	Jobs     int                `json:"jobs"`
+	Popup    bool               `json:"popup"`
+	Accesses []store.DestAccess `json:"accesses,omitempty"` // storages de rede: os acessos (sem segredos)
 }
 
 func (s *Server) listClouds(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
@@ -26,10 +28,23 @@ func (s *Server) listClouds(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 		writeErr(w, 500, "erro interno")
 		return
 	}
+	byAccount := map[int64][]store.DestAccess{}
+	if list, err := s.Store.ListAccesses(r.Context(), 0); err == nil {
+		for _, x := range list {
+			byAccount[x.AccountID] = append(byAccount[x.AccountID], x)
+		}
+	}
 	out := make([]cloudView, 0, len(accs))
 	for _, a := range accs {
 		n, _ := s.Store.JobsUsingCloud(r.Context(), a.ID)
-		out = append(out, cloudView{a, n, s.Clouds != nil && s.Clouds.UsesPopup(r.Context(), a.ID)})
+		v := cloudView{a, n, s.Clouds != nil && s.Clouds.UsesPopup(r.Context(), a.ID), nil}
+		if netdest.UsesAccesses(a.Type) {
+			v.Accesses = byAccount[a.ID]
+			if v.Accesses == nil {
+				v.Accesses = []store.DestAccess{}
+			}
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, 200, map[string]any{"accounts": out, "defaults": map[string]any{"gdrive": cloud.HasDefaultApp(cloud.TypeGDrive), "gdrive_web": cloud.HasWebApp(cloud.TypeGDrive), "onedrive_web": cloud.HasWebApp(cloud.TypeOneDrive), "dropbox_web": cloud.HasWebApp(cloud.TypeDropbox), "broker": strings.TrimRight(cloud.OAuthBrokerURL, "/")}})
 }

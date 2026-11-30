@@ -1,5 +1,11 @@
 # Changelog
 
+## [Não publicado] - Storage de rede = equipamento, com vários acessos
+- **Um storage por equipamento, não por compartilhamento:** o storage de rede passa a ser o **equipamento** (o NAS ou servidor: tipo, endereço e porta). As credenciais viram **acessos**: um equipamento pode ter vários, um por usuário, cada um com as permissões dele (no NFS, o UID/GID de quem grava). O **compartilhamento SMB** ou a **exportação NFS** é escolhido em **cada job**, junto com o acesso, e a pasta dentro dele. Trocar a senha ou o endereço do NAS passa a ser feito num lugar só.
+- **Procurar compartilhamentos:** no job, **Procurar…** pede ao equipamento a lista de compartilhamentos (SMB; os administrativos, como `C$`, ficam de fora) ou de exportações (NFS, como no `showmount -e`), com o acesso escolhido. O teste do storage e de cada acesso entra com o usuário e mostra o que achou. **Exige agente 0.0.39** para listar (com agente antigo, digite o nome).
+- **Acessos na tela Storages:** cada equipamento lista os acessos, com testar, editar (senha vazia mantém a atual), excluir (só se nenhum job usar e não for o último) e **+ Acesso**.
+- **Sem reconfigurar nada:** na atualização, o Server junta os storages antigos do mesmo equipamento num só, credenciais iguais viram um acesso só, e o compartilhamento e a pasta base de cada storage antigo vão para os jobs que o usavam. O caminho de cada job fica idêntico: nenhum backup muda de lugar e as cadeias de incremental continuam.
+
 ## [0.0.38] - Assistente de agente: pacote .deb/.rpm só configura token e porta
 - **Assistente de agente, pacote .deb/.rpm:** as opções "pacote .deb" e "pacote .rpm" viram uma só, **pacote .deb ou .rpm**, que mostra só o comando que grava o **token e a porta** no `/etc/coruja-agent/coruja-agent.conf` e reinicia o serviço (igual ao gerador da página de instalação do site), sem a instalação do pacote no meio. O firewall vira um lembrete de liberar a porta só para o IP do Server, e um link leva ao guia de instalação do pacote.
 

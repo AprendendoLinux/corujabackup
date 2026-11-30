@@ -318,6 +318,18 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"folders": list})
+	case "dest_access_test": // 0.0.39: confere um acesso ao equipamento e lista os compartilhamentos/exportações
+		var cfg netdest.Config
+		if err := json.Unmarshal(m.Payload, &cfg); err != nil {
+			return nil, fmt.Errorf("pedido inválido: %w", err)
+		}
+		tctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		r, err := netdest.TestAccess(tctx, cfg, c.destEnv())
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(r)
 	case "dest_test":
 		var cfg netdest.Config
 		if err := json.Unmarshal(m.Payload, &cfg); err != nil {

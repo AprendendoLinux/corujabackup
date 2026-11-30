@@ -1,5 +1,8 @@
 # Changelog
 
+## [0.0.36] - (em desenvolvimento)
+- **Full sumiu? Novo full:** antes de cada incremental, o agente confere se o **full e todos os incrementais da cadeia** ainda existem onde o job guarda os backups (storage de rede, nuvem ou, sem destino, a pasta do backup local). Se faltar algum (apagado à mão, disco perdido, storage zerado), o backup vira **full** automaticamente, o log diz qual arquivo sumiu e onde, e a execução termina **com aviso** (dispara a notificação de aviso). Antes, o agente seguia fazendo incrementais que não tinham de onde ser restaurados. Se não for possível conferir (storage fora do ar, por exemplo), o incremental segue com um aviso no log. **Exige agente e Server 0.0.36** (na nuvem, o Server novo é quem informa que o arquivo sumiu).
+
 ## [0.0.35] - Agente do Server não fica mais preso num token antigo
 - **Correção: agente do Server preso num token antigo:** se o Server reiniciasse antes de o agente da própria máquina (`agent`) se matricular, ele gravava um token novo, mas o agente continuava oferecendo o que leu na subida e era recusado ("token inválido, expirado ou já utilizado") até ser reiniciado também. Agora, enquanto não está matriculado, o agente relê o arquivo do token a cada conexão do Server e usa o mais novo. **Exige agente 0.0.35.**
 

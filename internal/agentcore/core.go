@@ -425,6 +425,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	// incremental: full no dia marcado (ou quando não há base confiável); nos outros dias, só o que mudou
 	var plan *incPlan
 	var prevSnap *Snapshot
+	chainBroken := false // a cadeia anterior perdeu arquivos: este vira full e a execução termina com aviso
 	sig := ""
 	if (r.spec.Kind == "files" || r.spec.Kind == "") && r.spec.BackupMode == ModeIncremental && c.st != nil {
 		sig = jobSig(c.cfg.HostRoot, r.spec.Paths, r.spec.Excludes)
@@ -439,7 +440,13 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 			plan.manual = r.mode == RunFull
 		} else if isDirBackup(prevSnap.Last) != (r.spec.Format == FormatDir) {
 			logf("info", "backup full: o formato do job mudou (.tar.gz ↔ pasta)")
+		} else if cc, cerr := c.checkChainIfArchive(ctx, r.spec, prevSnap); cerr == nil && len(cc.missing) > 0 {
+			logf("warn", "backup full: %s", cc.brokenReason())
+			chainBroken = true
 		} else {
+			if cerr != nil {
+				logf("warn", "não foi possível conferir se a cadeia ainda está no destino (%v): segue o incremental", cerr)
+			}
 			plan.base = prevSnap
 			logf("info", "backup incremental (cadeia iniciada em %s, base %s)", prevSnap.Chain, prevSnap.Last)
 		}
@@ -471,6 +478,10 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		}
 	} else {
 		res, err = c.runExec(ctx, job, loc, started, base, logf)
+	}
+
+	if chainBroken && err == nil {
+		res.Warnings++ // alguém (ou algo) apagou backups: merece notificação
 	}
 
 	cloudStatus, cloudErr := "none", error(nil)

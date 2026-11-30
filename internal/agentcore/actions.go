@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -208,6 +209,11 @@ func (c *Core) extract(ctx context.Context, act *pb.AgentAction, al *actionLog) 
 			al.logf("info", "%d item(ns) apagado(s) na origem desde o backup anterior foram removidos da restauração", removed)
 		}
 	}
+	if act.OpenPerms {
+		openTree(dest)
+		c.openRestoresDir()
+		al.logf("info", "permissões liberadas: tudo em %s ficou com 777 (leitura, gravação e execução para todos)", dest)
+	}
 	al.logf("info", "extração concluída: %d itens, %s, em %s", n, HumanBytes(size), dest)
 	al.flush("ok", "extraído", func(m *pb.ActionLog) { m.Path = dest })
 	return nil
@@ -402,6 +408,16 @@ func extractRoot(dest string) (string, error) {
 // writeEntry grava um item do tar em root/rel. Cada arquivo é gravado num temporário e renomeado no fim (nunca fica pela
 // metade no lugar do original). ok = o item foi gravado (tipos não suportados e itens fora do destino são ignorados).
 func writeEntry(ctx context.Context, root string, h *tar.Header, r io.Reader, rel string, logf func(level, f string, a ...any)) (ok bool, n int64, err error) {
+	return writeEntryOpen(ctx, root, h, r, rel, logf, nil)
+}
+
+// writeEntryOpen é writeEntry; com op, o item gravado (e as pastas criadas para ele) fica com permissão 777.
+func writeEntryOpen(ctx context.Context, root string, h *tar.Header, r io.Reader, rel string, logf func(level, f string, a ...any), op *opener) (ok bool, n int64, err error) {
+	defer func() {
+		if ok && err == nil {
+			op.open(joinRel(root, rel))
+		}
+	}()
 	target := filepath.Join(root, filepath.FromSlash(rel))
 	if !within(root, target) {
 		logf("warn", "item ignorado (fora da pasta de destino): %s", h.Name)
@@ -454,6 +470,66 @@ func writeEntry(ctx context.Context, root string, h *tar.Header, r io.Reader, re
 		return false, 0, nil
 	}
 	return true, n, nil
+}
+
+func joinRel(root, rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+
+// opener deixa com permissão 777 o que a restauração gravou, quando pedido na tela (para abrir os arquivos com qualquer
+// usuário da máquina). Só mexe dentro de floors: os itens escolhidos (e o que há dentro deles) ou a pasta nova de
+// restores/. Pastas que já existiam acima deles (no local original, /etc; numa pasta escolhida, ela mesma) ficam como estão.
+// O modo é posto com chmod explícito: a umask do processo não deixaria o 0777 da criação valer.
+type opener struct {
+	floors []string
+	done   map[string]bool
+}
+
+func newOpener(on bool, floors ...string) *opener {
+	if !on {
+		return nil
+	}
+	return &opener{floors: floors, done: map[string]bool{}}
+}
+
+func (o *opener) inside(p string) bool {
+	for _, f := range o.floors {
+		if within(f, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *opener) open(p string) {
+	if o == nil {
+		return
+	}
+	for first := true; o.inside(p); p, first = filepath.Dir(p), false {
+		if !first && o.done[p] { // pastas acima já abertas (o item em si é sempre aberto: pode ter sido trocado agora)
+			return
+		}
+		o.done[p] = true
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink == 0 {
+			_ = os.Chmod(p, 0o777)
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return
+		}
+	}
+}
+
+// openTree deixa tudo dentro de root (inclusive) com permissão 777, sem seguir links simbólicos.
+func openTree(root string) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink == 0 {
+			_ = os.Chmod(p, 0o777)
+		}
+		return nil
+	})
+}
+
+// openRestoresDir deixa a pasta restores/ atravessável (0755) por outros usuários, para chegarem à restauração aberta.
+func (c *Core) openRestoresDir() {
+	_ = os.Chmod(filepath.Join(c.cfg.BackupDir, "restores"), 0o755)
 }
 
 func within(root, p string) bool {

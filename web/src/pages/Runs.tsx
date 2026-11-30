@@ -62,20 +62,22 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
       </div>
       {runs.length >= limit && <p className="-mt-3 text-xs text-muted">Mostrando as {limit} execuções mais recentes{period ? ' do período' : ''}. Escolha um período menor para ver as mais antigas.</p>}
       <ErrorBox message={err} />
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted">
-            <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Estado</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
+            <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Storage</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
           </thead>
           <tbody>
-            {runs.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
+            {runs.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
             {runs.map((r) => (
               <tr key={r.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => setOpen(r.id)}>
-                <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}{r.backup_kind === 'incremental' ? ' · incremental' : ''}</div></td>
-                <td className="p-3"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
-                <td className="p-3"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}{r.cloud_status === 'ok' && <div className="mt-1 text-xs text-muted">☁ no storage</div>}{r.cloud_status === 'failed' && <div className="mt-1 text-xs text-danger">☁ envio falhou</div>}</td>
-                <td className="p-3 text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
-                <td className="p-3 text-muted">{fmtBytes(r.bytes_output)}</td>
+                <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
+                <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
+                <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
+                <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}</td>
+                <td data-card="full" className="p-3"><StorageCell r={r} /></td>
+                <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
+                <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
                 <td className="p-3 text-muted">{r.files || '—'}</td>
               </tr>
             ))}
@@ -180,7 +182,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'Pasta (arquivos abertos)' : 'Arquivo'} v={r.output_name || '—'} /></div>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
         </>)}
-        {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'falhou'})`} v={r.cloud_path || '—'} /></div>}
+        {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'envio falhou'})`} v={r.dest_name ? `${r.dest_name} › ${r.cloud_path || '—'}` : r.cloud_path || '—'} /></div>}
       </dl>
 
       {groupRun > 0 && <button className="text-sm text-primary hover:underline" onClick={() => onOpen(groupRun)}>← Esta é uma etapa de um job com várias etapas: ver a execução completa</button>}
@@ -216,6 +218,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
 
 function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction: (path: string, body?: unknown, ok?: string) => Promise<void> }) {
   const [target, setTarget] = useState('')
+  const [openPerms, setOpenPerms] = useState(true) // tudo o que for extraído sai com 777
   const [guide, setGuide] = useState(false)
   const inCloud = run.cloud_status === 'ok'
   const isDir = isDirBackup(run.output_name)
@@ -229,7 +232,8 @@ function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction
         {inCloud && !job.net_destination && <a className="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-sm font-medium text-primary-contrast hover:opacity-90" href={`/api/runs/${run.id}/download`}>⬇ Baixar da nuvem</a>}
         {run.cloud_status === 'failed' && job.has_cloud && !isDir && <Button variant="ghost" onClick={async () => await confirmar({ title: 'Reenviar ao storage?', message: 'O arquivo local deste backup é enviado de novo e conferido.', confirmLabel: 'Reenviar', icon: 'enviar' }) && onAction(`/api/runs/${run.id}/reupload`, undefined)}>☁ Reenviar ao storage</Button>}
         <input aria-label="Pasta de destino" className="w-56 rounded-lg border border-border bg-surface px-3 py-2 text-sm" placeholder="pasta de restauração (opcional)" value={target} onChange={(e) => setTarget(e.target.value)} />
-        <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/extract`, { target }, undefined)}>{isDir ? '📂 Copiar a pasta para o agente' : '📂 Extrair no agente'}</Button>
+        <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/extract`, { target, open_perms: openPerms }, undefined)}>{isDir ? '📂 Copiar a pasta para o agente' : '📂 Extrair no agente'}</Button>
+        {<label className="flex items-center gap-1.5 text-xs" title="O que for extraído fica com leitura, gravação e execução para todos os usuários da máquina (sem precisar ser root para abrir)."><input type="checkbox" checked={openPerms} onChange={(e) => setOpenPerms(e.target.checked)} /> Liberar permissões (777)</label>}
         {job.kind === 'files' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🔎 Navegar e restaurar arquivos</a>}
         {job.kind === 'database' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🗄 Restaurar banco…</a>}
         <button className="text-primary hover:underline" onClick={() => setGuide(!guide)}>{guide ? 'Ocultar guia' : 'Como restaurar manualmente'}</button>
@@ -317,6 +321,26 @@ cp -a "${where}/etc/exemplo.conf" /etc/exemplo.conf
       <CopyBox text={text} />
       {run.cloud_path && <p className="text-xs text-muted">Cópia no storage: <code>{run.cloud_path}</code>.</p>}
       <p className="text-xs text-muted">Teste a restauração num ambiente separado antes de aplicar em produção.</p>
+    </div>
+  )
+}
+
+/** Full ou incremental: só se sabe ao terminar (antes disso, ou sem backup gerado, fica um traço). */
+function KindTag({ r }: { r: Run }) {
+  if (r.status !== 'ok' && r.status !== 'warning') return <span className="text-muted">—</span>
+  return r.backup_kind === 'incremental'
+    ? <span className="inline-flex rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Incremental</span>
+    : <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-xs font-medium">Full</span>
+}
+
+/** Em que storage o backup ficou (foto do momento da execução) e se o envio foi conferido. */
+function StorageCell({ r }: { r: Run }) {
+  if (r.cloud_status === 'none') return <span className="text-xs text-muted">{r.status === 'ok' || r.status === 'warning' ? 'só no agente' : '—'}</span>
+  const name = r.dest_name || 'storage'
+  return (
+    <div className="max-w-[12rem] max-sm:max-w-none">
+      <div className="truncate max-sm:whitespace-normal" title={name}>☁ {name}</div>
+      {r.cloud_status === 'ok' ? <div className="text-xs text-muted">enviado e conferido</div> : <div className="text-xs text-danger">envio falhou</div>}
     </div>
   )
 }

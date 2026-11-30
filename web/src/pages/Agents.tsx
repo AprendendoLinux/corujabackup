@@ -62,8 +62,8 @@ export default function Agents({ me }: { me: User }) {
       </div>
       <ErrorBox message={err} />
 
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted">
             <tr><th className="p-3">Nome</th><th className="p-3">Estado</th><th className="p-3">Endereço</th><th className="p-3">Máquina</th><th className="p-3">Versão</th><th className="p-3">Visto por último</th><th className="p-3" /></tr>
           </thead>

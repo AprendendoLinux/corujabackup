@@ -2738,6 +2738,7 @@ type AgentAction struct {
 	Zip           bool                   `protobuf:"varint,14,opt,name=zip,proto3" json:"zip,omitempty"`                                   // download: entrega um .zip (senão, o arquivo escolhido como está)
 	Targets       []string               `protobuf:"bytes,15,rep,name=targets,proto3" json:"targets,omitempty"`                            // restore_db: nome de destino de cada banco de paths (mesma ordem); original = sobrescrever
 	DestDir       string                 `protobuf:"bytes,16,opt,name=dest_dir,json=destDir,proto3" json:"dest_dir,omitempty"`             // restore_files: pasta absoluta do servidor que recebe os itens (a partir da pasta-mãe comum deles)
+	OpenPerms     bool                   `protobuf:"varint,17,opt,name=open_perms,json=openPerms,proto3" json:"open_perms,omitempty"`      // extract/restore_files: o que for restaurado sai com permissão 777 (leitura, gravação e execução para todos)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2882,6 +2883,13 @@ func (x *AgentAction) GetDestDir() string {
 		return x.DestDir
 	}
 	return ""
+}
+
+func (x *AgentAction) GetOpenPerms() bool {
+	if x != nil {
+		return x.OpenPerms
+	}
+	return false
 }
 
 type ActionLog struct {
@@ -3257,7 +3265,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x18\n" +
-	"\apayload\x18\x04 \x01(\fR\apayload\"\x99\x03\n" +
+	"\apayload\x18\x04 \x01(\fR\apayload\"\xb8\x03\n" +
 	"\vAgentAction\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x17\n" +
@@ -3276,7 +3284,9 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"downloadId\x12\x10\n" +
 	"\x03zip\x18\x0e \x01(\bR\x03zip\x12\x18\n" +
 	"\atargets\x18\x0f \x03(\tR\atargets\x12\x19\n" +
-	"\bdest_dir\x18\x10 \x01(\tR\adestDir\"\xb1\x02\n" +
+	"\bdest_dir\x18\x10 \x01(\tR\adestDir\x12\x1d\n" +
+	"\n" +
+	"open_perms\x18\x11 \x01(\bR\topenPerms\"\xb1\x02\n" +
 	"\tActionLog\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +

@@ -1199,6 +1199,17 @@ func TestRestauracaoDownloadReenvioEExtracao(t *testing.T) {
 	if m["target"] != "restaurar-1" || e.hub.actions[1].Kind != "extract" || e.hub.actions[1].Target != "restaurar-1" {
 		t.Fatalf("%v %v", m, e.hub.actions)
 	}
+	// permissões 777: vão ao agente; um agente antigo (que ignoraria o pedido) é recusado com o motivo
+	st.DB.Exec("UPDATE agents SET agent_version='0.0.41' WHERE id=?", a.ID)
+	adm.mustOK("POST", "/api/runs/"+itoa(int(r1.ID))+"/extract", map[string]any{"target": "aberta", "open_perms": true})
+	if last := e.hub.actions[len(e.hub.actions)-1]; !last.OpenPerms || last.Target != "aberta" {
+		t.Fatalf("permissões abertas não chegaram ao agente: %v", last)
+	}
+	st.DB.Exec("UPDATE agents SET agent_version='0.0.40' WHERE id=?", a.ID)
+	if code, m := adm.do("POST", "/api/runs/"+itoa(int(r1.ID))+"/extract", map[string]any{"target": "velha", "open_perms": true}); code != 422 || !strings.Contains(m["error"].(string), "0.0.41") {
+		t.Fatalf("agente antigo com 777: %d %v", code, m)
+	}
+	adm.mustOK("POST", "/api/runs/"+itoa(int(r1.ID))+"/extract", map[string]any{"target": "sem-777"}) // sem a opção, segue normal
 	e.hub.offline = true
 	if code, _ := adm.do("POST", "/api/runs/"+itoa(int(r1.ID))+"/extract", map[string]any{}); code != 409 {
 		t.Fatalf("agente offline: %d", code)

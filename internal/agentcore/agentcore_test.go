@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -102,7 +103,7 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs []string
-	h := Hooks{Logf: func(l, f string, a ...any) { logs = append(logs, l+": "+f) }}
+	h := Hooks{Logf: func(l, f string, a ...any) { logs = append(logs, l+": "+fmt.Sprintf(f, a...)) }}
 	job := FilesJob{Name: "Meu Backup", Paths: []string{"/srv/app", "/etc", "/nao/existe"}, Excludes: []string{"*/data/cache/*", "*/data/logs/*", "*.tmp"}, Subdir: "grupo/job", Keep: 2}
 	base := time.Date(2026, 11, 26, 0, 10, 0, 0, time.UTC)
 	var names []string
@@ -115,6 +116,10 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 			names = append(names, res.OutputName)
 			if res.Warnings != 2 || res.Files == 0 || res.SHA256 == "" || res.BytesOutput == 0 {
 				t.Fatalf("resultado inesperado: %+v (origem inexistente e fifo deveriam gerar 2 avisos)", res)
+			}
+			// a origem que sumiu é dita com o que fazer (pasta movida não pode deixar de ser salva em silêncio)
+			if !strings.Contains(strings.Join(logs, "\n"), "warn: origem não encontrada (apagada, renomeada ou movida?): /nao/existe — ficou fora deste backup; se ela mudou de lugar, atualize as origens do job") {
+				t.Fatalf("aviso da origem que sumiu: %v", logs)
 			}
 		}
 	}

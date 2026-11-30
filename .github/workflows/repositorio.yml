@@ -36,7 +36,7 @@ jobs:
           REPO_GPG_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
         run: |
           docker run --rm -e REPO_GPG_KEY -e UID_GID="$(id -u):$(id -g)" -v "$PWD":/src -w /src debian:12 sh -ec '
-            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg apt-utils createrepo-c rpm >/dev/null
+            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg apt-utils createrepo-c rpm curl ca-certificates >/dev/null
             sh scripts/build-repo.sh pkgs site-repo
             chown -R "$UID_GID" site-repo'
       - uses: actions/upload-pages-artifact@v3

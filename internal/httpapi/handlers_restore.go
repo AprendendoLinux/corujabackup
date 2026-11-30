@@ -116,8 +116,12 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	}
 	var in struct {
 		Target string `json:"target"`
+		Open   bool   `json:"open_perms"` // tudo o que for extraído sai com permissão 777
 	}
 	if r.ContentLength > 0 && !decode(w, r, &in) {
+		return
+	}
+	if in.Open && !s.openPermsAgentOK(w, r, run.AgentID) {
 		return
 	}
 	in.Target = strings.TrimSpace(in.Target)
@@ -128,7 +132,7 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		writeErr(w, 400, "nome de pasta inválido: use letras, números, ponto, hífen e sublinhado")
 		return
 	}
-	act := &pb.AgentAction{Kind: "extract", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Target: in.Target, Sha256: run.SHA256}
+	act := &pb.AgentAction{Kind: "extract", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Target: in.Target, Sha256: run.SHA256, OpenPerms: in.Open}
 	if _, inc, _ := bkname.Parse(run.OutputName, runPrefix(job, run.OutputName)); inc {
 		// incremental: o agente precisa do full e de todos os incrementais anteriores da cadeia, em ordem
 		chain, shas, msg := s.chainFor(r, job, run)
@@ -142,7 +146,7 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	if s.actionErr(w, err) {
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.extract", run.JobName+" / "+run.OutputName+" -> "+in.Target, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.extract", run.JobName+" / "+run.OutputName+" -> "+in.Target+map[bool]string{true: " (permissões 777)"}[in.Open], s.clientIP(r))
 	writeJSON(w, 202, map[string]string{"target": in.Target})
 }
 

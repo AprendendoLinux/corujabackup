@@ -35,6 +35,8 @@ type Run struct {
 	CloudHash       string `json:"cloud_hash"`
 	CloudVerifiedBy string `json:"cloud_verified_by"`
 	BackupKind      string `json:"backup_kind"` // full | incremental
+	// DestName: o storage em que o backup ficou ("nas-cpd › /volume1/backups"), como era quando a execução terminou
+	DestName string `json:"dest_name"`
 	// CancelRequested: alguém pediu para cancelar e o agente ainda está interrompendo (só faz sentido enquanto roda)
 	CancelRequested bool `json:"cancel_requested"`
 	// GroupUID: execução de uma etapa, parte da execução do job principal com esse uid
@@ -50,7 +52,7 @@ type RunLog struct {
 
 const runSelect = `SELECT r.id, r.uid, r.job_id, j.name, r.agent_id, a.name, r.trigger_kind, r.scheduled_for, r.status, r.started_at, r.finished_at,
   r.bytes_source, r.bytes_output, r.files, r.sha256, r.output_name, COALESCE(r.error,''), r.created_at,
-  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,'')
+  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,''), r.dest_name
   FROM runs r JOIN jobs j ON j.id=r.job_id JOIN agents a ON a.id=r.agent_id `
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
@@ -58,7 +60,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var sf, st, fi sql.NullTime
 	if err := r.Scan(&x.ID, &x.UID, &x.JobID, &x.JobName, &x.AgentID, &x.AgentName, &x.Trigger, &sf, &x.Status, &st, &fi,
 		&x.BytesSource, &x.BytesOutput, &x.Files, &x.SHA256, &x.OutputName, &x.Error, &x.CreatedAt,
-		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID); err != nil {
+		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID, &x.DestName); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -197,6 +199,9 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE runs SET phase='', progress_pct=?, cloud_status=?, cloud_path=?, cloud_hash=?, cloud_verified_by=?, backup_kind=? WHERE id=?",
 			r.ProgressPct, cloudStatusOrNone(r.CloudStatus), r.CloudPath, r.CloudHash, r.CloudVerifiedBy, kind, id); err != nil {
+			return false, 0, err
+		}
+		if err := setDestName(ctx, tx, id); err != nil {
 			return false, 0, err
 		}
 	} else {
@@ -486,6 +491,9 @@ func (s *Store) ApplyActionLog(ctx context.Context, agentID int64, a ActionResul
 		if _, err := tx.ExecContext(ctx, "UPDATE runs SET cloud_status='ok', cloud_path=?, cloud_hash=?, cloud_verified_by=? WHERE id=?", a.CloudPath, a.CloudHash, a.CloudVerifiedBy, id); err != nil {
 			return err
 		}
+		if err := setDestName(ctx, tx, id); err != nil {
+			return err
+		}
 		if status == "failed" && (strings.Contains(errText, "envio para a nuvem falhou") || strings.Contains(errText, "envio para o storage falhou")) {
 			if _, err := tx.ExecContext(ctx, "UPDATE runs SET status='ok', error=NULL WHERE id=?", id); err != nil {
 				return err
@@ -493,6 +501,15 @@ func (s *Store) ApplyActionLog(ctx context.Context, agentID int64, a ActionResul
 		}
 	}
 	return tx.Commit()
+}
+
+// setDestName guarda na execução o storage do job (nome e compartilhamento), quando ela foi enviada a um storage.
+// O que já foi gravado não muda: a foto é do momento em que o backup foi para lá.
+func setDestName(ctx context.Context, tx *sql.Tx, runID int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runs r JOIN jobs j ON j.id = r.job_id JOIN cloud_accounts c ON c.id = j.cloud_account_id
+  SET r.dest_name = LEFT(CONCAT(c.name, IF(j.dest_share <> '', CONCAT(' › ', j.dest_share), '')), 255)
+  WHERE r.id = ? AND r.cloud_status <> 'none' AND r.dest_name = ''`, runID)
+	return err
 }
 
 // RequestCancel marca que o cancelamento foi pedido (a execução segue "running" até o agente confirmar).

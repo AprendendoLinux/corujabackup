@@ -23,14 +23,14 @@ export default function Audit() {
         <a className="text-sm text-primary underline" href="/api/audit.csv?limit=5000">Exportar CSV</a>
       </div>
       <ErrorBox message={err} />
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Quando</th><th className="p-3">Quem</th><th className="p-3">Ação</th><th className="p-3">Detalhe</th><th className="p-3">IP</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="border-b border-border last:border-0">
                 <td className="p-3 whitespace-nowrap text-muted">{fmtDate(r.at)}</td><td className="p-3">{r.username || '—'}</td>
-                <td className="p-3">{LABEL[r.action] ?? r.action}</td><td className="p-3 text-muted">{r.detail}</td><td className="p-3 text-muted">{r.ip}</td>
+                <td className="p-3">{LABEL[r.action] ?? r.action}</td><td data-card="full" className="p-3 text-muted">{r.detail}</td><td className="p-3 text-muted">{r.ip}</td>
               </tr>
             ))}
           </tbody>

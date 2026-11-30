@@ -139,3 +139,47 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, -apple
 /* Dica dos botões de ícone (data-tip): desenhada por TipLayer, fora das tabelas, para nunca ser cortada. */
 .tip-layer { position: fixed; z-index: 60; pointer-events: none; white-space: nowrap; background: var(--text); color: var(--surface);
   font-size: 12px; font-weight: 500; line-height: 1; padding: 6px 8px; border-radius: 6px; box-shadow: 0 4px 12px rgb(0 0 0 / .15); }
+
+/*
+ * Tabelas no celular viram cartões (classe "tabela-cards"). Cada linha é um cartão: a primeira coluna é o título, as
+ * outras ficam em grade com o nome da coluna em cima (data-label, posto pelo tabelaCards.ts a partir do cabeçalho) e a
+ * coluna de botões (sem nome) vai para o rodapé. Marcações opcionais na célula: data-card="check" (caixa de seleção, no
+ * canto), data-card="full" (ocupa a largura toda), data-card="hide" (não aparece no cartão).
+ */
+@media (max-width: 639.98px) {
+  table.tabela-cards, table.tabela-cards > tbody { display: block; width: 100%; }
+  table.tabela-cards > thead { display: none; }
+  table.tabela-cards > tbody > tr {
+    position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem;
+    margin: 0 0 .75rem; padding: .85rem 1rem; border: 1px solid var(--border) !important; border-radius: 1rem;
+    background: var(--surface); text-align: left;
+  }
+  table.tabela-cards > tbody > tr:last-child { margin-bottom: 0; }
+  table.tabela-cards > tbody > tr > td {
+    display: block; min-width: 0; padding: 0 !important; text-align: left !important; white-space: normal !important;
+    overflow-wrap: anywhere; border: 0 !important;
+  }
+  table.tabela-cards > tbody > tr > td::before {
+    content: attr(data-label); display: block; margin-bottom: .15rem; font-size: .7rem; font-weight: 500; color: var(--muted);
+  }
+  table.tabela-cards > tbody > tr > td[data-label=""]::before, table.tabela-cards > tbody > tr > td:not([data-label])::before { display: none; }
+  table.tabela-cards > tbody > tr > td:empty, table.tabela-cards > tbody > tr > td[data-card="hide"] { display: none; }
+  /* título do cartão */
+  table.tabela-cards > tbody > tr > td:first-child:not([data-card="check"]),
+  table.tabela-cards > tbody > tr > td[data-card="check"] + td {
+    grid-column: 1 / -1; padding-bottom: .55rem !important; border-bottom: 1px solid var(--border) !important; font-size: .95rem;
+  }
+  table.tabela-cards > tbody > tr > td:first-child:not([data-card="check"])::before,
+  table.tabela-cards > tbody > tr > td[data-card="check"] + td::before { display: none; }
+  table.tabela-cards > tbody > tr > td[data-card="check"] + td { padding-right: 2rem !important; }
+  table.tabela-cards > tbody > tr > td[data-card="check"] { position: absolute; top: .9rem; right: 1rem; }
+  /* célula larga, linha de aviso (colspan) e rodapé de botões */
+  table.tabela-cards > tbody > tr > td[data-card="full"], table.tabela-cards > tbody > tr > td[colspan] { grid-column: 1 / -1; }
+  table.tabela-cards > tbody > tr > td[colspan]:only-child { border-bottom: 0 !important; padding-bottom: 0 !important; text-align: center !important; }
+  table.tabela-cards > tbody > tr > td:last-child[data-label=""]:not(:first-child):not(:empty):not([data-card="check"] + td) {
+    grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem;
+    padding-top: .55rem !important; border-top: 1px solid var(--border) !important;
+  }
+  /* a caixa em volta da tabela some: os cartões já têm borda e fundo */
+  .tabela-cards-caixa:has(> table.tabela-cards) { overflow: visible !important; border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; }
+}

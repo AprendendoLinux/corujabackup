@@ -104,7 +104,8 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		Paths    []string `json:"paths"`
 		Original bool     `json:"original"`
 		Target   string   `json:"target"`
-		Dest     string   `json:"dest"` // pasta do servidor escolhida na navegação (absoluta)
+		Dest     string   `json:"dest"`       // pasta do servidor escolhida na navegação (absoluta)
+		Open     bool     `json:"open_perms"` // tudo o que for restaurado sai com permissão 777
 	}
 	if !decode(w, r, &in) {
 		return
@@ -155,13 +156,16 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	} else {
 		in.Target = ""
 	}
+	if in.Open && !s.openPermsAgentOK(w, r, run.AgentID) {
+		return
+	}
 	chain, shas, msg := s.chainFor(r, job, run)
 	if msg != "" {
 		writeErr(w, 409, msg)
 		return
 	}
 	act := &pb.AgentAction{Kind: "restore_files", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Sha256: run.SHA256,
-		Chain: chain, ChainSha256: shas, Paths: in.Paths, Original: in.Original, Target: in.Target, DestDir: in.Dest}
+		Chain: chain, ChainSha256: shas, Paths: in.Paths, Original: in.Original, Target: in.Target, DestDir: in.Dest, OpenPerms: in.Open}
 	if s.actionErr(w, s.Agents.Action(run.AgentID, act)) {
 		return
 	}
@@ -171,6 +175,9 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		where = "LOCAL ORIGINAL"
 	case in.Dest != "":
 		where = "pasta do servidor " + in.Dest
+	}
+	if in.Open {
+		where += " (permissões 777)"
 	}
 	sample := strings.Join(in.Paths[:min(len(in.Paths), 5)], ", ")
 	if len(in.Paths) > 5 {
@@ -186,6 +193,18 @@ var downloadAgent = [3]int{0, 0, 24}
 
 // restoreDestAgent: a restauração numa pasta escolhida do servidor chegou na 0.0.27 do agente.
 var restoreDestAgent = [3]int{0, 0, 27}
+
+// openPermsAgent: primeira versão do agente que aplica as permissões 777 pedidas na restauração (as anteriores ignorariam
+// o pedido em silêncio, e os arquivos sairiam com as permissões do backup).
+var openPermsAgent = [3]int{0, 0, 41}
+
+func (s *Server) openPermsAgentOK(w http.ResponseWriter, r *http.Request, agentID int64) bool {
+	if a, err := s.Store.AgentByID(r.Context(), agentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, openPermsAgent) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não libera as permissões (777) na restauração: atualize-o para a versão 0.0.41 ou mais nova, ou restaure sem liberar as permissões")
+		return false
+	}
+	return true
+}
 
 type readyDownload struct {
 	rc     io.ReadCloser

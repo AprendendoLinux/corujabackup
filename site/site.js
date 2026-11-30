@@ -34,6 +34,12 @@
   }
   Array.prototype.forEach.call(document.querySelectorAll('pre'), botaoCopiar);
 
+  // menu do celular: escolher um item fecha o menu (nos links para a própria página, ele ficaria aberto por cima)
+  var menu = document.getElementById('menu-abre');
+  if (menu) Array.prototype.forEach.call(document.querySelectorAll('header.top nav a'), function (a) {
+    a.addEventListener('click', function () { menu.checked = false; });
+  });
+
   // ------------------------------------------------------------------ gerador
   // O comando (token e porta no coruja-agent.conf + reinício) só aparece depois de "Gerar comando". Mudou um campo? Ele
   // some até gerar de novo (nunca fica na tela um comando que não é o dos campos).

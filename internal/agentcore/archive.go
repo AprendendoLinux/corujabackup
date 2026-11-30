@@ -361,7 +361,12 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 		}
 		real := filepath.Join(hostRoot, p)
 		if _, err := os.Lstat(real); err != nil {
-			h.log("warn", "origem não encontrada, ignorada: %s", p)
+			// sem aviso, uma pasta movida deixaria de ser salva em silêncio (e os backups antigos dela sairiam pela retenção)
+			if errors.Is(err, fs.ErrNotExist) {
+				h.log("warn", "origem não encontrada (apagada, renomeada ou movida?): %s — ficou fora deste backup; se ela mudou de lugar, atualize as origens do job", p)
+			} else {
+				h.log("warn", "origem inacessível: %s (%v) — ficou fora deste backup", p, err)
+			}
 			res.Warnings++
 			continue
 		}

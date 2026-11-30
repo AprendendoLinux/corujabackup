@@ -55,12 +55,34 @@ cat > "$HOME/.rpmmacros" <<EOF
 %__gpg /usr/bin/gpg
 %_gpg_digest_algo sha256
 EOF
+# Um RPM que já está publicado (mesmo nome, mesmo cabeçalho e conteúdo, assinatura válida desta chave) é reaproveitado
+# byte a byte, sem assinar de novo: a assinatura leva a data, então reassinar muda o arquivo e o SHA-256 dele, e quem
+# ainda tem o índice anterior no cache do yum/dnf recebe "checksum doesn't match" ao atualizar. Só os novos são assinados.
+RPMDB="$(mktemp -d)"
+trap 'rm -rf "$GNUPGHOME" "$RPMDB"' EXIT
+rpmkeys --dbpath "$RPMDB" --import "$OUT/coruja-backup.asc"
+digest() { rpm -qp --nosignature --qf '%{SHA256HEADER} %{PAYLOADDIGEST}' "$1" 2>/dev/null || true; }
 for arch in x86_64 aarch64; do
 	for f in "$PKGS"/coruja-agent-*."$arch".rpm; do
 		[ -e "$f" ] && cp "$f" "$OUT/rpm/$arch/"
 	done
-	if ls "$OUT/rpm/$arch/"*.rpm >/dev/null 2>&1; then
-		rpmsign --addsign "$OUT/rpm/$arch/"*.rpm >/dev/null
+	novos=""
+	for f in "$OUT/rpm/$arch/"*.rpm; do
+		[ -e "$f" ] || continue
+		pub="$f.publicado"
+		if command -v curl >/dev/null 2>&1 && curl -fsSL --retry 2 -o "$pub" "$REPO_URL/rpm/$arch/$(basename "$f")" 2>/dev/null &&
+			[ -n "$(digest "$f")" ] && [ "$(digest "$f")" = "$(digest "$pub")" ] &&
+			rpmkeys --dbpath "$RPMDB" --checksig "$pub" 2>/dev/null | grep -q 'signatures OK'; then
+			mv "$pub" "$f"
+			echo "já publicado e assinado, reaproveitado sem mudar: $(basename "$f")"
+		else
+			rm -f "$pub"
+			novos="$novos $f"
+		fi
+	done
+	if [ -n "$novos" ]; then
+		# shellcheck disable=SC2086 # nomes de pacote, sem espaços
+		rpmsign --addsign $novos >/dev/null
 	fi
 	# sha256 e sem zstd: o yum do CentOS/Oracle Linux 7 lê
 	createrepo_c --quiet --checksum sha256 --general-compress-type=gz "$OUT/rpm/$arch"

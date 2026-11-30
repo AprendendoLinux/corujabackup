@@ -144,6 +144,24 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 	if err != nil {
 		return err
 	}
+	// permissões 777 (pedido na tela): na pasta nova de restores/, tudo; numa pasta escolhida ou no local original, só os
+	// itens escolhidos e o que há dentro deles (nunca as pastas acima, como /etc)
+	var op *opener
+	if act.OpenPerms {
+		if fresh {
+			op = newOpener(true, root)
+		} else {
+			var floors []string
+			for _, p := range act.Paths {
+				rel := strings.TrimPrefix(path.Clean(p), "/")
+				if strip != "" {
+					rel = strings.TrimPrefix(strings.TrimPrefix(rel, strip), "/")
+				}
+				floors = append(floors, joinRel(root, rel))
+			}
+			op = newOpener(true, floors...)
+		}
+	}
 	var items int
 	var size int64
 	err = c.eachSelected(ctx, act, al, cat, groups, chainShas(act), func(h *tar.Header, r io.Reader, rel string) error {
@@ -153,7 +171,7 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 			}
 			rel = rel[len(strip)+1:]
 		}
-		ok, n, err := writeEntry(ctx, root, h, r, rel, al.logf)
+		ok, n, err := writeEntryOpen(ctx, root, h, r, rel, al.logf, op)
 		if ok {
 			items++
 			size += n
@@ -172,6 +190,13 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 		shown = "local original"
 	case act.DestDir != "":
 		shown = c.shownPath(dest)
+	}
+	if op != nil {
+		if fresh {
+			_ = os.Chmod(root, 0o777)
+			c.openRestoresDir()
+		}
+		al.logf("info", "permissões liberadas: o que foi restaurado ficou com 777 (leitura, gravação e execução para todos)")
 	}
 	al.logf("info", "restauração concluída: %d item(ns), %s, em %s", items, HumanBytes(size), shown)
 	al.flush("ok", fmt.Sprintf("%d item(ns) restaurado(s)", items), func(m *pb.ActionLog) {

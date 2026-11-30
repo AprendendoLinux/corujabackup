@@ -370,6 +370,86 @@ export function FolderField({ label, hint, value, autoText, disabledReason, rese
   )
 }
 
+const ShareIcon = () => (
+  <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-accent" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="2.75" y="4" width="14.5" height="5" rx="1.2" /><rect x="2.75" y="11" width="14.5" height="5" rx="1.2" /><path d="M5.5 6.5h.01M5.5 13.5h.01" strokeWidth="2.2" strokeLinecap="round" /></svg>
+)
+
+/**
+ * Compartilhamento SMB ou exportação NFS do job: escolhido na lista que o equipamento devolve para o acesso (consultada
+ * pelo agente) ou digitado, quando o agente é antigo ou o equipamento não lista.
+ */
+export function ShareField({ nfs, agentId, disabledReason, value, onChange, load }: {
+  nfs: boolean; agentId: number; disabledReason?: string; value: string; onChange: (v: string) => void; load: () => Promise<string[]>
+}) {
+  const [open, setOpen] = useState(false)
+  const label = nfs ? 'Exportação' : 'Compartilhamento'
+  return (
+    <div className="text-sm">
+      <span className="mb-1 block font-medium">{label}</span>
+      <button type="button" aria-label={`${label}: escolher`} disabled={!!disabledReason} onClick={() => setOpen(true)}
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left hover:bg-bg disabled:cursor-not-allowed disabled:opacity-60">
+        <ShareIcon />
+        <span className={`truncate ${value ? 'font-mono' : 'text-muted'}`} title={value || undefined}>{value || (nfs ? '(escolha a exportação)' : '(escolha o compartilhamento)')}</span>
+        <span className="ml-auto shrink-0 text-xs text-primary">Procurar…</span>
+      </button>
+      <span className="mt-1 block text-xs text-muted">{disabledReason ?? (nfs ? 'O caminho exportado pelo equipamento (como no showmount -e).' : 'A pasta compartilhada do equipamento onde o job grava.')}</span>
+      {open && <SharePicker nfs={nfs} agentId={agentId} initial={value} load={load} onClose={() => setOpen(false)} onPick={(v) => { onChange(v); setOpen(false) }} />}
+    </div>
+  )
+}
+
+function SharePicker({ nfs, agentId, initial, load, onPick, onClose }: {
+  nfs: boolean; agentId: number; initial: string; load: () => Promise<string[]>; onPick: (v: string) => void; onClose: () => void
+}) {
+  const [list, setList] = useState<string[] | null>(null)
+  const [err, setErr] = useState('')
+  const [pick, setPick] = useState(initial)
+  const [q, setQ] = useState('')
+  const loader = useRef(load)
+  useEffect(() => {
+    let live = true
+    if (!agentId) { setErr('Escolha o agente do job primeiro: é ele que consulta o equipamento. Ou digite o nome abaixo.'); setList([]); return }
+    loader.current().then((l) => { if (live) setList(l) }).catch((x) => { if (live) { setErr((x as ApiError).message); setList([]) } })
+    return () => { live = false }
+  }, [agentId])
+  const word = nfs ? 'exportação' : 'compartilhamento'
+  const shown = (list ?? []).filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()))
+  const ok = pick.trim() !== ''
+  return (
+    <Overlay title={nfs ? 'Exportações do equipamento' : 'Compartilhamentos do equipamento'} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <p className="text-muted">{nfs ? 'As exportações NFS que o equipamento anuncia (como no showmount -e), consultadas pelo agente do job.' : 'Os compartilhamentos que o equipamento lista para este acesso, consultados pelo agente do job. Os administrativos (como C$) ficam de fora.'}</p>
+        {list && list.length > 8 && <Input aria-label="Filtrar" placeholder="Filtrar…" value={q} onChange={(e) => setQ(e.target.value)} />}
+        <ul role="listbox" aria-label={nfs ? 'Exportações' : 'Compartilhamentos'} className="scroll-fino max-h-[34vh] min-h-[3rem] overflow-auto rounded-lg border border-border p-1.5">
+          {list === null && <li className="px-2 py-1.5 text-muted">Consultando o equipamento…</li>}
+          {shown.map((n) => (
+            <li key={n}>
+              <button type="button" role="option" aria-selected={n === pick} onClick={() => setPick(n)} onDoubleClick={() => onPick(n)}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left ${n === pick ? 'bg-primary/10 font-medium text-primary' : 'hover:bg-bg'}`}>
+                <ShareIcon /><span className="truncate font-mono">{n}</span>
+                {n === initial && <span className="ml-auto shrink-0 text-xs font-normal text-muted">atual</span>}
+              </button>
+            </li>
+          ))}
+          {list !== null && list.length === 0 && !err && <li className="px-2 py-1.5 text-muted">O equipamento não listou nenhum(a) {word}: digite o nome abaixo.</li>}
+          {list !== null && list.length > 0 && shown.length === 0 && <li className="px-2 py-1.5 text-muted">Nada com “{q.trim()}”.</li>}
+          {err && <li className="px-2 py-1.5 text-muted">Lista indisponível.</li>}
+        </ul>
+        <ErrorBox message={err} />
+        <label className="block">
+          <span className="mb-1 block text-xs text-muted">{nfs ? 'Exportação escolhida (ou digite o caminho)' : 'Compartilhamento escolhido (ou digite o nome)'}</span>
+          <Input className="font-mono" value={pick} onChange={(e) => setPick(e.target.value)} placeholder={nfs ? '/srv/backups' : 'backups'}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (ok) onPick(pick.trim()) } }} />
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="button" onClick={() => onPick(pick.trim())} disabled={!ok}>Usar {nfs ? 'esta exportação' : 'este compartilhamento'}</Button>
+        </div>
+      </div>
+    </Overlay>
+  )
+}
+
 /** O que um item da lista é no agente. "pattern" é um padrão de exclusão (*.tmp); "unknown", quando não deu para conferir. */
 export type Kind = 'dir' | 'file' | 'link' | 'pattern' | 'missing' | 'unknown'
 

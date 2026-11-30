@@ -1,5 +1,8 @@
 # Changelog
 
+## [Não publicado] - Domínio próprio: corujabackup.com.br
+- **Endereço oficial novo:** o site do projeto e o retorno do login das nuvens passam para **https://corujabackup.com.br** (antes, `coruja.henrique.tec.br`). Conectar Google Drive, OneDrive e Dropbox pelo navegador usa `https://corujabackup.com.br/oauth/<provedor>/callback`. As contas já conectadas continuam funcionando sem reconectar: o retorno só é usado no momento do login. Quem usa um endereço de retorno próprio continua com `CORUJA_OAUTH_BROKER`.
+
 ## [0.0.41] - Restaurar com 777; celular com tabelas em cartões; histórico com tipo e storage; seletor de compartilhamentos
 - **Tabelas viram cartões no celular, no sistema todo:** Painel (saúde dos jobs e "Ver em tabela"), Agentes, Jobs, Histórico, Restaurar (arquivos e bancos), Usuários, Notificações (regras e envios) e Auditoria. Cada linha vira um cartão: a primeira coluna é o título, as outras aparecem com o nome da coluna em cima, e os botões ficam no rodapé do cartão. Nenhuma página rola de lado. No computador, nada muda.
 - **Site no celular e em telas médias:** o menu vira um botão **Menu** (que fecha ao escolher um item), a faixa "Projeto em desenvolvimento" fica curta e separada do cabeçalho, e os blocos de comando da instalação quebram a linha em vez de rolar de lado (o botão Copiar continua copiando o comando inteiro). Nenhuma página do site rola de lado, do celular ao computador.

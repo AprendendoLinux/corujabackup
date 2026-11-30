@@ -22,7 +22,7 @@ var (
 	DefaultGoogleWebClientID     = "808370832157-vjk5g9bs0b0a3gntcvfsfo0ktsu9km7v.apps.googleusercontent.com"
 	DefaultGoogleWebClientSecret = ""
 	// OAuthBrokerURL é a página pública que recebe a volta do provedor e entrega o código à janela do Coruja (veja site/).
-	OAuthBrokerURL = "https://coruja.henrique.tec.br"
+	OAuthBrokerURL = "https://corujabackup.com.br"
 )
 
 // Aplicativo da Microsoft (cliente público, sem segredo) para o login por popup do OneDrive. O ID é público.

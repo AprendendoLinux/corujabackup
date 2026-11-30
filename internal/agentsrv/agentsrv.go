@@ -52,6 +52,7 @@ type CloudService interface {
 	OpenUpload(ctx context.Context, j *store.Job, fileName string, size int64) (*cloudmgr.Upload, error)
 	VerifyAndRetain(ctx context.Context, j *store.Job, fileName string, size int64, h cloudmgr.Hashes, now time.Time) cloudmgr.Verdict
 	DestConfig(ctx context.Context, accountID int64) (*netdest.Config, error)
+	JobDest(ctx context.Context, j store.Job) (*netdest.Config, error) // equipamento + acesso + local do job
 	OpenRange(ctx context.Context, accountID int64, folder, name string, off, n int64) (io.ReadCloser, int64, error)
 }
 
@@ -99,7 +100,7 @@ func (s *Server) specFor(j store.Job) *pb.JobSpec {
 		if s.Cloud != nil { // destino de rede: o agente precisa da configuração (cifrada no Server, protegida pelo TLS)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if d, err := s.Cloud.DestConfig(ctx, *j.CloudAccountID); err != nil {
+			if d, err := s.Cloud.JobDest(ctx, j); err != nil {
 				slog.Error("não foi possível ler o destino do job", "job", j.Name, "erro", err.Error())
 			} else if d != nil {
 				b, _ := json.Marshal(d)

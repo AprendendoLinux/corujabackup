@@ -53,8 +53,15 @@ type CloudAdmin interface {
 	BeginWeb(ctx context.Context, name, typ, origin string) (loginURL, state string, err error)
 	BeginWebReauth(ctx context.Context, id int64, origin string) (loginURL, state string, err error)
 	UsesPopup(ctx context.Context, id int64) bool
-	CreateDestination(ctx context.Context, name string, cfg netdest.Config) (int64, error)
+	CreateDestination(ctx context.Context, name string, equip netdest.Config, accessLabel string, acc netdest.Access) (id, accessID int64, err error)
 	DestConfig(ctx context.Context, id int64) (*netdest.Config, error)
+	// storage de rede como equipamento + acessos (0.0.39)
+	Compose(ctx context.Context, accountID, accessID int64, loc netdest.Location) (*netdest.Config, error)
+	JobDest(ctx context.Context, j store.Job) (*netdest.Config, error)
+	AddAccess(ctx context.Context, accountID int64, label string, acc netdest.Access) (int64, error)
+	UpdateAccess(ctx context.Context, accessID int64, label string, acc *netdest.Access) error
+	MergedAccess(ctx context.Context, accessID int64, acc netdest.Access) (netdest.Access, error)
+	DeleteAccess(ctx context.Context, accessID int64) error
 	FinishWeb(ctx context.Context, state, code string) (int64, error)
 	Open(ctx context.Context, accountID int64, folder, name string) (io.ReadCloser, int64, error)
 	Folders(ctx context.Context, accountID int64, parent string) ([]string, error)
@@ -163,6 +170,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/clouds", s.authed(roleAdmin, s.createCloud))
 	mux.HandleFunc("POST /api/destinations/test", s.authed(roleAdmin, s.testDestination))
 	mux.HandleFunc("POST /api/destinations", s.authed(roleAdmin, s.createDestination))
+	mux.HandleFunc("GET /api/destinations/{id}/accesses", s.authed(roleOperator, s.listAccesses))
+	mux.HandleFunc("POST /api/destinations/{id}/accesses", s.authed(roleAdmin, s.createAccess))
+	mux.HandleFunc("PUT /api/destinations/{id}/accesses/{aid}", s.authed(roleAdmin, s.updateAccess))
+	mux.HandleFunc("DELETE /api/destinations/{id}/accesses/{aid}", s.authed(roleAdmin, s.deleteAccess))
+	mux.HandleFunc("GET /api/clouds/{id}/shares", s.authed(roleOperator, s.destShares))
 	mux.HandleFunc("POST /api/runs/{id}/fetch", s.authed(roleOperator, s.fetchRun))
 	mux.HandleFunc("GET /api/runs/{id}/browse", s.authed(roleOperator, s.browseRun))
 	mux.HandleFunc("POST /api/runs/{id}/index", s.authed(roleOperator, s.indexRun))

@@ -10,50 +10,150 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AprendendoLinux/corujabackup/internal/agentsrv"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
-// testDestination pede a um agente que teste o destino (é ele quem alcança a rede). Para um destino já salvo, informe id:
-// a configuração guardada é usada e as credenciais não voltam para o navegador.
-func (s *Server) testDestination(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
-	var in struct {
-		AgentID int64          `json:"agent_id"`
-		ID      int64          `json:"id"`
-		Config  netdest.Config `json:"config"`
+// destTestIn é o pedido de teste de um storage de rede. O storage é o salvo (id) ou um equipamento novo (config); as
+// credenciais vêm do acesso salvo (access_id), das informadas (access; numa edição, senha vazia = a atual) ou do único
+// acesso do storage. Com write, o teste é o de gravação (como num backup) no local informado (share/base); sem write, só o
+// acesso: entra no equipamento e lista os compartilhamentos (SMB) ou as exportações (NFS).
+type destTestIn struct {
+	AgentID  int64           `json:"agent_id"`
+	ID       int64           `json:"id"`
+	AccessID int64           `json:"access_id"`
+	Config   netdest.Config  `json:"config"`
+	Access   *netdest.Access `json:"access"`
+	Share    string          `json:"share"`
+	Base     string          `json:"base"`
+	Write    bool            `json:"write"`
+}
+
+// composeTest monta a configuração completa de um teste (veja destTestIn).
+func (s *Server) composeTest(r *http.Request, in destTestIn) (*netdest.Config, int, string) {
+	loc := netdest.Location{Share: in.Share, Base: in.Base}
+	if in.ID > 0 {
+		if s.Clouds == nil {
+			return nil, 503, "indisponível"
+		}
+		if in.Access == nil {
+			cfg, err := s.Clouds.Compose(r.Context(), in.ID, in.AccessID, loc)
+			if err != nil {
+				return nil, 422, err.Error()
+			}
+			if cfg == nil {
+				return nil, 404, "storage não encontrado"
+			}
+			return cfg, 0, ""
+		}
+		eq, err := s.Clouds.DestConfig(r.Context(), in.ID)
+		if err != nil || eq == nil {
+			return nil, 404, "storage não encontrado"
+		}
+		acc := *in.Access
+		if in.AccessID > 0 {
+			if _, err := s.Clouds.Compose(r.Context(), in.ID, in.AccessID, loc); err != nil { // o acesso é deste storage?
+				return nil, 422, err.Error()
+			}
+			if acc, err = s.Clouds.MergedAccess(r.Context(), in.AccessID, acc); err != nil {
+				return nil, 404, "acesso não encontrado"
+			}
+		}
+		cfg := netdest.Join(*eq, acc, loc)
+		return &cfg, 0, ""
 	}
+	var acc netdest.Access
+	if in.Access != nil {
+		acc = *in.Access
+	} else { // pedido no formato antigo: tudo junto em config
+		_, acc, _ = in.Config.Split()
+	}
+	cfg := netdest.Join(in.Config, acc, loc)
+	if in.Access == nil && !in.Write {
+		cfg = in.Config
+	}
+	return &cfg, 0, ""
+}
+
+// testDestination pede a um agente que teste o storage (é ele quem alcança a rede). As credenciais salvas não voltam para
+// o navegador.
+func (s *Server) testDestination(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	var in destTestIn
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.AgentID <= 0 {
-		writeErr(w, 400, "escolha o agente que vai testar o destino")
+		writeErr(w, 400, "escolha o agente que vai testar o storage")
 		return
 	}
-	cfg := in.Config
-	if in.ID > 0 {
-		if s.Clouds == nil {
-			writeErr(w, 503, "indisponível")
-			return
-		}
-		saved, err := s.Clouds.DestConfig(r.Context(), in.ID)
-		if err != nil || saved == nil {
-			writeErr(w, 404, "destino não encontrado")
-			return
-		}
-		cfg = *saved
+	cfg, code, msg := s.composeTest(r, in)
+	if cfg == nil {
+		writeErr(w, code, msg)
+		return
 	}
-	if err := cfg.Normalize(); err != nil {
+	accessOnly := !in.Write && netdest.UsesAccesses(cfg.Type)
+	var err error
+	if accessOnly {
+		err = cfg.NormalizeNoLocation()
+	} else {
+		err = cfg.Normalize()
+	}
+	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if msg := s.destAgentCheckID(r.Context(), &cfg, in.AgentID); msg != "" {
+	if msg := s.destAgentCheckID(r.Context(), cfg, in.AgentID); msg != "" {
 		writeErr(w, 422, msg)
 		return
 	}
 	payload, _ := json.Marshal(cfg)
+	if accessOnly {
+		s.agentCallNewer(w, r, in.AgentID, "dest_access_test", payload, 70*time.Second, "testar o acesso e listar os compartilhamentos")
+		return
+	}
 	s.agentCall(w, r, in.AgentID, "dest_test", payload, 85*time.Second)
 }
+
+// agentCallNewer é o agentCall de uma função nova do agente (0.0.39): num agente antigo, explica o que atualizar.
+func (s *Server) agentCallNewer(w http.ResponseWriter, r *http.Request, agentID int64, kind string, payload []byte, timeout time.Duration, what string) {
+	if s.Agents == nil {
+		writeErr(w, 503, "canal dos agentes indisponível")
+		return
+	}
+	out, err := s.Agents.Call(r.Context(), agentID, kind, payload, timeout)
+	if err != nil && strings.HasPrefix(err.Error(), "chamada desconhecida") {
+		name := "o agente"
+		if a, aerr := s.Store.AgentByID(r.Context(), agentID); aerr == nil {
+			name = "o agente " + a.Name
+		}
+		writeErr(w, 422, name+" é de uma versão antiga: atualize-o para a 0.0.39 ou mais nova para "+what)
+		return
+	}
+	switch {
+	case errors.Is(err, agentsrv.ErrOffline):
+		writeErr(w, 409, "o agente está offline")
+	case err != nil:
+		writeErr(w, 422, err.Error())
+	default:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(out)
+	}
+}
+
+type accessIn struct {
+	Label  string          `json:"label"`
+	Access *netdest.Access `json:"access"`
+}
+
+func cleanAccessLabel(l string) (string, bool) {
+	l = strings.TrimSpace(l)
+	return l, cloudNameRE.MatchString(l)
+}
+
+const accessLabelErr = "rótulo do acesso inválido: use 2 a 100 caracteres (letras, números, espaço, ponto, hífen ou sublinhado)"
 
 func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	if s.Clouds == nil {
@@ -63,6 +163,7 @@ func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *c
 	var in struct {
 		Name   string         `json:"name"`
 		Config netdest.Config `json:"config"`
+		accessIn
 	}
 	if !decode(w, r, &in) {
 		return
@@ -72,9 +173,23 @@ func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *c
 		writeErr(w, 400, "nome inválido: use 2 a 100 caracteres (letras, números, espaço, ponto, hífen ou sublinhado)")
 		return
 	}
-	id, err := s.Clouds.CreateDestination(r.Context(), in.Name, in.Config)
+	var acc netdest.Access
+	if in.Access != nil {
+		acc = *in.Access
+	} else {
+		_, acc, _ = in.Config.Split() // formato antigo: credenciais junto da configuração
+	}
+	label := ""
+	if netdest.UsesAccesses(in.Config.Type) {
+		var ok bool
+		if label, ok = cleanAccessLabel(in.Label); !ok {
+			writeErr(w, 400, accessLabelErr)
+			return
+		}
+	}
+	id, _, err := s.Clouds.CreateDestination(r.Context(), in.Name, in.Config, label, acc)
 	if errors.Is(err, store.ErrDuplicate) {
-		writeErr(w, 409, "já existe um destino com esse nome")
+		writeErr(w, 409, "já existe um storage com esse nome")
 		return
 	}
 	if err != nil {
@@ -83,6 +198,181 @@ func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *c
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "destination.created", in.Name+" ("+in.Config.Type+")", s.clientIP(r))
 	writeJSON(w, 201, map[string]any{"id": id})
+}
+
+// netAccount confere que {id} é um storage de rede com acessos e devolve a conta.
+func (s *Server) netAccount(w http.ResponseWriter, r *http.Request) (*store.CloudAccount, bool) {
+	id, ok := pathID(r)
+	if !ok || s.Clouds == nil {
+		writeErr(w, 400, "id inválido")
+		return nil, false
+	}
+	a, err := s.Store.GetCloud(r.Context(), id)
+	if err != nil {
+		writeErr(w, 404, "storage não encontrado")
+		return nil, false
+	}
+	if !netdest.UsesAccesses(a.Type) {
+		writeErr(w, 409, "este storage não tem acessos")
+		return nil, false
+	}
+	return a, true
+}
+
+// accessOf lê {aid} e confere que o acesso é do storage.
+func (s *Server) accessOf(w http.ResponseWriter, r *http.Request, accountID int64) (*store.DestAccess, bool) {
+	aid, err := strconv.ParseInt(r.PathValue("aid"), 10, 64)
+	if err != nil || aid < 1 {
+		writeErr(w, 400, "acesso inválido")
+		return nil, false
+	}
+	a, err := s.Store.GetAccess(r.Context(), aid)
+	if err != nil || a.AccountID != accountID {
+		writeErr(w, 404, "acesso não encontrado")
+		return nil, false
+	}
+	return a, true
+}
+
+func (s *Server) listAccesses(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	acc, ok := s.netAccount(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Store.ListAccesses(r.Context(), acc.ID)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"accesses": list})
+}
+
+func (s *Server) createAccess(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	acc, ok := s.netAccount(w, r)
+	if !ok {
+		return
+	}
+	var in accessIn
+	if !decode(w, r, &in) {
+		return
+	}
+	label, ok := cleanAccessLabel(in.Label)
+	if !ok {
+		writeErr(w, 400, accessLabelErr)
+		return
+	}
+	if in.Access == nil {
+		writeErr(w, 400, "informe as credenciais do acesso")
+		return
+	}
+	id, err := s.Clouds.AddAccess(r.Context(), acc.ID, label, *in.Access)
+	if errors.Is(err, store.ErrDuplicate) {
+		writeErr(w, 409, "já existe um acesso com esse rótulo neste storage")
+		return
+	}
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "destination.access_created", acc.Name+" / "+label, s.clientIP(r))
+	writeJSON(w, 201, map[string]any{"id": id})
+}
+
+func (s *Server) updateAccess(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	acc, ok := s.netAccount(w, r)
+	if !ok {
+		return
+	}
+	cur, ok := s.accessOf(w, r, acc.ID)
+	if !ok {
+		return
+	}
+	var in accessIn
+	if !decode(w, r, &in) {
+		return
+	}
+	label, ok := cleanAccessLabel(in.Label)
+	if !ok {
+		writeErr(w, 400, accessLabelErr)
+		return
+	}
+	err := s.Clouds.UpdateAccess(r.Context(), cur.ID, label, in.Access)
+	if errors.Is(err, store.ErrDuplicate) {
+		writeErr(w, 409, "já existe um acesso com esse rótulo neste storage")
+		return
+	}
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if in.Access != nil { // credenciais novas: os agentes dos jobs que usam este acesso recebem a configuração de novo
+		s.pushJobsOfAccount(r.Context(), acc.ID)
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "destination.access_updated", acc.Name+" / "+label, s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) deleteAccess(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	acc, ok := s.netAccount(w, r)
+	if !ok {
+		return
+	}
+	cur, ok := s.accessOf(w, r, acc.ID)
+	if !ok {
+		return
+	}
+	if err := s.Clouds.DeleteAccess(r.Context(), cur.ID); err != nil {
+		writeErr(w, 409, err.Error())
+		return
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "destination.access_deleted", acc.Name+" / "+cur.Label, s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// destShares lista os compartilhamentos (SMB) ou as exportações (NFS) que um acesso enxerga, pelo agente do job.
+func (s *Server) destShares(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	id, ok := pathID(r)
+	if !ok || s.Clouds == nil {
+		writeErr(w, 400, "id inválido")
+		return
+	}
+	q := r.URL.Query()
+	agentID, err := strconv.ParseInt(q.Get("agent_id"), 10, 64)
+	if err != nil || agentID < 1 {
+		writeErr(w, 400, "escolha o agente do job")
+		return
+	}
+	accessID, _ := strconv.ParseInt(q.Get("access_id"), 10, 64)
+	cfg, err := s.Clouds.Compose(r.Context(), id, accessID, netdest.Location{})
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	if cfg == nil || !netdest.HasLocation(cfg.Type) {
+		writeErr(w, 409, "este storage não tem compartilhamentos")
+		return
+	}
+	if err := cfg.NormalizeNoLocation(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	payload, _ := json.Marshal(cfg)
+	s.agentCallNewer(w, r, agentID, "dest_access_test", payload, 70*time.Second, "listar os compartilhamentos (ou digite o nome)")
+}
+
+// pushJobsOfAccount reenvia a definição dos jobs que usam um storage aos agentes deles (credenciais ou endereço mudaram).
+func (s *Server) pushJobsOfAccount(ctx context.Context, accountID int64) {
+	jobs, err := s.Store.ListJobs(ctx)
+	if err != nil {
+		return
+	}
+	seen := map[int64]bool{}
+	for _, j := range jobs {
+		if j.CloudAccountID != nil && *j.CloudAccountID == accountID && !seen[j.AgentID] {
+			seen[j.AgentID] = true
+			s.pushAgent(ctx, j.AgentID)
+		}
+	}
 }
 
 // fetchRun pede ao agente que traga do destino de rede o arquivo de uma execução (para extrair ou copiar).

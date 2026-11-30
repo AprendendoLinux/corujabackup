@@ -129,7 +129,13 @@ func CleanPath(p string) (string, error) {
 }
 
 // Normalize valida e completa a configuração.
-func (c *Config) Normalize() error {
+func (c *Config) Normalize() error { return c.normalize(true) }
+
+// NormalizeNoLocation valida o equipamento e o acesso, sem exigir o compartilhamento SMB nem a exportação NFS (eles são
+// escolhidos depois, no job).
+func (c *Config) NormalizeNoLocation() error { return c.normalize(false) }
+
+func (c *Config) normalize(needLoc bool) error {
 	c.Host, c.User, c.Share, c.Domain = strings.TrimSpace(c.Host), strings.TrimSpace(c.User), strings.Trim(strings.TrimSpace(c.Share), `/\`), strings.TrimSpace(c.Domain)
 	abs := c.Type == TypeSFTP && strings.HasPrefix(strings.TrimSpace(c.BasePath), "/")
 	bp, err := CleanPath(c.BasePath)
@@ -172,7 +178,7 @@ func (c *Config) Normalize() error {
 		}
 	}
 	if c.Type == TypeNFS {
-		return c.normalizeNFS()
+		return c.normalizeNFS(needLoc)
 	}
 	if c.Port == 0 {
 		c.Port = DefaultPort(*c)
@@ -186,15 +192,19 @@ func (c *Config) Normalize() error {
 	if c.Type == TypeSFTP && c.Password == "" && c.PrivateKey == "" {
 		return errors.New("informe a senha ou a chave privada")
 	}
-	if c.Type == TypeSMB && !shareRE.MatchString(c.Share) {
+	if c.Type == TypeSMB && (needLoc || c.Share != "") && !shareRE.MatchString(c.Share) {
 		return errors.New("informe o nome do compartilhamento SMB")
 	}
 	return nil
 }
 
-func (c *Config) normalizeNFS() error {
+func (c *Config) normalizeNFS(needLoc bool) error {
 	c.User, c.Password, c.PrivateKey, c.Share, c.Domain = "", "", "", "", ""
 	ex := strings.TrimSpace(c.Export)
+	if ex == "" && !needLoc {
+		c.Export = ""
+		return c.checkNFSIDs()
+	}
 	if !strings.HasPrefix(ex, "/") || len(ex) > 1024 || strings.ContainsAny(ex, "\x00\r\n\\") {
 		return errors.New("informe a exportação NFS como caminho absoluto (ex.: /srv/backups)")
 	}
@@ -204,6 +214,10 @@ func (c *Config) normalizeNFS() error {
 		}
 	}
 	c.Export = path.Clean(ex)
+	return c.checkNFSIDs()
+}
+
+func (c *Config) checkNFSIDs() error {
 	if c.Port < 0 || c.Port > 65535 {
 		return errors.New("porta inválida")
 	}

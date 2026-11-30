@@ -2,6 +2,15 @@
 
 Além das nuvens (Google Drive, OneDrive e Dropbox), o Coruja Backup grava em **SFTP**, **FTP/FTPS**, **SMB/CIFS**, **NFS** e numa **pasta local** da máquina do agente (outro disco, um volume iSCSI ou um HD USB já montados). Tudo é configurado na tela **Storages**: nada precisa ser montado na stack do agente.
 
+## Equipamento, acessos e compartilhamento (0.0.39)
+
+Um storage de rede é o **equipamento**: o NAS ou servidor (tipo, endereço, porta e as opções do servidor, como TLS no FTP, a impressão digital no SFTP e a conferência). Num mesmo equipamento costuma haver vários compartilhamentos, cada um com as permissões de um usuário, e por isso o storage se organiza assim:
+
+- **Acessos:** cada storage tem um ou mais acessos, cada um com as credenciais de um usuário do equipamento (no NFS, o UID/GID de quem grava). Em **Storages**, cada equipamento lista os acessos, com **Testar**, **Editar** (senha vazia mantém a atual), **Excluir** (só se nenhum job usar e não for o único) e **+ Acesso**. Credenciais novas valem para os jobs no próximo backup.
+- **Compartilhamento no job:** o compartilhamento SMB ou a exportação NFS é escolhido em cada job, em **Storage**: escolha o acesso (se houver mais de um) e, no compartilhamento, digite o nome ou clique em **Procurar…** para o equipamento listar os compartilhamentos (SMB; os administrativos, como `C$`, ficam de fora) ou as exportações (NFS, como no `showmount -e`). A pasta é escolhida dentro dele. No SFTP e no FTP não há compartilhamento: a **pasta base** (opcional) e a pasta do job ficam dentro do servidor.
+- **Testes:** ao criar o storage ou um acesso, o teste entra no equipamento com o usuário e lista os compartilhamentos (SMB), as exportações (NFS) ou a pasta inicial (SFTP e FTP). O teste de gravação acontece com o compartilhamento escolhido. Listar compartilhamentos e exportações **exige agente 0.0.39**; com um agente mais antigo, digite o nome.
+- **Atualização a partir da 0.0.38:** na primeira subida, o Server junta os storages antigos do mesmo equipamento (mesmo tipo, endereço, porta e opções do servidor) num só; credenciais iguais viram um acesso só; o compartilhamento e a pasta base de cada storage antigo vão para os jobs que o usavam. O caminho final de cada job fica **idêntico**: nenhum backup muda de lugar, as cadeias de incremental continuam e nada precisa ser reconfigurado. O storage que sobra fica com o nome do mais antigo do grupo.
+
 ## Quem faz o quê
 
 Um NAS ou servidor interno normalmente só é alcançado pela rede do agente. Por isso, nesses storages **o agente** grava, confere e aplica a retenção. O Server guarda a configuração **cifrada** e a entrega ao agente pelo canal TLS (no agente ela fica em arquivo com permissão 600). Para testar um storage, escolha o agente que vai acessá-lo.
@@ -37,7 +46,7 @@ Nos jobs de pastas e arquivos, **Storage → Formato do backup**:
   - A retenção conta pastas (e `.tar.gz` antigos do mesmo job). Nas nuvens, só `.tar.gz`. Exige agente **0.0.29**.
 
 ## SFTP
-- Senha ou chave privada (sem frase-senha). Caminho relativo à pasta do usuário; comece com `/` para um caminho absoluto.
+- Senha ou chave privada (sem frase-senha), em cada acesso. A pasta base do job é relativa à pasta do usuário; comece com `/` para um caminho absoluto.
 - No primeiro teste, a **impressão digital** do servidor é mostrada para você confirmar e fica fixada. Se o servidor mudar de chave (reinstalação ou ataque), o envio é recusado; crie o storage de novo depois de conferir.
 
 ## FTP / FTPS
@@ -46,10 +55,10 @@ Nos jobs de pastas e arquivos, **Storage → Formato do backup**:
 - Usa modo passivo: o servidor precisa liberar as portas passivas para o agente.
 
 ## SMB / CIFS
-- SMB 2/3 com NTLM, direto do agente (não precisa montar nada nem de privilégios). Informe servidor, compartilhamento, usuário, senha e, se houver, domínio.
+- SMB 2/3 com NTLM, direto do agente (não precisa montar nada nem de privilégios). No storage, informe o servidor; em cada acesso, usuário, senha e, se houver, domínio; no job, o compartilhamento.
 
 ## NFS
-O agente fala **NFSv3 direto pela rede**, com um cliente embutido: não monta nada na máquina, não precisa de pacotes no host nem de privilégios extras no contêiner. Informe o servidor e a **exportação** (como aparece em `showmount -e`).
+O agente fala **NFSv3 direto pela rede**, com um cliente embutido: não monta nada na máquina, não precisa de pacotes no host nem de privilégios extras no contêiner. No storage, informe o servidor; no job, a **exportação** (como aparece em `showmount -e`, ou escolhida em **Procurar…**).
 
 No servidor NFS, libere o IP do agente em `/etc/exports` e recarregue com `exportfs -ra`:
 
@@ -57,7 +66,7 @@ No servidor NFS, libere o IP do agente em `/etc/exports` e recarregue com `expor
 /srv/backups  10.0.0.5(rw,sync,no_subtree_check)
 ```
 
-- **Quem grava (UID/GID):** o NFS identifica quem grava por números. O padrão é 0 (root), mas com `root_squash` (o padrão dos servidores) o root vira "nobody". Informe em "Usuário que grava (avançado)" o UID/GID do dono da pasta exportada, ou use `all_squash,anonuid=…,anongid=…` na exportação.
+- **Quem grava (UID/GID):** o NFS identifica quem grava por números. O padrão é 0 (root), mas com `root_squash` (o padrão dos servidores) o root vira "nobody". Informe no acesso o UID/GID do dono da pasta exportada, ou use `all_squash,anonuid=…,anongid=…` na exportação.
 - **Portas:** o agente consulta o portmapper (porta 111) para achar o MOUNT e o NFS (normalmente 2049). Libere essas portas do agente até o servidor. Se o servidor não tiver portmapper, informe a porta do NFS.
 - **Porta de origem:** a maioria das exportações só aceita clientes vindos de portas abaixo de 1024. O agente usa essas portas automaticamente (o Docker as libera dentro dos contêineres, mesmo com `cap_drop: ALL`). Se o agente rodar fora do Docker sem root, use a opção `insecure` na exportação.
 - Só **NFSv3** com `sec=sys` (AUTH_SYS), que é o padrão de Linux, Synology, QNAP, TrueNAS e Windows Server. Não funcionam: servidores só NFSv4 (inclusive **AWS EFS** e **Azure Files NFS**) e exportações com Kerberos (`sec=krb5`, `krb5i`, `krb5p`).

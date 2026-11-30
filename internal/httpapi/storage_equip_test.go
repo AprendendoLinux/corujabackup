@@ -1,0 +1,194 @@
+package httpapi
+
+// Storage de rede como equipamento + acessos (0.0.39), com o gerenciador de verdade (cifra no banco).
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
+	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+	"github.com/AprendendoLinux/corujabackup/internal/store"
+)
+
+func realClouds(e *env) *cloudmgr.Manager {
+	m := cloudmgr.New(e.api.Store, e.api.Box)
+	e.api.Clouds = m
+	return m
+}
+
+func TestStorageEquipamentoEAcessos(t *testing.T) {
+	e := newEnv(t)
+	m := realClouds(e)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-nas")
+	ctx := context.Background()
+	e.api.Store.DB.Exec("UPDATE agents SET agent_version='0.0.39' WHERE id=?", ag.ID)
+
+	// cria o equipamento SMB com o primeiro acesso (sem compartilhamento)
+	nas := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "NAS da matriz", "config": map[string]any{"type": "smb", "host": "nas.local"},
+		"label": "backup-ti", "access": map[string]any{"user": "ti", "password": "s3nha", "domain": "EMPRESA"},
+	})["id"].(float64))
+	eq, _ := m.DestConfig(ctx, nas)
+	if eq.User != "" || eq.Password != "" || eq.Share != "" || eq.Host != "nas.local" || eq.Port != 445 {
+		t.Fatalf("o equipamento não guarda credenciais nem compartilhamento: %+v", eq)
+	}
+	// rótulo inválido e acesso repetido
+	if code, _ := adm.do("POST", "/api/destinations/"+itoa(int(nas))+"/accesses", map[string]any{"label": "x", "access": map[string]any{"user": "a"}}); code != 400 {
+		t.Fatalf("rótulo curto: %d", code)
+	}
+	fin := int64(adm.mustOK("POST", "/api/destinations/"+itoa(int(nas))+"/accesses", map[string]any{"label": "financeiro", "access": map[string]any{"user": "fin", "password": "p2"}})["id"].(float64))
+	if code, _ := adm.do("POST", "/api/destinations/"+itoa(int(nas))+"/accesses", map[string]any{"label": "Financeiro", "access": map[string]any{"user": "x"}}); code != 409 {
+		t.Fatalf("rótulo repetido: %d", code)
+	}
+	// a lista de storages traz os acessos, sem segredos
+	_, list := adm.do("GET", "/api/clouds", nil)
+	raw, _ := json.Marshal(list)
+	if !strings.Contains(string(raw), `"label":"financeiro"`) || !strings.Contains(string(raw), `EMPRESA\\ti`) || strings.Contains(string(raw), "s3nha") || strings.Contains(string(raw), "p2\"") {
+		t.Fatalf("lista: %s", raw)
+	}
+
+	// job: com dois acessos, é preciso escolher; e o compartilhamento é obrigatório
+	base := map[string]any{"name": "fin", "agent_id": ag.ID, "paths": []string{"/srv"}, "keep": 3, "cloud_account_id": nas, "cloud_keep": 3}
+	if code, m := adm.do("POST", "/api/jobs", base); code != 400 || !strings.Contains(m["error"].(string), "mais de um acesso") {
+		t.Fatalf("sem acesso: %d %v", code, m)
+	}
+	base["dest_access_id"] = fin
+	if code, m := adm.do("POST", "/api/jobs", base); code != 400 || !strings.Contains(m["error"].(string), "compartilhamento") {
+		t.Fatalf("sem compartilhamento: %d %v", code, m)
+	}
+	base["dest_share"] = " Financeiro "
+	base["dest_base"] = "/backups/"
+	jid := int64(adm.mustOK("POST", "/api/jobs", base)["id"].(float64))
+	j, _ := e.api.Store.GetJob(ctx, jid)
+	if j.DestAccessID == nil || *j.DestAccessID != fin || j.DestShare != "Financeiro" || j.DestBase != "backups" {
+		t.Fatalf("job: %+v", j)
+	}
+	full, err := m.JobDest(ctx, *j)
+	if err != nil || full.User != "fin" || full.Password != "p2" || full.Share != "Financeiro" || full.BasePath != "backups" || full.Host != "nas.local" {
+		t.Fatalf("configuração do agente: %+v %v", full, err)
+	}
+	// o acesso em uso não sai; um acesso de outro storage não serve
+	if code, _ := adm.do("DELETE", "/api/destinations/"+itoa(int(nas))+"/accesses/"+itoa(int(fin)), nil); code != 409 {
+		t.Fatalf("acesso em uso: %d", code)
+	}
+	outro := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "Outro NAS", "config": map[string]any{"type": "smb", "host": "outro.local"}, "label": "admin", "access": map[string]any{"user": "adm", "password": "x"},
+	})["id"].(float64))
+	outros, _ := e.api.Store.ListAccesses(ctx, outro)
+	if code, _ := adm.do("PATCH", "/api/jobs/"+itoa(int(jid)), map[string]any{"dest_access_id": outros[0].ID}); code != 400 {
+		t.Fatalf("acesso de outro storage: %d", code)
+	}
+	// editar o acesso: senha vazia mantém a atual; o rótulo muda
+	adm.mustOK("PUT", "/api/destinations/"+itoa(int(nas))+"/accesses/"+itoa(int(fin)), map[string]any{"label": "fin-2", "access": map[string]any{"user": "fin"}})
+	if full, _ := m.JobDest(ctx, *j); full.Password != "p2" {
+		t.Fatalf("a senha devia continuar: %+v", full)
+	}
+	// trocar de storage zera acesso e local; com um acesso só, ele é escolhido sozinho
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(jid)), map[string]any{"cloud_account_id": outro, "dest_share": "dados"})
+	j, _ = e.api.Store.GetJob(ctx, jid)
+	if j.DestAccessID == nil || *j.DestAccessID != outros[0].ID || j.DestShare != "dados" || j.DestBase != "" {
+		t.Fatalf("troca de storage: %+v", j)
+	}
+	// o acesso sem uso pode sair; o último, não
+	adm.mustOK("DELETE", "/api/destinations/"+itoa(int(nas))+"/accesses/"+itoa(int(fin)), nil)
+	rest, _ := e.api.Store.ListAccesses(ctx, nas)
+	if code, _ := adm.do("DELETE", "/api/destinations/"+itoa(int(nas))+"/accesses/"+itoa(int(rest[0].ID)), nil); code != 409 {
+		t.Fatalf("último acesso: %d", code)
+	}
+
+	// teste do acesso: chama a função nova do agente, sem exigir compartilhamento
+	e.hub.callOut = []byte(`{"detail":"ok","shares":["a","b"]}`)
+	adm.mustOK("POST", "/api/destinations/test", map[string]any{"agent_id": ag.ID, "id": nas})
+	if c := e.hub.calls[len(e.hub.calls)-1]; !strings.HasPrefix(c, "dest_access_test:") || !strings.Contains(c, `"user":"ti"`) {
+		t.Fatalf("chamada: %s", c)
+	}
+	adm.mustOK("GET", "/api/clouds/"+itoa(int(nas))+"/shares?agent_id="+itoa(int(ag.ID)), nil)
+	// teste de gravação no local do job
+	adm.mustOK("POST", "/api/destinations/test", map[string]any{"agent_id": ag.ID, "id": nas, "share": "Fin", "write": true})
+	if c := e.hub.calls[len(e.hub.calls)-1]; !strings.HasPrefix(c, "dest_test:") || !strings.Contains(c, `"share":"Fin"`) {
+		t.Fatalf("chamada: %s", c)
+	}
+	// agente antigo: a mensagem explica o que atualizar
+	e.hub.callErr = errString("chamada desconhecida: dest_access_test")
+	if code, m := adm.do("GET", "/api/clouds/"+itoa(int(nas))+"/shares?agent_id="+itoa(int(ag.ID)), nil); code != 422 || !strings.Contains(m["error"].(string), "0.0.39") {
+		t.Fatalf("agente antigo: %d %v", code, m)
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+// A conversão dos storages antigos junta os do mesmo equipamento e mantém o caminho final de cada job idêntico.
+func TestConversaoStoragesAntigos(t *testing.T) {
+	e := newEnv(t)
+	m := realClouds(e)
+	ctx := context.Background()
+	ag := newAgent(t, e, "srv-conv")
+	uid := 1000
+	legacy := []struct {
+		name string
+		cfg  netdest.Config
+	}{
+		{"nas-ti", netdest.Config{Type: "smb", Host: "NAS.local", Port: 445, User: "ti", Password: "a", Share: "TI", BasePath: "bk", Verify: "full"}},
+		{"nas-fin", netdest.Config{Type: "smb", Host: "nas.local", Port: 445, User: "fin", Password: "b", Share: "Financeiro", Verify: "full"}},
+		{"nas-ti2", netdest.Config{Type: "smb", Host: "nas.local", Port: 445, User: "ti", Password: "a", Share: "Publico", Verify: "full"}},
+		{"nfs-a", netdest.Config{Type: "nfs", Host: "10.0.0.9", Export: "/srv/a", UID: &uid, GID: &uid, Verify: "full"}},
+		{"nfs-b", netdest.Config{Type: "nfs", Host: "10.0.0.9", Export: "/srv/b", Verify: "full"}},
+		{"sftp", netdest.Config{Type: "sftp", Host: "bk.example", Port: 22, User: "u", Password: "p", HostKey: "SHA256:x", BasePath: "/data", Verify: "size"}},
+		{"outra-porta", netdest.Config{Type: "smb", Host: "nas.local", Port: 4450, User: "ti", Password: "a", Share: "TI", Verify: "full"}},
+	}
+	want := map[int64]netdest.Config{}
+	for i, l := range legacy {
+		b, _ := json.Marshal(l.cfg)
+		sealed, _ := e.api.Box.Seal(string(b))
+		id, err := e.api.Store.CreateCloud(ctx, l.name, l.cfg.Type, sealed, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.api.Store.SetCloudTokens(ctx, id, "", l.cfg.Label())
+		jid, err := e.api.Store.CreateJob(ctx, &store.Job{Name: "job" + itoa(i), AgentID: ag.ID, Kind: "files", Cron: "0 1 * * *", Timezone: "UTC", Keep: 1, CloudAccountID: &id, CloudFolder: "pasta", CloudKeep: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[jid] = l.cfg
+	}
+	n, g, err := m.ConvertLegacyDestinations(ctx)
+	if err != nil || n != 7 || g != 4 {
+		t.Fatalf("conversão: %d storages, %d equipamentos, %v", n, g, err)
+	}
+	accs, _ := e.api.Store.ListClouds(ctx)
+	if len(accs) != 4 {
+		t.Fatalf("equipamentos: %+v", accs)
+	}
+	for jid, cfg := range want {
+		j, _ := e.api.Store.GetJob(ctx, jid)
+		got, err := m.JobDest(ctx, *j)
+		if err != nil || got == nil {
+			t.Fatalf("job %d: %v", jid, err)
+		}
+		cfg.Host, got.Host = strings.ToLower(cfg.Host), strings.ToLower(got.Host) // o equipamento é o mesmo, com qualquer caixa
+		a, _ := json.Marshal(cfg)
+		b, _ := json.Marshal(got)
+		if string(a) != string(b) {
+			t.Fatalf("o caminho do job mudou:\nantes  %s\ndepois %s", a, b)
+		}
+	}
+	// o NAS SMB virou um equipamento com 2 acessos (ti e fin); o NFS, um com 2 (UID 1000 e 0)
+	all, _ := e.api.Store.ListAccesses(ctx, 0)
+	byAcc := map[int64][]string{}
+	for _, x := range all {
+		byAcc[x.AccountID] = append(byAcc[x.AccountID], x.Label)
+	}
+	if len(all) != 6 {
+		t.Fatalf("acessos: %v", byAcc)
+	}
+	// rodar de novo não faz nada
+	if n, _, err := m.ConvertLegacyDestinations(ctx); n != 0 || err != nil {
+		t.Fatalf("segunda conversão: %d %v", n, err)
+	}
+}

@@ -96,6 +96,12 @@ func main() {
 		log.Error("ATENÇÃO: "+err.Error()+". Restaure o secret.key do backup, ou reconecte as nuvens e recadastre senhas de canais/bancos", "arquivo", cfg.DataDir+"/secrets/secret.key")
 	}
 	clouds := cloudmgr.New(st, box)
+	// 0.0.39: storages de rede antigos (um por compartilhamento) viram equipamento + acessos; o caminho de cada job não muda
+	if n, g, err := clouds.ConvertLegacyDestinations(ctx); err != nil {
+		log.Error("não foi possível converter os storages de rede para o formato novo (os antigos continuam funcionando)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("storages de rede convertidos para equipamento + acessos", "storages", n, "equipamentos", g)
+	}
 	hub := agentsrv.New(st, version.Version)
 	hub.Cloud = clouds
 	hub.Box = box

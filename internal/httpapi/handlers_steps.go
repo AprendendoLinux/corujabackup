@@ -165,6 +165,11 @@ func (s *Server) stepJobIn(parent *store.Job, st stepIn) jobIn {
 	if parent.CloudAccountID != nil {
 		ci.CloudAccountID = parent.CloudAccountID
 		ci.CloudFolder, ci.CloudKeep, ci.CloudKeepDays, ci.CloudDirect = &parent.CloudFolder, &parent.CloudKeep, &parent.CloudKeepDays, &parent.CloudDirect
+		acc := int64(0)
+		if parent.DestAccessID != nil {
+			acc = *parent.DestAccessID
+		}
+		ci.DestAccessID, ci.DestShare, ci.DestBase = &acc, &parent.DestShare, &parent.DestBase
 	} else {
 		ci.ClearCloud = true
 	}

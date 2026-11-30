@@ -16,6 +16,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/agentcore"
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
 // agentBrowse lista uma pasta do agente: area=host (o que salvar), area=disk (escolher a pasta do backup local, com o
@@ -55,12 +56,22 @@ func (s *Server) destFolders(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 		}
 		p = clean
 	}
-	cfg, err := s.Clouds.DestConfig(r.Context(), id)
+	q := r.URL.Query()
+	accessID, _ := strconv.ParseInt(q.Get("access_id"), 10, 64)
+	cfg, err := s.Clouds.Compose(r.Context(), id, accessID, netdest.Location{Share: q.Get("share"), Base: q.Get("base")})
 	if err != nil {
-		writeErr(w, 404, "destino não encontrado")
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, 404, "destino não encontrado")
+		} else {
+			writeErr(w, 422, err.Error())
+		}
 		return
 	}
 	if cfg != nil {
+		if err := cfg.Normalize(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 		agentID, err := strconv.ParseInt(r.URL.Query().Get("agent_id"), 10, 64)
 		if err != nil || agentID < 1 {
 			writeErr(w, 400, "escolha o agente do job para navegar neste destino")

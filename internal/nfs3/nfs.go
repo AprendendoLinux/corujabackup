@@ -35,8 +35,9 @@ const (
 	procFsinfo      = 19
 	procCommit      = 21
 
-	mntProcMnt  = 1
-	mntProcUmnt = 3
+	mntProcMnt    = 1
+	mntProcUmnt   = 3
+	mntProcExport = 5
 
 	typeReg = 1
 	typeDir = 2
@@ -930,3 +931,51 @@ func (r *reader) Read(p []byte) (int, error) {
 }
 
 func (r *reader) Close() error { return nil }
+
+// Exports lista as exportações do servidor (o que o "showmount -e" mostra), pelo serviço de montagem (MOUNTPROC3_EXPORT).
+// port é a porta do NFS informada no storage (usada para o MOUNT quando não há portmapper); 0 = pergunta ao portmapper.
+func Exports(ctx context.Context, host string, port int) ([]string, error) {
+	mport, err := getport(ctx, host, progMount, vers3)
+	if err != nil {
+		if port == 0 {
+			return nil, fmt.Errorf("não foi possível consultar o portmapper em %s (porta 111): %w", host, friendlyNet(err))
+		}
+		mport = port
+	}
+	mnt, err := dialRPC(ctx, net.JoinHostPort(host, strconv.Itoa(mport)), 0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("não foi possível conectar ao serviço de montagem do NFS: %w", friendlyNet(err))
+	}
+	defer mnt.close(errClosed)
+	b, err := mnt.call(ctx, progMount, vers3, mntProcExport, nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseExports(b)
+}
+
+// parseExports lê a lista de exportações (lista encadeada XDR: diretório + grupos com acesso).
+func parseExports(b []byte) ([]string, error) {
+	d := dec{b: b}
+	out := []string{}
+	for i := 0; d.bool(); i++ {
+		if i > 4096 {
+			return nil, errors.New("resposta NFS com exportações demais")
+		}
+		dir := string(d.opaque(1024))
+		for j := 0; d.bool(); j++ {
+			if j > 4096 {
+				return nil, errors.New("resposta NFS com grupos demais")
+			}
+			d.opaque(1024)
+		}
+		if d.err != nil {
+			return nil, d.err
+		}
+		out = append(out, dir)
+	}
+	if d.err != nil {
+		return nil, d.err
+	}
+	return out, nil
+}

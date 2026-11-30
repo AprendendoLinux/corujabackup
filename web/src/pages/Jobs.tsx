@@ -84,7 +84,7 @@ export default function Jobs({ me }: { me: User }) {
                 <tr key={j.id} className="border-b border-border align-top last:border-0">
                   <td className="p-3">
                     <b>{j.name}</b> {!j.enabled && <Badge tone="off">Pausado</Badge>}
-                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}</span> : 'só local'}</div>
+                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}{j.dest_share ? ` › ${j.dest_share}` : ''}</span> : 'só local'}</div>
                   </td>
                   <td className="p-3 text-muted">{describeSched(j.cron)}<div className="text-xs">{j.timezone}</div></td>
                   <td className="p-3 text-muted">{j.enabled ? fmtDate(j.next_run_at) : '—'}</td>
@@ -187,6 +187,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
     kind: job?.kind ?? 'files',
     cloud_account_id: job?.cloud_account_id ?? 0, cloud_folder: job?.cloud_folder ?? '', cloud_keep: job?.cloud_keep ?? 7, cloud_keep_days: job?.cloud_keep_days ?? 0,
     cloud_direct: job?.cloud_direct ?? false,
+    dest_access_id: job?.dest_access_id ?? 0, dest_share: job?.dest_share ?? '', dest_base: job?.dest_base ?? '',
     backup_mode: job?.backup_mode ?? 'full', full_weekday: job?.full_weekday ?? 0,
     format: job?.format ?? 'tar',
   })
@@ -205,6 +206,12 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
   const agentVersion = agents.find((a) => a.id === Number(f.agent_id))?.agent_version ?? ''
   const dest = clouds.find((c) => c.id === f.cloud_account_id)
   const destIsCloud = !!dest && ['gdrive', 'onedrive', 'dropbox'].includes(dest.type)
+  // storage de rede (0.0.39): equipamento com acessos; no SMB e no NFS o job escolhe o compartilhamento/exportação
+  const accesses = dest?.accesses ?? []
+  const netAcc = !!dest && ['sftp', 'ftp', 'smb', 'nfs'].includes(dest.type)
+  const hasShare = !!dest && ['smb', 'nfs'].includes(dest.type)
+  const accessId = f.dest_access_id || (accesses.length === 1 ? accesses[0].id : 0)
+  const shareWord = dest?.type === 'nfs' ? 'exportação' : 'compartilhamento'
   // backup em pasta (arquivos abertos): só jobs de arquivos, fora da nuvem; num storage, sempre direto
   const asDir = filesLike && !destIsCloud && f.format === 'dir'
   const direct = !!dest && !destIsCloud && (f.cloud_direct || asDir) // grava direto no storage, sem arquivo no agente
@@ -243,6 +250,8 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
       const mustChoose = !job || job.agent_id !== Number(f.agent_id)
       if (!direct && mustChoose && agentHasDiskPicker(agentVersion) && noWriteAgent !== Number(f.agent_id) && !f.dest_subdir.startsWith('/')) return 'Escolha a pasta do backup local no agente.'
       if (f.cloud_account_id && !f.cloud_keep && !f.cloud_keep_days) return 'Defina a retenção no destino: quantidade de cópias e/ou número de dias.'
+      if (netAcc && accesses.length > 1 && !accessId) return 'Escolha o acesso ao storage que o job usa.'
+      if (hasShare && !f.dest_share.trim()) return `Escolha o ${shareWord} onde o job grava.`
     }
     return ''
   }
@@ -258,7 +267,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
     const body: Record<string, unknown> = { name: f.name, agent_id: Number(f.agent_id), kind: f.kind, paths: f.paths, excludes: f.excludes, cron: f.cron, timezone: f.timezone, dest_subdir: f.dest_subdir, keep: Number(f.keep), enabled: f.enabled, backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday }
     if (f.kind === 'files') body.format = asDir ? 'dir' : 'tar'
     if (isGroup) { delete body.paths; delete body.excludes; body.steps = stepsPayload(steps, { backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday, format: asDir ? 'dir' : 'tar' }) }
-    if (f.cloud_account_id) Object.assign(body, { cloud_account_id: Number(f.cloud_account_id), cloud_folder: f.cloud_folder, cloud_keep: Number(f.cloud_keep), cloud_keep_days: Number(f.cloud_keep_days), cloud_direct: direct })
+    if (f.cloud_account_id) Object.assign(body, { cloud_account_id: Number(f.cloud_account_id), cloud_folder: f.cloud_folder, cloud_keep: Number(f.cloud_keep), cloud_keep_days: Number(f.cloud_keep_days), cloud_direct: direct, dest_access_id: accessId, dest_share: f.dest_share, dest_base: f.dest_base })
     else Object.assign(body, { clear_cloud: true })
     if (f.kind === 'database') body.db = dbPayload(db)
     if (f.kind === 'mikrotik') body.mikrotik = mtPayload(mt)
@@ -278,7 +287,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
     ['Agenda', `${cronLabel} · ${f.timezone}`], ['Tipo de backup', inc ? (asDir ? `Pasta completa ${fullDay(f.full_weekday)}; nos outros dias, o que não mudou é link físico para a pasta anterior` : `Full ${fullDay(f.full_weekday)}, incrementais nos outros dias`) : 'Completo (full) a cada execução'],
     ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
     ['Backup local', direct ? 'nenhum: gravado direto no storage' : `${f.dest_subdir.startsWith('/') ? f.dest_subdir : 'pasta padrão do agente'} · ${f.keep === 0 ? 'apagado após o envio' : `mantém ${f.keep} cópia(s)`}`],
-    ['Storage', dest ? `${dest.name} · ${f.cloud_folder || 'pasta automática'} · ${retentionText(f.cloud_keep, f.cloud_keep_days, '', chains)}` : 'só a cópia local'],
+    ['Storage', dest ? `${dest.name}${f.dest_share ? ` › ${f.dest_share}` : ''}${f.dest_base ? ` › ${f.dest_base}` : ''} · ${f.cloud_folder || 'pasta automática'} · ${retentionText(f.cloud_keep, f.cloud_keep_days, '', chains)}` : 'só a cópia local'],
     ['Situação', f.enabled ? 'Ativo' : 'Pausado'],
   ]
   return (
@@ -412,12 +421,30 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
               const id = Number(e.target.value)
               const c = clouds.find((x) => x.id === id)
               const cloudy = !!c && ['gdrive', 'onedrive', 'dropbox'].includes(c.type)
-              setF({ ...f, cloud_account_id: id, cloud_folder: '', cloud_direct: !!c && !cloudy && f.format === 'dir', format: cloudy ? 'tar' : f.format, keep: id ? (f.keep === 7 ? 0 : f.keep) : (f.keep || 3) })
+              setF({ ...f, cloud_account_id: id, cloud_folder: '', dest_access_id: c?.accesses?.length === 1 ? c.accesses[0].id : 0, dest_share: '', dest_base: '', cloud_direct: !!c && !cloudy && f.format === 'dir', format: cloudy ? 'tar' : f.format, keep: id ? (f.keep === 7 ? 0 : f.keep) : (f.keep || 3) })
             }}>
               <option value={0}>Só cópia local</option>
               {clouds.map((c) => <option key={c.id} value={c.id}>{c.name} ({CLOUD_LABEL[c.type]})</option>)}
             </select>
           </Field>
+          {netAcc && accesses.length > 1 && (
+            <Field label="Acesso" hint="Com que usuário do equipamento o job grava: cada acesso enxerga os compartilhamentos que as permissões dele permitem.">
+              <select className={sel} value={f.dest_access_id} onChange={(e) => setF({ ...f, dest_access_id: Number(e.target.value), dest_share: '', cloud_folder: '' })}>
+                <option value={0}>Escolha o acesso…</option>
+                {accesses.map((x) => <option key={x.id} value={x.id}>{x.label} ({x.summary})</option>)}
+              </select>
+            </Field>
+          )}
+          {netAcc && accesses.length === 1 && <p className="text-xs text-muted">Acesso: <b>{accesses[0].label}</b> ({accesses[0].summary})</p>}
+          {hasShare && dest && (
+            <ShareField key={`${dest.id}-${accessId}`} type={dest.type} accountId={dest.id} agentId={Number(f.agent_id)} accessId={accessId} value={f.dest_share}
+              onChange={(dest_share) => setF((v) => ({ ...v, dest_share, cloud_folder: v.dest_share === dest_share ? v.cloud_folder : '' }))} />
+          )}
+          {netAcc && (dest?.type === 'sftp' || dest?.type === 'ftp' || !!f.dest_base) && (
+            <Field label="Pasta base (opcional)" hint={dest?.type === 'sftp' ? 'Relativa à pasta do usuário; comece com / para caminho absoluto. A pasta do job fica dentro dela.' : dest?.type === 'ftp' ? 'Pasta dentro do servidor; a pasta do job fica dentro dela.' : `Pasta dentro do ${shareWord}, vinda do storage antigo; a pasta do job fica dentro dela.`}>
+              <Input className="font-mono" value={f.dest_base} onChange={(e) => setF({ ...f, dest_base: e.target.value, cloud_folder: '' })} placeholder="backups" />
+            </Field>
+          )}
           {f.cloud_account_id !== 0 && !destIsCloud && !asDir && (
             <div>
               <span className="mb-1.5 block text-sm font-medium">Como gravar</span>
@@ -432,13 +459,14 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
             </div>
           )}
           {f.cloud_account_id !== 0 && (<>
-            <FolderField key={f.cloud_account_id} label="Pasta no storage" hint="Automática = Coruja Backup/<agente>/<job>. Pastas novas são criadas no primeiro backup." value={f.cloud_folder} autoText="(automática)"
+            <FolderField key={`${f.cloud_account_id}-${accessId}-${f.dest_share}-${f.dest_base}`} label={hasShare ? `Pasta no ${shareWord}` : 'Pasta no storage'} hint="Automática = Coruja Backup/<agente>/<job>. Pastas novas são criadas no primeiro backup." value={f.cloud_folder} autoText="(automática)"
+              disabledReason={hasShare && !f.dest_share.trim() ? `Escolha o ${shareWord} primeiro.` : netAcc && !accessId ? 'Escolha o acesso primeiro.' : undefined}
               onChange={(cloud_folder) => setF((v) => ({ ...v, cloud_folder }))}
               picker={{ title: `Pasta em ${dest?.name ?? 'storage'}`, rootLabel: dest?.name ?? 'Storage',
                 intro: dest?.type === 'gdrive' ? 'Por segurança, o Google Drive só mostra ao Coruja Backup as pastas criadas por ele.'
                   : dest?.type === 'dropbox' ? 'No Dropbox, o Coruja Backup só enxerga a própria pasta, em Aplicativos.'
                   : destIsCloud ? 'Pastas da sua conta.' : `Pastas do storage, consultadas pelo agente ${agentName}.`,
-                load: async (path) => (await api<{ folders: string[] }>('GET', `/api/clouds/${f.cloud_account_id}/folders?agent_id=${f.agent_id}&path=${encodeURIComponent(path)}`)).folders }} />
+                load: async (path) => (await api<{ folders: string[] }>('GET', `/api/clouds/${f.cloud_account_id}/folders?agent_id=${f.agent_id}&access_id=${accessId}&share=${encodeURIComponent(f.dest_share)}&base=${encodeURIComponent(f.dest_base)}&path=${encodeURIComponent(path)}`)).folders }} />
             <div>
               <span className="mb-1.5 block text-sm font-medium">Por quanto tempo guardar no storage</span>
               <div role="radiogroup" aria-label="Retenção no storage" className="space-y-2">
@@ -685,5 +713,39 @@ function DbSection({ db, setDb, agentId, job }: { db: DbState; setDb: (d: DbStat
       <ErrorBox message={err} />
       {note && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{note}</div>}
     </fieldset>
+  )
+}
+
+/** Compartilhamento SMB ou exportação NFS do job: digitado ou escolhido na lista que o acesso enxerga (consultada pelo agente). */
+function ShareField({ type, accountId, agentId, accessId, value, onChange }: { type: string; accountId: number; agentId: number; accessId: number; value: string; onChange: (v: string) => void }) {
+  const [list, setList] = useState<string[] | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const nfs = type === 'nfs'
+  async function look() {
+    setErr(''); setList(null)
+    if (!agentId) { setErr('Escolha o agente do job primeiro: é ele que consulta o storage.'); return }
+    setBusy(true)
+    try { setList((await api<{ shares?: string[] }>('GET', `/api/clouds/${accountId}/shares?agent_id=${agentId}&access_id=${accessId}`)).shares ?? []) }
+    catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="text-sm">
+      <span className="mb-1 block font-medium">{nfs ? 'Exportação' : 'Compartilhamento'}</span>
+      <div className="flex gap-2">
+        <Input className="min-w-0 flex-1 font-mono" value={value} onChange={(e) => onChange(e.target.value)} placeholder={nfs ? '/srv/backups' : 'backups'} aria-label={nfs ? 'Exportação NFS' : 'Compartilhamento SMB'} />
+        <Button type="button" variant="ghost" onClick={look} disabled={busy}>{busy ? 'Procurando…' : 'Procurar…'}</Button>
+      </div>
+      <span className="mt-1 block text-xs text-muted">{nfs ? 'O caminho exportado no servidor (como no showmount -e).' : 'O compartilhamento do equipamento onde o job grava.'} “Procurar” pede a lista ao equipamento, com este acesso.</span>
+      {list && (list.length === 0
+        ? <p className="mt-2 text-xs text-muted">Nada encontrado: digite o nome.</p>
+        : <div className="mt-2 flex flex-wrap gap-1.5" role="listbox" aria-label={nfs ? 'Exportações' : 'Compartilhamentos'}>
+            {list.map((n) => (
+              <button key={n} type="button" role="option" aria-selected={n === value} onClick={() => { onChange(n); setList(null) }}
+                className={`rounded-full border px-2.5 py-0.5 font-mono text-xs ${n === value ? 'border-primary bg-primary/10 text-primary' : 'border-border hover:border-primary'}`}>{n}</button>
+            ))}
+          </div>)}
+      {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+    </div>
   )
 }

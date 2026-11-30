@@ -789,7 +789,7 @@ func TestDropboxDePontaAPonta(t *testing.T) {
 func TestDestinoDeRedeDePontaAPonta(t *testing.T) {
 	r := newRig(t, cloudmgr.Endpoints{})
 	ctx := context.Background()
-	id, err := r.mgr.CreateDestination(ctx, "NAS local", netdest.Config{Type: netdest.TypeLocal, BasePath: "nas"})
+	id, _, err := r.mgr.CreateDestination(ctx, "NAS local", netdest.Config{Type: netdest.TypeLocal, BasePath: "nas"}, "", netdest.Access{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -161,3 +161,30 @@ func TestServer(t *testing.T) {
 		t.Log("o servidor aceitou qualquer exportação (go-nfs faz isso)")
 	}
 }
+
+func TestParseExports(t *testing.T) {
+	var e enc
+	e.bool(true)
+	e.str("/srv/backups")
+	e.bool(true)
+	e.str("10.0.0.0/24")
+	e.bool(true)
+	e.str("*.empresa")
+	e.bool(false)
+	e.bool(true)
+	e.str("/srv/fotos")
+	e.bool(false)
+	e.bool(false)
+	got, err := parseExports(e.b)
+	if err != nil || len(got) != 2 || got[0] != "/srv/backups" || got[1] != "/srv/fotos" {
+		t.Fatal(got, err)
+	}
+	var vazio enc
+	vazio.bool(false)
+	if got, err := parseExports(vazio.b); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := parseExports(e.b[:10]); err == nil {
+		t.Fatal("resposta cortada devia falhar")
+	}
+}

@@ -48,6 +48,10 @@ type jobIn struct {
 	FullWeekday    *int    `json:"full_weekday"`
 	Format         *string `json:"format"` // tar | dir
 	ClearCloud     bool    `json:"clear_cloud"`
+	// storage de rede (0.0.39): acesso (0 = o único do storage), compartilhamento SMB / exportação NFS e pasta base
+	DestAccessID *int64  `json:"dest_access_id"`
+	DestShare    *string `json:"dest_share"`
+	DestBase     *string `json:"dest_base"`
 
 	Kind     *string `json:"kind"`
 	DB       *dbIn   `json:"db"`
@@ -307,6 +311,7 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 	}
 	if in.ClearCloud {
 		j.CloudAccountID, j.CloudFolder, j.CloudKeep, j.CloudKeepDays, j.CloudDirect = nil, "", 0, 0, false
+		j.DestAccessID, j.DestShare, j.DestBase = nil, "", ""
 	}
 	if in.CloudDirect != nil {
 		j.CloudDirect = *in.CloudDirect
@@ -347,15 +352,18 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 			return "a conta de nuvem ainda não está conectada"
 		}
 		id := acc.ID
+		if j.CloudAccountID == nil || *j.CloudAccountID != id { // trocou de storage: acesso e local são do anterior
+			j.DestAccessID, j.DestShare, j.DestBase = nil, "", ""
+		}
 		j.CloudAccountID = &id
 	}
-	var netDest *netdest.Config
-	if j.CloudAccountID != nil && s.Clouds != nil {
-		if d, err := s.Clouds.DestConfig(ctx, *j.CloudAccountID); err == nil && d != nil {
-			if msg := destAgentCheck(d, a); msg != "" {
-				return msg
-			}
-			netDest = d
+	netDest, msg := s.jobNetDest(ctx, j, in)
+	if msg != "" {
+		return msg
+	}
+	if netDest != nil {
+		if msg := destAgentCheck(netDest, a); msg != "" {
+			return msg
 		}
 	}
 	if in.Format != nil {
@@ -657,6 +665,72 @@ func (s *Server) runJobNow(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.run_now", what, s.clientIP(r))
 	writeJSON(w, 202, map[string]string{"run_uid": uid})
+}
+
+// jobNetDest aplica e valida o acesso e o local do storage de rede do job, e devolve a configuração completa (nil se o
+// job não usa storage de rede).
+func (s *Server) jobNetDest(ctx context.Context, j *store.Job, in jobIn) (*netdest.Config, string) {
+	if in.DestAccessID != nil {
+		if *in.DestAccessID > 0 {
+			v := *in.DestAccessID
+			j.DestAccessID = &v
+		} else {
+			j.DestAccessID = nil
+		}
+	}
+	if in.DestShare != nil {
+		j.DestShare = strings.TrimSpace(*in.DestShare)
+	}
+	if in.DestBase != nil {
+		j.DestBase = strings.TrimSpace(*in.DestBase)
+	}
+	if j.CloudAccountID == nil || s.Clouds == nil {
+		j.DestAccessID, j.DestShare, j.DestBase = nil, "", ""
+		return nil, ""
+	}
+	eq, err := s.Clouds.DestConfig(ctx, *j.CloudAccountID)
+	if err != nil || eq == nil || !netdest.UsesAccesses(eq.Type) {
+		j.DestAccessID, j.DestShare, j.DestBase = nil, "", ""
+		if err == nil && eq != nil {
+			return eq, ""
+		}
+		return nil, ""
+	}
+	if j.DestAccessID == nil { // sem escolha: o único acesso do storage
+		list, err := s.Store.ListAccesses(ctx, *j.CloudAccountID)
+		if err != nil {
+			return nil, "erro interno"
+		}
+		switch len(list) {
+		case 0: // storage antigo ainda não convertido: a configuração dele está completa
+		case 1:
+			v := list[0].ID
+			j.DestAccessID = &v
+		default:
+			return nil, "este storage tem mais de um acesso: escolha qual o job usa"
+		}
+	}
+	d, err := s.Clouds.JobDest(ctx, *j)
+	if err != nil {
+		return nil, err.Error()
+	}
+	if d == nil {
+		return nil, ""
+	}
+	if err := d.Normalize(); err != nil {
+		if netdest.HasLocation(d.Type) && j.DestShare == "" {
+			if d.Type == netdest.TypeNFS {
+				return nil, "escolha a exportação NFS onde o job grava"
+			}
+			return nil, "escolha o compartilhamento onde o job grava"
+		}
+		return nil, err.Error()
+	}
+	if j.DestAccessID != nil {
+		_, _, loc := d.Split()
+		j.DestShare, j.DestBase = loc.Share, loc.Base
+	}
+	return d, ""
 }
 
 func (s *Server) pushAgent(ctx context.Context, agentID int64) {

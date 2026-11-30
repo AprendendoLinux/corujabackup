@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.0.38] - (em desenvolvimento)
+## [0.0.38] - Assistente de agente: pacote .deb/.rpm só configura token e porta
 - **Assistente de agente, pacote .deb/.rpm:** as opções "pacote .deb" e "pacote .rpm" viram uma só, **pacote .deb ou .rpm**, que mostra só o comando que grava o **token e a porta** no `/etc/coruja-agent/coruja-agent.conf` e reinicia o serviço (igual ao gerador da página de instalação do site), sem a instalação do pacote no meio. O firewall vira um lembrete de liberar a porta só para o IP do Server, e um link leva ao guia de instalação do pacote.
 
 ## [0.0.37] - Repositório APT e YUM, página de instalação e cadeia incompleta no Restaurar

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não publicado] - Storage de rede = equipamento, com vários acessos
+## [0.0.39] - Storage de rede = equipamento, com vários acessos
 - **Um storage por equipamento, não por compartilhamento:** o storage de rede passa a ser o **equipamento** (o NAS ou servidor: tipo, endereço e porta). As credenciais viram **acessos**: um equipamento pode ter vários, um por usuário, cada um com as permissões dele (no NFS, o UID/GID de quem grava). O **compartilhamento SMB** ou a **exportação NFS** é escolhido em **cada job**, junto com o acesso, e a pasta dentro dele. Trocar a senha ou o endereço do NAS passa a ser feito num lugar só.
 - **Procurar compartilhamentos:** no job, **Procurar…** pede ao equipamento a lista de compartilhamentos (SMB; os administrativos, como `C$`, ficam de fora) ou de exportações (NFS, como no `showmount -e`), com o acesso escolhido. O teste do storage e de cada acesso entra com o usuário e mostra o que achou. **Exige agente 0.0.39** para listar (com agente antigo, digite o nome).
 - **Acessos na tela Storages:** cada equipamento lista os acessos, com testar, editar (senha vazia mantém a atual), excluir (só se nenhum job usar e não for o último) e **+ Acesso**.

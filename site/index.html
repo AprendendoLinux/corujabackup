@@ -101,14 +101,14 @@ footer.pe a{color:var(--muted)}footer.pe a:hover{color:var(--text)}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}</style></head><body>
 <div class="aviso"><b>Projeto em desenvolvimento.</b> O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</div>
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
-<nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/#instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
+<nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
 
 <main>
 <div class="hero"><div class="wrap"><div>
 <span class="selo"><i></i>Em desenvolvimento · versão 0.0.36</span>
 <h1>Backups <span>conferidos</span>, do jeito que você precisa.</h1>
 <p class="lead">Um servidor com interface web orquestra agentes leves nas suas máquinas: arquivos, bancos de dados e roteadores, enviados para onde você escolher e prontos para voltar quando precisar. Auto-hospedado, em Docker e de código aberto.</p>
-<div class="botoes"><a class="btn pri" href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Ver no GitHub</a><a class="btn sec" href="#instalacao">Como instalar</a></div>
+<div class="botoes"><a class="btn pri" href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Ver no GitHub</a><a class="btn sec" href="/instalacao">Como instalar</a></div>
 <div class="numeros"><span><b>8</b>tipos de storage</span><span><b>4</b>bancos de dados</span><span><b>SHA-256</b>em cada cópia</span><span><b>MIT</b>código aberto</span></div>
 </div><div class="coruja"><img src="/coruja-256.png" alt="A coruja, símbolo do Coruja Backup"></div></div></div>
 
@@ -150,7 +150,7 @@ corujabackup/main/deploy/docker-compose.server.yml
 <span class="k">docker compose</span> -f docker-compose.server.yml up -d
 <span class="c"># 3) abra http://SEU_IP:8080</span>
 <span class="c">#    usuário admin, senha admin (trocar no 1º acesso)</span></pre>
-<div class="card"><h3 style="margin-top:0">Depois disso</h3><p>Em <b>Agentes › Novo agente</b>, a interface gera, com um token de uso único, a stack Docker ou os comandos do pacote .deb/.rpm de cada máquina (com a porta que você escolher). Em <b>Storages</b>, conecte a pasta, o storage de rede ou a nuvem. Em <b>Jobs</b>, escolha o que salvar, quando e para onde.</p><p style="margin-top:12px">Guia completo: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p></div>
+<div class="card"><h3 style="margin-top:0">Depois disso</h3><p>Em <b>Agentes › Novo agente</b>, a interface gera, com um token de uso único, a stack Docker ou os comandos do pacote .deb/.rpm de cada máquina (com a porta que você escolher). Em <b>Storages</b>, conecte a pasta, o storage de rede ou a nuvem. Em <b>Jobs</b>, escolha o que salvar, quando e para onde.</p><p style="margin-top:12px"><a class="btn sec" href="/instalacao">Guia de instalação</a></p><p style="margin-top:8px">Agentes sem Docker: <code>apt-get install coruja-agent</code> ou <code>yum install coruja-agent</code>, pelo repositório do projeto.</p></div>
 </div></div></section>
 
 <section id="estado"><div class="wrap">

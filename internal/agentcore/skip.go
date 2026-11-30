@@ -11,6 +11,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 )
 
 var virtualFS = map[string]bool{"proc": true, "sysfs": true, "devtmpfs": true, "devpts": true, "cgroup": true, "cgroup2": true,
@@ -69,7 +71,7 @@ func newArtifacts(dirs []ArtifactDir) artifacts {
 		// o arquivo final, o temporário, o que está sendo trazido de um destino, o que está sendo enviado a um storage local e
 		// as pastas de trabalho dos bancos
 		// (e as pastas dos backups em pasta, com o mesmo nome sem a extensão)
-		name := regexp.QuoteMeta(d.Prefix) + `-\d{8}-\d{6}(-inc|-manual)?(\.tar\.gz)?`
+		name := bkname.Pattern(d.Prefix)
 		out = append(out, artifact{st, regexp.MustCompile(`^(` + name + `|\.` + name + `\.tmp|` + name + `\.baixando|` + name + `\.coruja-part|\.tmp-[0-9a-f]{12})$`)})
 	}
 	return out

@@ -72,7 +72,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	var res Result
 	t := dt.t
 	conn, folder := t.Conn(), t.Folder()
-	prefix := Slug(job.Name)
+	prefix := job.prefix()
 	for _, d := range t.SweepParts(prefix) {
 		h.log("info", "pasta provisória de uma execução interrompida apagada: %s", d)
 	}
@@ -80,7 +80,14 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	name := ""
 	for i, stamp := 0, now; i < 120; i, stamp = i+1, stamp.Add(time.Second) {
 		name = bkname.DirName(prefix, stamp.In(loc))
-		if !t.ExistsDir(name) && !t.Exists(name+".tar.gz") && !t.Exists(name+bkname.IncSuffix+".tar.gz") && !t.Exists(name+bkname.ManualSuffix+".tar.gz") {
+		free := true
+		for _, n := range bkname.Taken(prefix, stamp.In(loc)) {
+			if t.ExistsDir(n) || t.Exists(n) {
+				free = false
+				break
+			}
+		}
+		if free {
 			break
 		}
 	}

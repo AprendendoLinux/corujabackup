@@ -1,8 +1,15 @@
 // Package bkname define o nome dos arquivos de backup e a retenção por cadeia.
 //
-// Nomes: <prefixo>-AAAAMMDD-HHMMSS.tar.gz (full) e <prefixo>-AAAAMMDD-HHMMSS-inc.tar.gz (incremental). Uma cadeia é um full
-// seguido dos incrementais feitos depois dele; restaurar um incremental exige o full e todos os incrementais anteriores
-// da mesma cadeia. Por isso a retenção apaga cadeias inteiras (nunca um pedaço do meio) e nunca a mais recente.
+// Nomes (0.0.36): <agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs.tar.gz (full), com _inc (incremental) ou _manual (full pedido à
+// mão) antes da extensão; o backup em pasta é o mesmo nome, sem extensão. Ex.: clubenaval337_site_2026-11-28_17h-30m-05s.
+// O prefixo do job é <agente>_<job> (Prefix). Nomes antigos (até 0.0.35, e de agentes que ainda não recebem o prefixo do
+// Server): <job>-AAAAMMDD-HHMMSS[-inc|-manual][.tar.gz]. Os dois continuam reconhecidos: o slug nunca tem "_", então o
+// prefixo antigo do mesmo job é o que vem depois do primeiro "_" do prefixo novo, e as cadeias e a retenção juntam os dois
+// formatos pelo carimbo (normalizado para AAAAMMDD-HHMMSS).
+//
+// Uma cadeia é um full seguido dos incrementais feitos depois dele; restaurar um incremental exige o full e todos os
+// incrementais anteriores da mesma cadeia. Por isso a retenção apaga cadeias inteiras (nunca um pedaço do meio) e nunca
+// a mais recente.
 package bkname
 
 import (
@@ -10,15 +17,23 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/AprendendoLinux/corujabackup/internal/slug"
 )
 
-// IncSuffix marca um backup incremental no nome.
-const IncSuffix = "-inc"
+// IncSuffix e ManualSuffix marcam, no nome novo, um backup incremental e um full pedido à mão ("Executar agora › Full").
+// O full manual, para a restauração, é um full como outro qualquer (abre uma cadeia); para a retenção ele entra na semana
+// do full agendado anterior, para "manter N semanas" continuar valendo N semanas de calendário.
+const (
+	IncSuffix    = "_inc"
+	ManualSuffix = "_manual"
+)
 
-// ManualSuffix marca um full pedido à mão ("Executar agora › Full"). Para a restauração ele é um full como outro qualquer
-// (abre uma cadeia); para a retenção ele entra na semana do full agendado anterior, para "manter N semanas" continuar
-// valendo N semanas de calendário.
-const ManualSuffix = "-manual"
+// sufixos do formato antigo
+const (
+	legacyInc    = "-inc"
+	legacyManual = "-manual"
+)
 
 // Tipos de backup pelo nome.
 const (
@@ -27,13 +42,43 @@ const (
 	KindManual = "manual" // full manual
 )
 
-// Any reconhece qualquer nome de backup (de qualquer job): um .tar.gz ou uma pasta (backup em pasta, sem extensão).
-var Any = regexp.MustCompile(`^[a-z0-9-]+-\d{8}-\d{6}(-inc|-manual)?(\.tar\.gz)?$`)
+const (
+	stampLayout  = "2006-01-02_15h-04m-05s" // carimbo do nome novo
+	legacyLayout = "20060102-150405"        // carimbo do nome antigo (e a forma normalizada devolvida por Parse)
+)
 
-var tail = regexp.MustCompile(`^-(\d{8}-\d{6})(-inc|-manual)?(\.tar\.gz)?$`)
+// Prefix é o prefixo dos arquivos de um job: <agente>_<job>, os dois pelo slug (minúsculas, sem acentos, só letras,
+// números e hífens). Ex.: Prefix("ClubeNaval337", "Site") = "clubenaval337_site".
+func Prefix(agent, job string) string { return slug.Of(agent) + "_" + slug.Of(job) }
+
+// Any reconhece qualquer nome de backup (de qualquer job, nos dois formatos): um .tar.gz ou uma pasta (backup em pasta).
+var Any = regexp.MustCompile(`^([a-z0-9-]+_[a-z0-9-]+_\d{4}-\d{2}-\d{2}_\d{2}h-\d{2}m-\d{2}s(_inc|_manual)?|[a-z0-9-]+-\d{8}-\d{6}(-inc|-manual)?)(\.tar\.gz)?$`)
+
+var (
+	tailNew    = regexp.MustCompile(`^_(\d{4}-\d{2}-\d{2}_\d{2}h-\d{2}m-\d{2}s)(_inc|_manual)?(\.tar\.gz)?$`)
+	tailLegacy = regexp.MustCompile(`^-(\d{8}-\d{6})(-inc|-manual)?(\.tar\.gz)?$`)
+)
+
+// isNew diz se o prefixo é do formato novo (<agente>_<job>).
+func isNew(prefix string) bool { return strings.Contains(prefix, "_") }
+
+// legacyOf é o prefixo antigo do mesmo job ("agente_site" -> "site"); um prefixo antigo é ele mesmo.
+func legacyOf(prefix string) string {
+	if i := strings.Index(prefix, "_"); i >= 0 {
+		return prefix[i+1:]
+	}
+	return prefix
+}
+
+func stamp(prefix string, t time.Time) string {
+	if isNew(prefix) {
+		return prefix + "_" + t.Format(stampLayout)
+	}
+	return prefix + "-" + t.Format(legacyLayout)
+}
 
 // DirName monta o nome da pasta de um backup em pasta (cada uma completa: não há cadeia entre elas).
-func DirName(prefix string, t time.Time) string { return prefix + "-" + t.Format("20060102-150405") }
+func DirName(prefix string, t time.Time) string { return stamp(prefix, t) }
 
 // IsDir diz se o nome é de um backup em pasta (e não de um .tar.gz).
 func IsDir(name string) bool { return Any.MatchString(name) && !strings.HasSuffix(name, ".tar.gz") }
@@ -46,40 +91,97 @@ func Name(prefix string, t time.Time, incremental bool) string {
 	return NameKind(prefix, t, KindFull)
 }
 
-// NameKind monta o nome de um backup do tipo kind (KindFull, KindInc ou KindManual).
+// NameKind monta o nome de um backup do tipo kind (KindFull, KindInc ou KindManual). Com um prefixo antigo (sem "_"), o
+// nome sai no formato antigo.
 func NameKind(prefix string, t time.Time, kind string) string {
-	n := prefix + "-" + t.Format("20060102-150405")
+	n := stamp(prefix, t)
+	inc, manual := IncSuffix, ManualSuffix
+	if !isNew(prefix) {
+		inc, manual = legacyInc, legacyManual
+	}
 	switch kind {
 	case KindInc:
-		n += IncSuffix
+		n += inc
 	case KindManual:
-		n += ManualSuffix
+		n += manual
 	}
 	return n + ".tar.gz"
 }
 
-// Parse lê um nome do job de prefixo prefix: o carimbo (no fuso do job, sem fuso no nome) e se é incremental.
+// Taken lista os nomes que um backup do job no horário t poderia ter (pasta e .tar.gz de cada tipo): se algum já existe,
+// o horário está ocupado.
+func Taken(prefix string, t time.Time) []string {
+	return []string{DirName(prefix, t), NameKind(prefix, t, KindFull), NameKind(prefix, t, KindInc), NameKind(prefix, t, KindManual)}
+}
+
+// Pattern é a expressão regular (sem âncoras) dos nomes de backup do job, nos dois formatos: para reconhecer arquivos
+// do próprio agente nas pastas que ele salva.
+func Pattern(prefix string) string {
+	legacy := regexp.QuoteMeta(legacyOf(prefix)) + `-\d{8}-\d{6}(-inc|-manual)?(\.tar\.gz)?`
+	if !isNew(prefix) {
+		return legacy
+	}
+	return `(` + regexp.QuoteMeta(prefix) + `_\d{4}-\d{2}-\d{2}_\d{2}h-\d{2}m-\d{2}s(_inc|_manual)?(\.tar\.gz)?|` + legacy + `)`
+}
+
+var (
+	prefixNew    = regexp.MustCompile(`^([a-z0-9-]+_[a-z0-9-]+)_\d{4}-\d{2}-\d{2}_\d{2}h-\d{2}m-\d{2}s(_inc|_manual)?(\.tar\.gz)?$`)
+	prefixLegacy = regexp.MustCompile(`^([a-z0-9-]+)-\d{8}-\d{6}(-inc|-manual)?(\.tar\.gz)?$`)
+)
+
+// PrefixOf é o prefixo gravado no próprio nome (ok=false se não for um nome de backup). Para montar a cadeia de um
+// backup antigo depois que o agente ou o job mudou de nome: a cadeia dele é a do prefixo com que foi gravado.
+func PrefixOf(name string) (string, bool) {
+	if m := prefixNew.FindStringSubmatch(name); m != nil {
+		return m[1], true
+	}
+	if m := prefixLegacy.FindStringSubmatch(name); m != nil {
+		return m[1], true
+	}
+	return "", false
+}
+
+// Owns diz se name é um backup do job de prefixo prefix (em qualquer dos dois formatos).
+func Owns(name, prefix string) bool { _, _, ok := ParseKind(name, prefix); return ok }
+
+// Parse lê um nome do job de prefixo prefix: o carimbo (AAAAMMDD-HHMMSS, no fuso do job, sem fuso no nome) e se é
+// incremental.
 func Parse(name, prefix string) (stamp string, incremental, ok bool) {
 	stamp, kind, ok := ParseKind(name, prefix)
 	return stamp, kind == KindInc, ok
 }
 
-// ParseKind é Parse devolvendo o tipo (KindFull, KindInc ou KindManual).
+// ParseKind é Parse devolvendo o tipo (KindFull, KindInc ou KindManual). Aceita o nome novo (se o prefixo for novo) e o
+// antigo do mesmo job.
 func ParseKind(name, prefix string) (stamp, kind string, ok bool) {
-	if !strings.HasPrefix(name, prefix) {
+	if isNew(prefix) && strings.HasPrefix(name, prefix) {
+		if m := tailNew.FindStringSubmatch(name[len(prefix):]); m != nil {
+			t, err := time.Parse(stampLayout, m[1])
+			if err != nil {
+				return "", "", false
+			}
+			return t.Format(legacyLayout), kindOf(m[2]), true
+		}
+	}
+	legacy := legacyOf(prefix)
+	if !strings.HasPrefix(name, legacy) {
 		return "", "", false
 	}
-	m := tail.FindStringSubmatch(name[len(prefix):])
+	m := tailLegacy.FindStringSubmatch(name[len(legacy):])
 	if m == nil {
 		return "", "", false
 	}
-	switch m[2] {
-	case IncSuffix:
-		return m[1], KindInc, true
-	case ManualSuffix:
-		return m[1], KindManual, true
+	return m[1], kindOf(m[2]), true
+}
+
+func kindOf(suffix string) string {
+	switch suffix {
+	case IncSuffix, legacyInc:
+		return KindInc
+	case ManualSuffix, legacyManual:
+		return KindManual
 	}
-	return m[1], KindFull, true
+	return KindFull
 }
 
 // File é um arquivo de backup visto num destino (local, nuvem ou storage).

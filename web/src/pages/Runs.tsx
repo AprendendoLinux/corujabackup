@@ -241,12 +241,17 @@ function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction
   )
 }
 
+/** Carimbo no nome do backup: o novo (0.0.36: _AAAA-MM-DD_HHh-MMm-SSs) e o antigo (-AAAAMMDD-HHMMSS). */
+const STAMP = /(_\d{4}-\d{2}-\d{2}_\d{2}h-\d{2}m-\d{2}s|-\d{8}-\d{6})([-_]inc|[-_]manual)?(\.tar\.gz)?$/
+
+/** Prefixo gravado no nome (<agente>_<job>, ou só o job nos nomes antigos): é também a pasta dentro do .tar.gz. */
+function prefixOf(name: string) { return name.replace(STAMP, '') }
+
 /** Backup em pasta (arquivos abertos): o nome não tem extensão. */
 function isDirBackup(name: string) { return !!name && !name.endsWith('.tar.gz') }
 
 function Guide({ run, job }: { run: Run; job: JobInfo }) {
   const f = run.output_name
-  const dir = f.replace(/\.tar\.gz$/, '')
   const eng = job.engine
   const files = `# 1) Confira o arquivo (o SHA-256 está no detalhe desta execução)
 sha256sum ${f}
@@ -259,7 +264,7 @@ cp -a /restaurar/etc/exemplo.conf /etc/exemplo.conf`
   const dbs: Record<string, string> = {
     mysql: `mkdir -p /restaurar && tar -xzf ${f} -C /restaurar
 # cada banco é um arquivo .sql (já inclui CREATE DATABASE)
-mysql -u root -p < /restaurar/${dir.replace(/-\d{8}-\d{6}$/, '')}/NOME_DO_BANCO.sql
+mysql -u root -p < /restaurar/${prefixOf(f)}/NOME_DO_BANCO.sql
 # em contêiner:  docker exec -i NOME_DO_CONTEINER mysql -u root -p < arquivo.sql`,
     postgres: `mkdir -p /restaurar && tar -xzf ${f} -C /restaurar
 # formato custom: crie o banco e restaure
@@ -271,15 +276,16 @@ mongorestore --archive=/restaurar/*/NOME_DO_BANCO.archive.gz --gzip --drop
 # em contêiner:  docker exec -i NOME_DO_CONTEINER mongorestore --archive --gzip --drop < arquivo.archive.gz`,
   }
   dbs.mariadb = dbs.mysql
-  const pre = f.replace(/-\d{8}-\d{6}-inc\.tar\.gz$/, '')
+  const pre = prefixOf(f)
+  const novo = f.includes('_inc.tar.gz') // nome novo: _AAAA-MM-DD_HHh-MMm-SSs_inc
   const incr = `# Backup INCREMENTAL: ele só tem o que mudou. Restaure a semana EM ORDEM:
-# o full mais recente antes deste (nome sem "-inc") e cada incremental até este.
+# o full mais recente antes deste (nome sem "${novo ? '_inc' : '-inc'}") e cada incremental até este.
 # 1) Liste os arquivos do job em ordem de data:
-ls -1 ${pre}-*.tar.gz | sort
+ls -1 ${pre}${novo ? '_' : '-'}*.tar.gz | sort
 # 2) Extraia um por vez, do full até ${f}:
 mkdir -p /restaurar
-tar -xzf ${pre}-AAAAMMDD-HHMMSS.tar.gz -C /restaurar       # o full
-tar -xzf ${pre}-AAAAMMDD-HHMMSS-inc.tar.gz -C /restaurar   # cada incremental, em ordem
+tar -xzf ${pre}${novo ? '_AAAA-MM-DD_HHh-MMm-SSs' : '-AAAAMMDD-HHMMSS'}.tar.gz -C /restaurar       # o full
+tar -xzf ${pre}${novo ? '_AAAA-MM-DD_HHh-MMm-SSs_inc' : '-AAAAMMDD-HHMMSS-inc'}.tar.gz -C /restaurar   # cada incremental, em ordem
 tar -xzf ${f} -C /restaurar
 # 3) Depois de CADA incremental, apague em /restaurar os caminhos da lista "deleted"
 #    de /restaurar/.coruja-manifest.json (o que foi apagado na origem).

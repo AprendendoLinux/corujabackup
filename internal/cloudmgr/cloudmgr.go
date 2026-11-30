@@ -21,7 +21,6 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/secrets"
-	"github.com/AprendendoLinux/corujabackup/internal/slug"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
@@ -478,7 +477,7 @@ func (m *Manager) VerifyAndRetain(ctx context.Context, j *store.Job, fileName st
 		v.Retention = append(v.Retention, "retenção ignorada: não foi possível listar a pasta: "+err.Error())
 		return v
 	}
-	for _, f := range cloud.Retention(files, slug.Of(j.Name), j.CloudKeep, j.CloudKeepDays, now) {
+	for _, f := range cloud.Retention(files, m.Store.JobFilePrefix(ctx, j), j.CloudKeep, j.CloudKeepDays, now) {
 		if err := p.Delete(ctx, folder, f); err != nil {
 			v.Retention = append(v.Retention, "não foi possível apagar "+f.Name+": "+err.Error())
 			continue

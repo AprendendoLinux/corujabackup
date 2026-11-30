@@ -25,7 +25,9 @@ import (
 
 // FilesJob é o que o executor precisa para salvar pastas num .tar.gz.
 type FilesJob struct {
-	Name     string
+	Name string
+	// Prefix é o prefixo dos arquivos (<agente>_<job>, enviado pelo Server); vazio = o formato antigo, pelo nome do job.
+	Prefix   string
 	Paths    []string
 	Excludes []string
 	Subdir   string
@@ -82,6 +84,23 @@ var ErrCanceled = errors.New("backup cancelado")
 // Slug transforma o nome do job em prefixo seguro de arquivo.
 func Slug(s string) string { return slug.Of(s) }
 
+// prefix é o prefixo dos arquivos do job.
+func (j FilesJob) prefix() string {
+	if j.Prefix != "" {
+		return j.Prefix
+	}
+	return Slug(j.Name)
+}
+
+// specPrefix é o prefixo dos arquivos de um job: o enviado pelo Server (0.0.36+: <agente>_<job>) ou, de um Server antigo,
+// o formato antigo (só o job).
+func specPrefix(s *pb.JobSpec) string {
+	if s.FilePrefix != "" {
+		return s.FilePrefix
+	}
+	return Slug(s.Name)
+}
+
 // SafeSubdir resolve a subpasta do job dentro de backupDir e recusa qualquer coisa que escape dela.
 func SafeSubdir(backupDir, subdir string) (string, error) {
 	if subdir == "" || filepath.IsAbs(subdir) {
@@ -109,7 +128,7 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // então aplica a retenção. Em qualquer falha não deixa arquivo parcial.
 func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc *time.Location, now time.Time, h Hooks) (Result, error) {
 	var res Result
-	prefix := Slug(job.Name)
+	prefix := job.prefix()
 	out := job.out
 	dest := ""
 	if out == nil {

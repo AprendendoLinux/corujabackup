@@ -153,3 +153,36 @@ func TestConfereCadeiaNaNuvem(t *testing.T) {
 		t.Fatal("erro da nuvem deveria ser 'não deu para conferir'")
 	}
 }
+
+// Atualização para 0.0.36: o full saiu com o nome antigo (Server antigo, sem prefixo); quando o Server passa a enviar o
+// prefixo <agente>_<job>, o próximo é incremental no nome novo, na mesma cadeia (a conferência acha o full antigo).
+func TestAtualizacaoMantemACadeiaComONomeNovo(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "srv/a.txt"), "um")
+	c := New(Config{HostRoot: root, BackupDir: bk}, newState(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	spec := &pb.JobSpec{JobId: 7, Name: "Site", Kind: "files", Enabled: true, Timezone: "UTC", Paths: []string{"/srv"}, DestSubdir: "site", Keep: 10, BackupMode: ModeIncremental}
+	run := func() *pb.RunReport {
+		now = now.Add(time.Hour)
+		return c.execute(context.Background(), runReq{spec: spec, uid: now.Format("150405"), trigger: "manual"})
+	}
+	old := run()
+	if old.OutputName != "site-20261130-040000.tar.gz" {
+		t.Fatalf("sem prefixo do Server, o nome antigo: %s", old.OutputName)
+	}
+	spec.FilePrefix = "clubenaval337_site"
+	write(t, filepath.Join(root, "srv/b.txt"), "dois")
+	inc := run()
+	if inc.Status != "ok" || inc.BackupKind != ModeIncremental || inc.OutputName != "clubenaval337_site_2026-11-30_05h-00m-00s_inc.tar.gz" {
+		t.Fatalf("depois da atualização: %s %s %s\n%s", inc.Status, inc.BackupKind, inc.OutputName, logText(inc))
+	}
+	// o agente foi renomeado no painel: a cadeia com o nome velho não serviria ao incremental novo, então vira full
+	spec.FilePrefix = "sede_site"
+	if rr := run(); rr.BackupKind != ModeFull || rr.OutputName != "sede_site_2026-11-30_06h-00m-00s.tar.gz" || !strings.Contains(logText(rr), "mudou") {
+		t.Fatalf("depois de renomear: %s %s\n%s", rr.BackupKind, rr.OutputName, logText(rr))
+	}
+	if rr := run(); rr.BackupKind != ModeIncremental {
+		t.Fatalf("e segue incremental: %s\n%s", rr.BackupKind, logText(rr))
+	}
+}

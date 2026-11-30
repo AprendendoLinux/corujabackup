@@ -140,7 +140,7 @@ func (c *Core) reupload(ctx context.Context, act *pb.AgentAction, al *actionLog)
 		return err
 	}
 	st, _ := os.Stat(file)
-	res := Result{OutputName: act.FileName, OutputPath: file, DestDir: dest, BytesOutput: st.Size(), Prefix: Slug(spec.Name)}
+	res := Result{OutputName: act.FileName, OutputPath: file, DestDir: dest, BytesOutput: st.Size(), Prefix: specPrefix(spec)}
 	al.logf("info", "reenviando %s (%s) para a nuvem", act.FileName, HumanBytes(st.Size()))
 	last := -10
 	info, err := c.upload(ctx, spec, act.RunUid, res, Hooks{Logf: al.logf}, func(pct int) {

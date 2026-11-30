@@ -98,7 +98,7 @@ footer.pe a{color:var(--muted)}footer.pe a:hover{color:var(--text)}
 @media (max-width:900px){.telas-destaque{grid-template-columns:1fr}.telas-destaque .cel{max-width:230px;justify-self:center}.telas-grade{grid-template-columns:1fr}}
 @media (max-width:900px){.hero .wrap{grid-template-columns:1fr}.coruja{width:min(240px,60vw);grid-row:1}.grade{grid-template-columns:1fr 1fr}.fluxo{grid-template-columns:1fr}.seta{transform:rotate(90deg);justify-self:center}.dois{grid-template-columns:1fr}}
 @media (max-width:600px){.grade{grid-template-columns:1fr}header.top nav{margin-left:0;width:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:8px}.hero{padding:44px 0}section{padding:52px 0}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}.doc pre{margin:12px 0 6px}.doc h3{font-size:16px;margin:22px 0 4px;color:var(--text)}.indice{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px;padding:0;list-style:none}.indice a{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 12px;font-size:14px;text-decoration:none;color:var(--text)}.indice a:hover{border-color:var(--gold);color:var(--gold)}.dist{color:#d4d4d8;font-size:15px}</style></head><body>
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}.doc pre{margin:12px 0 6px}.doc h3{font-size:16px;margin:22px 0 4px;color:var(--text)}.indice{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px;padding:0;list-style:none}.indice a{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 12px;font-size:14px;text-decoration:none;color:var(--text)}.indice a:hover{border-color:var(--gold);color:var(--gold)}.dist{color:#d4d4d8;font-size:15px}.bloco{position:relative;margin:12px 0 6px}.bloco pre{margin:0;padding-right:92px}.copiar{position:absolute;top:8px;right:8px;font:600 12.5px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;cursor:pointer}.copiar:hover{border-color:var(--gold);color:var(--gold)}.copiar:focus-visible{outline:2px solid var(--gold);outline-offset:2px}.copiar.ok{border-color:var(--ok);color:var(--ok)}.gerador{border:1px solid #5c4813;background:linear-gradient(180deg,#1a1505,#0f0f11);border-radius:14px;padding:18px 18px 8px;margin:14px 0 18px}.gerador h3{margin:0 0 4px;color:var(--gold)}.gerador p{margin:4px 0 10px}.campos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.campos label{display:flex;flex-direction:column;gap:5px;font-size:14px;color:#d4d4d8;min-width:0}.campos .largo{grid-column:1/-1}.campos small{color:var(--muted);font-weight:400}.campos input,.campos select{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);background:#09090b;border:1px solid var(--border);border-radius:9px;padding:9px 10px;width:100%;min-width:0}.campos input:focus,.campos select:focus{outline:2px solid var(--gold);outline-offset:1px;border-color:var(--gold)}.marcar{display:flex;align-items:center;gap:8px;font-size:14px;color:#d4d4d8;margin:12px 0 2px}.erro{color:#f87171;font-size:14px;min-height:1px;margin:8px 0 0}@media(max-width:640px){.campos{grid-template-columns:1fr}}</style></head><body>
 <div class="aviso"><b>Projeto em desenvolvimento.</b> O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</div>
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
 <nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
@@ -137,26 +137,41 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p class="dist">CentOS 7 · Oracle Linux 7, 8 e 9 · AlmaLinux e Rocky Linux 8, 9 e 10 · RHEL 7 em diante · x86_64 e aarch64. Na primeira instalação o <code>yum</code> pede para confirmar a chave do repositório.</p>
 
 <h2 id="configurar">5. Token e porta</h2>
-<p>O pacote instala o serviço <code>coruja-agent</code>, que já sobe esperando o token. Coloque o token gerado no painel e a porta em <code>/etc/coruja-agent/coruja-agent.conf</code> (o painel mostra este comando preenchido):</p>
+<p>O pacote instala o serviço <code>coruja-agent</code>, que já sobe esperando o token. O token gerado no painel e a porta vão em <code>/etc/coruja-agent/coruja-agent.conf</code>.</p>
+<div class="gerador" id="gerador" hidden>
+<h3>Gere o comando com o seu token</h3>
+<p>Cole o token do painel (<b>Agentes › Novo agente</b>), confira a porta e, se quiser, o IP do Server: o comando completo sai pronto para copiar e colar na máquina do agente. O token fica só no seu navegador; nada é enviado.</p>
+<div class="campos">
+<label>Sistema da máquina do agente<select id="g-sis"><option value="deb">Debian, Ubuntu, Mint e derivados</option><option value="rpm">Oracle Linux, AlmaLinux, Rocky, CentOS, RHEL</option></select></label>
+<label>Porta do agente<input id="g-porta" type="text" inputmode="numeric" value="23847" autocomplete="off" aria-describedby="g-erro"></label>
+<label class="largo">Token de matrícula<input id="g-token" type="text" placeholder="cb1...." autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="g-erro"></label>
+<label class="largo">IP do Server <small>(opcional: gera a regra do firewall só para ele)</small><input id="g-ip" type="text" placeholder="203.0.113.10" autocomplete="off" spellcheck="false" aria-describedby="g-erro"></label>
+</div>
+<label class="marcar"><input id="g-instalar" type="checkbox" checked> Incluir a instalação (repositório e pacote)</label>
+<p id="g-erro" class="erro" role="status" aria-live="polite"></p>
+<pre id="g-saida" aria-live="polite"></pre>
+</div>
+<p>Ou à mão (o painel também mostra este comando preenchido):</p>
 <pre>sudo sed -i -e 's|^TOKEN=.*|TOKEN=<span class="c">cb1....</span>|' -e 's|^PORTA=.*|PORTA=23847|' /etc/coruja-agent/coruja-agent.conf
 <span class="k">sudo systemctl restart coruja-agent</span></pre>
-<p>Em seguida, libere a porta <b>só para o IP do Server</b>, que conecta no agente sozinho:</p>
-<pre><span class="c"># firewalld (Oracle, Alma, Rocky, CentOS, RHEL)</span>
-sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept'
-sudo firewall-cmd --reload
-<span class="c"># ufw (Ubuntu, Debian)</span>
-sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp</pre>
+<p>Em seguida, libere a porta <b>só para o IP do Server</b>, que conecta no agente sozinho. Com o firewalld (Oracle, Alma, Rocky, CentOS, RHEL):</p>
+<pre>sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept'
+sudo firewall-cmd --reload</pre>
+<p>Com o ufw (Ubuntu, Debian):</p>
+<pre>sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp</pre>
 <p>Acompanhe com <code>sudo journalctl -u coruja-agent -f</code>. Sem Docker na máquina, bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados (<code>mysqldump</code>, <code>pg_dump</code>, <code>mongodump</code>).</p>
 
 <h2 id="atualizar">6. Atualizar e remover</h2>
-<pre><span class="c"># atualizar (o agente continua matriculado)</span>
-sudo apt-get update &amp;&amp; sudo apt-get upgrade      <span class="c"># Debian, Ubuntu</span>
-sudo yum update coruja-agent                       <span class="c"># Oracle, Alma, Rocky, CentOS</span>
-<span class="c"># remover (os backups nunca são apagados)</span>
-sudo apt-get remove coruja-agent   <span class="c"># ou purge: apaga também a configuração e a credencial</span>
-sudo yum remove coruja-agent</pre>
+<p>Atualizar (o agente continua matriculado), no Debian e no Ubuntu:</p>
+<pre>sudo apt-get update &amp;&amp; sudo apt-get install --only-upgrade -y coruja-agent</pre>
+<p>No Oracle Linux, AlmaLinux, Rocky e CentOS:</p>
+<pre>sudo yum update -y coruja-agent</pre>
+<p>Remover o agente (os backups <b>nunca</b> são apagados). No Debian e no Ubuntu, use <code>purge</code> no lugar de <code>remove</code> para apagar também a configuração e a credencial:</p>
+<pre>sudo apt-get remove -y coruja-agent</pre>
+<pre>sudo yum remove -y coruja-agent</pre>
 <p>Prefere baixar o pacote? Os <code>.deb</code> e <code>.rpm</code> estão em cada <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">release</a>. Guia completo, com todas as opções: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p>
 </div></main>
 <footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.37 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
+<script src="/site.js" defer></script>
 </body></html>

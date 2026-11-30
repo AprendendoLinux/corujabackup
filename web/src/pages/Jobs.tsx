@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
-import { Agent, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtDate, STATUS } from '../api'
+import { Agent, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtBytes, fmtDate, STATUS } from '../api'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, TreePicker } from '../Picker'
@@ -467,6 +467,11 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
                   : dest?.type === 'dropbox' ? 'No Dropbox, o Coruja Backup só enxerga a própria pasta, em Aplicativos.'
                   : destIsCloud ? 'Pastas da sua conta.' : `Pastas do storage, consultadas pelo agente ${agentName}.`,
                 load: async (path) => (await api<{ folders: string[] }>('GET', `/api/clouds/${f.cloud_account_id}/folders?agent_id=${f.agent_id}&access_id=${accessId}&share=${encodeURIComponent(f.dest_share)}&base=${encodeURIComponent(f.dest_base)}&path=${encodeURIComponent(path)}`)).folders }} />
+            {dest && !destIsCloud && (
+              <WriteTest key={`${dest.id}-${accessId}-${f.dest_share}-${f.dest_base}-${f.cloud_folder}-${f.agent_id}-${f.name}`}
+                accountId={dest.id} storageName={dest.name} body={{ agent_id: Number(f.agent_id), access_id: accessId, share: f.dest_share, base: f.dest_base, folder: f.cloud_folder, job_name: f.name }}
+                blocked={!Number(f.agent_id) ? 'Escolha o agente do job primeiro.' : netAcc && !accessId ? 'Escolha o acesso primeiro.' : hasShare && !f.dest_share.trim() ? `Escolha o ${shareWord} primeiro.` : !f.cloud_folder && !f.name.trim() ? 'Dê um nome ao job (a pasta automática usa o nome dele) ou escolha a pasta.' : ''} />
+            )}
             <div>
               <span className="mb-1.5 block text-sm font-medium">Por quanto tempo guardar no storage</span>
               <div role="radiogroup" aria-label="Retenção no storage" className="space-y-2">
@@ -746,6 +751,28 @@ function ShareField({ type, accountId, agentId, accessId, value, onChange }: { t
             ))}
           </div>)}
       {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+    </div>
+  )
+}
+
+/** "Testar gravação": o agente do job grava, relê, renomeia e apaga um arquivo pequeno na pasta final do job, como num backup. */
+function WriteTest({ accountId, storageName, body, blocked }: { accountId: number; storageName: string; body: Record<string, unknown>; blocked: string }) {
+  const [res, setRes] = useState<{ detail: string; total?: number; free?: number } | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function run() {
+    setRes(null); setErr(''); setBusy(true)
+    try { setRes(await api<{ detail: string; total?: number; free?: number }>('POST', `/api/clouds/${accountId}/write-test`, body)) }
+    catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="ghost" onClick={run} disabled={busy || !!blocked}>{busy ? 'Testando…' : 'Testar gravação'}</Button>
+        <span className="text-xs text-muted">{blocked || `O agente do job grava, relê e apaga um arquivo pequeno na pasta do job em ${storageName} (as pastas que faltarem são criadas).`}</span>
+      </div>
+      {res && <div className="mt-2 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">Gravação aprovada: {res.detail}.{res.total ? ` Espaço livre: ${fmtBytes(res.free ?? 0)} de ${fmtBytes(res.total)}.` : ''}</div>}
+      {err && <div className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">Falhou: {err}</div>}
     </div>
   )
 }

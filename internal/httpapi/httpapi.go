@@ -175,6 +175,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/destinations/{id}/accesses/{aid}", s.authed(roleAdmin, s.updateAccess))
 	mux.HandleFunc("DELETE /api/destinations/{id}/accesses/{aid}", s.authed(roleAdmin, s.deleteAccess))
 	mux.HandleFunc("GET /api/clouds/{id}/shares", s.authed(roleOperator, s.destShares))
+	mux.HandleFunc("POST /api/clouds/{id}/write-test", s.authed(roleOperator, s.destWriteTest))
 	mux.HandleFunc("POST /api/runs/{id}/fetch", s.authed(roleOperator, s.fetchRun))
 	mux.HandleFunc("GET /api/runs/{id}/browse", s.authed(roleOperator, s.browseRun))
 	mux.HandleFunc("POST /api/runs/{id}/index", s.authed(roleOperator, s.indexRun))

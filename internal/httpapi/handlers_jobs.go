@@ -183,6 +183,11 @@ func nonNil(v []string) []string {
 
 func slugify(s string) string { return slug.Of(s) }
 
+// autoCloudFolder é a pasta automática de um job no storage: Coruja Backup/<agente>/<job>.
+func autoCloudFolder(agentName, jobName string) string {
+	return "Coruja Backup/" + agentName + "/" + slugify(jobName)
+}
+
 func cleanList(in []string, max, maxLen int, requireAbs bool) ([]string, string) {
 	out := make([]string, 0, len(in))
 	for _, v := range in {
@@ -408,7 +413,7 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 	}
 	if j.CloudAccountID != nil {
 		if j.CloudFolder == "" {
-			j.CloudFolder = "Coruja Backup/" + a.Name + "/" + slugify(j.Name)
+			j.CloudFolder = autoCloudFolder(a.Name, j.Name)
 		}
 		f, err := cloud.CleanFolder(j.CloudFolder)
 		if err != nil {

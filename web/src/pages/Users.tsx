@@ -26,8 +26,8 @@ export default function Users({ me }: { me: User }) {
         <Button onClick={() => setModal(true)}>+ Novo usuário</Button>
       </div>
       <ErrorBox message={err} />
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Usuário</th><th className="p-3">Perfil</th><th className="p-3">2FA</th><th className="p-3">Último acesso</th><th className="p-3" /></tr></thead>
           <tbody>
             {users.map((u) => (

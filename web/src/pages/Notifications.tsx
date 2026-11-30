@@ -170,15 +170,15 @@ function Rules({ rules, channels, jobs, act, reload }: { rules: Rule[]; channels
         {rules.length === 0 && channels.length > 0 && <Button variant="ghost" onClick={quickSetup}>✨ Criar regras recomendadas</Button>}
         <Button onClick={() => setEdit('new')} disabled={channels.length === 0} title={channels.length === 0 ? 'Crie um canal primeiro' : ''}>+ Nova regra</Button>
       </div>
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Regra</th><th className="p-3">Quando</th><th className="p-3">Enviar por</th><th className="p-3" /></tr></thead>
           <tbody>
             {rules.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-muted">Nenhuma regra. {channels.length === 0 ? 'Crie um canal e depois as regras.' : 'Use “Criar regras recomendadas” para começar.'}</td></tr>}
             {rules.map((r) => (
               <tr key={r.id} className="border-b border-border align-top last:border-0">
                 <td className="p-3"><b>{r.name}</b> {!r.enabled && <Badge tone="off">Pausada</Badge>}<div className="text-xs text-muted">{EVENT_LABEL[r.event]}</div></td>
-                <td className="p-3 text-muted">{describe(r)}</td>
+                <td data-card="full" className="p-3 text-muted">{describe(r)}</td>
                 <td className="p-3 text-muted">{r.channel_ids.map(chName).join(', ')}</td>
                 <td className="p-3 text-right whitespace-nowrap">
                   <Actions>
@@ -249,8 +249,8 @@ function History({ log }: { log: NotifLog[] }) {
   const tone = (s: string) => (s === 'sent' ? 'ok' : s === 'failed' ? 'danger' : 'warn') as 'ok' | 'danger' | 'warn'
   const label: Record<string, string> = { sent: 'Enviado', failed: 'Falhou', pending: 'Pendente' }
   return (
-    <Card className="overflow-x-auto p-0">
-      <table className="w-full text-sm">
+    <Card className="tabela-cards-caixa overflow-x-auto p-0">
+      <table className="tabela-cards w-full text-sm">
         <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Quando</th><th className="p-3">Regra / canal</th><th className="p-3">Assunto</th><th className="p-3">Estado</th></tr></thead>
         <tbody>
           {log.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-muted">Nenhum envio ainda.</td></tr>}
@@ -258,7 +258,7 @@ function History({ log }: { log: NotifLog[] }) {
             <tr key={n.id} className="border-b border-border align-top last:border-0">
               <td className="p-3 whitespace-nowrap text-muted">{fmtDate(n.sent_at ?? n.created_at)}</td>
               <td className="p-3">{n.rule_name || '—'}<div className="text-xs text-muted">{n.channel_name || '—'}</div></td>
-              <td className="p-3">{n.subject || <span className="text-muted">aguardando envio</span>}</td>
+              <td data-card="full" className="p-3">{n.subject || <span className="text-muted">aguardando envio</span>}</td>
               <td className="p-3"><Badge tone={tone(n.status)}>{label[n.status] ?? n.status}</Badge>{n.attempts > 1 && <span className="ml-1 text-xs text-muted">{n.attempts} tentativas</span>}{n.error && <div className="mt-1 max-w-xs text-xs text-danger">{n.error}</div>}</td>
             </tr>
           ))}

@@ -210,7 +210,7 @@ function Browser({ me, job, run, byArchive, onPick }: { me: User; job: Job; run:
         )}
         {list && (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="tabela-cards w-full text-sm">
               <thead className="border-b border-border text-left text-xs text-muted">
                 <tr>
                   <th className="w-8 py-2"><input type="checkbox" aria-label="Marcar tudo nesta pasta" checked={allHere && list.entries.length > 0} onChange={() => {
@@ -229,7 +229,7 @@ function Browser({ me, job, run, byArchive, onPick }: { me: User; job: Job; run:
                   const inherited = covered(p) && !picked.has(p)
                   return (
                     <tr key={e.name} className="border-b border-border last:border-0 hover:bg-bg">
-                      <td className="py-1.5"><input type="checkbox" aria-label={`Marcar ${e.name}`} checked={covered(p)} disabled={inherited} onChange={() => { kinds.set(p, e.dir); toggle(p) }} /></td>
+                      <td data-card="check" className="py-1.5"><input type="checkbox" aria-label={`Marcar ${e.name}`} checked={covered(p)} disabled={inherited} onChange={() => { kinds.set(p, e.dir); toggle(p) }} /></td>
                       <td className="py-1.5">
                         {e.dir
                           ? <button type="button" className="flex items-center gap-2 text-left hover:underline" onClick={() => setDir(p)}><FolderIcon /><span className="font-medium">{e.name}</span></button>
@@ -476,12 +476,12 @@ function DbRestore({ me, run }: { me: User; run: Run }) {
             <span><b className="block">Sobrescrever os originais</b><span className="text-xs text-muted">{me.role === 'admin' ? 'Apaga o banco e o recria como estava no backup. O que mudou depois é perdido.' : 'Só administradores sobrescrevem bancos.'}</span></span>
           </label>
         </div>
-        <table className="w-full">
+        <table className="tabela-cards w-full">
           <thead className="border-b border-border text-left text-xs text-muted"><tr><th className="w-8 py-2" /><th className="py-2">Banco no backup</th><th className="py-2 text-right">Tamanho</th><th className="px-3 py-2 text-right">Tabelas</th><th className="py-2">Restaurar como</th></tr></thead>
           <tbody>
             {dbs.map((f) => (
               <tr key={f.database} className="border-b border-border last:border-0">
-                <td className="py-2"><input type="checkbox" aria-label={`Restaurar ${f.database}`} checked={!!chosen[f.database!]} disabled={busy || done !== ''} onChange={(e) => setChosen({ ...chosen, [f.database!]: e.target.checked })} /></td>
+                <td data-card="check" className="py-2"><input type="checkbox" aria-label={`Restaurar ${f.database}`} checked={!!chosen[f.database!]} disabled={busy || done !== ''} onChange={(e) => setChosen({ ...chosen, [f.database!]: e.target.checked })} /></td>
                 <td className="py-2 font-mono">{f.database}</td>
                 <td className="py-2 text-right tabular-nums text-muted">{fmtBytes(f.bytes)}</td>
                 <td className="px-3 py-2 text-right tabular-nums text-muted">{f.tables}</td>

@@ -179,12 +179,12 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
 
         <div className="grid gap-4 xl:grid-cols-2">
           <ChartCard title="Execuções por dia" sub={`Pelo dia de início, no seu fuso horário · ${ov.history.length} dia${ov.history.length > 1 ? 's' : ''}`} legend={<Legend items={STATUS_SERIES.map((s) => ({ label: s.label, color: s.color }))} />}
-            table={<table className="w-full text-xs"><thead className="text-muted"><tr><th className="py-1 text-left">Dia</th>{STATUS_SERIES.map((s) => <th key={s.key} className="py-1 text-right">{s.label}</th>)}<th className="py-1 text-right">Total</th></tr></thead>
+            table={<table className="tabela-cards w-full text-xs"><thead className="text-muted"><tr><th className="py-1 text-left">Dia</th>{STATUS_SERIES.map((s) => <th key={s.key} className="py-1 text-right">{s.label}</th>)}<th className="py-1 text-right">Total</th></tr></thead>
               <tbody className="tabular-nums">{[...ov.history].reverse().map((d) => <tr key={d.date} className="border-t border-border"><td className="py-1">{d.date.split('-').reverse().join('/')}</td>{STATUS_SERIES.map((s) => <td key={s.key} className="py-1 text-right">{d[s.key]}</td>)}<td className="py-1 text-right font-medium">{finished(d)}</td></tr>)}</tbody></table>}>
             <StatusColumns days={ov.history} />
           </ChartCard>
           <ChartCard title="Volume gerado por dia" sub="Tamanho dos backups concluídos (compactados)"
-            table={<table className="w-full text-xs"><thead className="text-muted"><tr><th className="py-1 text-left">Dia</th><th className="py-1 text-right">Volume</th><th className="py-1 text-right">Concluídos</th></tr></thead>
+            table={<table className="tabela-cards w-full text-xs"><thead className="text-muted"><tr><th className="py-1 text-left">Dia</th><th className="py-1 text-right">Volume</th><th className="py-1 text-right">Concluídos</th></tr></thead>
               <tbody className="tabular-nums">{[...ov.history].reverse().map((d) => <tr key={d.date} className="border-t border-border"><td className="py-1">{d.date.split('-').reverse().join('/')}</td><td className="py-1 text-right">{d.bytes ? fmtBytes(d.bytes) : '0'}</td><td className="py-1 text-right">{d.ok + d.warning}</td></tr>)}</tbody></table>}>
             <VolumeArea days={ov.history} fmt={fmtBytes} />
           </ChartCard>
@@ -194,7 +194,7 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
           <Card className="min-w-0 overflow-x-auto p-0 xl:col-span-2">
             <div className="flex items-baseline justify-between px-5 pt-5"><h2 className="font-semibold">Saúde dos jobs</h2><span className="text-xs text-muted">sucesso no período ({label})</span></div>
             {jobs.length === 0 ? <p className="p-5 text-sm text-muted">Nenhum job cadastrado. Crie o primeiro em <a className="text-primary underline" href="#/jobs">Jobs</a>.</p> : (
-              <table className="mt-3 w-full text-sm">
+              <table className="tabela-cards mt-3 w-full text-sm">
                 <thead className="border-y border-border text-left text-xs text-muted"><tr><th className="px-5 py-2">Job</th><th className="px-3 py-2">Última</th><th className="px-3 py-2">Sucesso</th><th className="px-3 py-2 text-right">Tamanho</th><th className="px-3 py-2 text-right">Duração</th><th className="px-5 py-2">Storage</th></tr></thead>
                 <tbody>{jobs.map((j) => (
                   <tr key={j.id} className="border-b border-border last:border-0">

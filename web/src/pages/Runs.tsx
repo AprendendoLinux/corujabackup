@@ -62,8 +62,8 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
       </div>
       {runs.length >= limit && <p className="-mt-3 text-xs text-muted">Mostrando as {limit} execuções mais recentes{period ? ' do período' : ''}. Escolha um período menor para ver as mais antigas.</p>}
       <ErrorBox message={err} />
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
+      <Card className="tabela-cards-caixa overflow-x-auto p-0">
+        <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted">
             <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Storage</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
           </thead>
@@ -75,7 +75,7 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
                 <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
                 <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
                 <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}</td>
-                <td className="p-3"><StorageCell r={r} /></td>
+                <td data-card="full" className="p-3"><StorageCell r={r} /></td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
                 <td className="p-3 text-muted">{r.files || '—'}</td>
@@ -336,8 +336,8 @@ function StorageCell({ r }: { r: Run }) {
   if (r.cloud_status === 'none') return <span className="text-xs text-muted">{r.status === 'ok' || r.status === 'warning' ? 'só no agente' : '—'}</span>
   const name = r.dest_name || 'storage'
   return (
-    <div className="max-w-[12rem]">
-      <div className="truncate" title={name}>☁ {name}</div>
+    <div className="max-w-[12rem] max-sm:max-w-none">
+      <div className="truncate max-sm:whitespace-normal" title={name}>☁ {name}</div>
       {r.cloud_status === 'ok' ? <div className="text-xs text-muted">enviado e conferido</div> : <div className="text-xs text-danger">envio falhou</div>}
     </div>
   )

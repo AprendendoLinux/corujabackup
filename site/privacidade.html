@@ -97,10 +97,33 @@ footer.pe a{color:var(--muted)}footer.pe a:hover{color:var(--text)}
 .lb .x{position:absolute;top:14px;right:18px;z-index:1;color:var(--text);text-decoration:none;font-size:30px;line-height:1;padding:4px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--border)}
 @media (max-width:900px){.telas-destaque{grid-template-columns:1fr}.telas-destaque .cel{max-width:230px;justify-self:center}.telas-grade{grid-template-columns:1fr}}
 @media (max-width:900px){.hero .wrap{grid-template-columns:1fr}.coruja{width:min(240px,60vw);grid-row:1}.grade{grid-template-columns:1fr 1fr}.fluxo{grid-template-columns:1fr}.seta{transform:rotate(90deg);justify-self:center}.dois{grid-template-columns:1fr}}
-@media (max-width:600px){.grade{grid-template-columns:1fr}header.top nav{margin-left:0;width:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:8px}.hero{padding:44px 0}section{padding:52px 0}}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}</style></head><body>
-<div class="aviso"><b>Projeto em desenvolvimento.</b> O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</div>
+@media (max-width:600px){.grade{grid-template-columns:1fr}.hero{padding:44px 0}section{padding:52px 0}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}[id]{scroll-margin-top:84px}
+/* sem rolagem lateral: comandos e endereços longos quebram a linha; itens de grade podem encolher */
+pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible}
+code{overflow-wrap:anywhere}
+.card,.bloco,.grade>*,.dois>*,.fluxo>*{min-width:0}
+/* menu do celular: botão ☰ (caixa de seleção + rótulo, sem JavaScript) */
+.menu-chk{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.menu-btn{display:none;margin-left:auto;align-items:center;gap:8px;color:var(--text);border:1px solid var(--border);background:var(--surface2);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;cursor:pointer;user-select:none}
+.menu-btn svg{width:18px;height:18px}
+.menu-chk:focus-visible+.menu-btn{outline:2px solid var(--gold);outline-offset:2px}
+.aviso .curto{display:none}
+@media (max-width:960px){
+header.top .wrap{flex-wrap:wrap;gap:0 12px;min-height:60px;padding-top:10px;padding-bottom:10px}
+.menu-btn{display:inline-flex}
+header.top nav{display:none;order:3;width:100%;margin-left:0;flex-direction:column;flex-wrap:nowrap;gap:2px;padding:10px 0 4px;overflow:visible;font-size:15px}
+header.top nav a{padding:10px 12px}
+.menu-chk:checked~nav{display:flex}
+}
+@media (max-width:600px){
+.aviso{font-size:13px;padding:8px 14px;line-height:1.45}.aviso .longo{display:none}.aviso .curto{display:inline}
+.marca{font-size:17px}.marca img{width:34px;height:34px}
+.bloco pre{padding-right:16px;padding-top:48px}
+}</style></head><body>
+<div class="aviso"><b>Projeto em desenvolvimento.</b> <span class="longo">O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</span><span class="curto">Use em paralelo a um backup em que você já confia.</span></div>
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
+<input type="checkbox" id="menu-abre" class="menu-chk" aria-label="Abrir o menu"><label for="menu-abre" class="menu-btn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label>
 <nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
 <main class="doc"><div class="card"><h1>Política de privacidade</h1><p><i>Atualizada em 26/11/2026.</i></p>
 <h2>Quem trata os seus dados</h2>

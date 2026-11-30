@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não publicado] - Testar gravação no job
+## [0.0.40] - Testar gravação no job
 - **Testar gravação no passo Storage do job:** o botão **Testar gravação** faz o agente do job gravar, reler, renomear e apagar um arquivo pequeno **na pasta final do job** (acesso + compartilhamento + pasta base + pasta do job, inclusive a automática), como num backup, criando as pastas que faltarem. Mostra na hora se o acesso escolhido tem permissão de gravar ali (e o espaço livre, quando o storage informa). Vale para storages de rede e pasta local; operadores também podem usar.
 
 ## [0.0.39] - Storage de rede = equipamento, com vários acessos

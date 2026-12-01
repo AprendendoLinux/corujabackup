@@ -12,7 +12,7 @@ const PROVIDERS: { group: string; items: Prov[] }[] = [
     { id: 'gdrive', label: 'Google Drive', hint: 'Entre com a sua conta Google', state: 'ok' },
     { id: 'onedrive', label: 'OneDrive', hint: 'Microsoft pessoal ou corporativo', state: 'ok' },
     { id: 'dropbox', label: 'Dropbox', hint: 'Entre com a sua conta Dropbox', state: 'ok' },
-    { id: 's3', label: 'Amazon S3', hint: 'AWS, MinIO, Wasabi…', state: 'off' },
+    { id: 's3', label: 'Amazon S3', hint: 'AWS, Wasabi, B2, R2, MinIO…', state: 'ok' },
     { id: 'b2', label: 'Backblaze B2', hint: 'Armazenamento econômico', state: 'off' },
     { id: 'box', label: 'Box', hint: 'Armazenamento corporativo', state: 'off' },
     { id: 'mega', label: 'MEGA', hint: 'Armazenamento cifrado', state: 'off' },
@@ -26,6 +26,19 @@ const PROVIDERS: { group: string; items: Prov[] }[] = [
     { id: 'local', label: 'Pasta local', hint: 'Disco do agente, iSCSI ou USB', state: 'ok' },
   ] },
 ]
+type Filter = 'todos' | 'nuvem' | 'rede' | 'problema' | 'semuso'
+const FILTERS: [Filter, string][] = [['todos', 'Todos'], ['nuvem', 'Nuvens'], ['rede', 'Rede'], ['problema', 'Com problema'], ['semuso', 'Sem uso']]
+
+function Metric({ label, value, hint, tone, onClick }: { label: string; value: string; hint: string; tone?: 'ok' | 'danger'; onClick?: () => void }) {
+  const cls = `rounded-xl border border-border bg-surface px-4 py-3 text-left ${onClick ? 'transition hover:border-primary' : ''}`
+  const body = (<>
+    <div className="text-xs text-muted">{label}</div>
+    <div className={`text-xl font-semibold tabular-nums ${tone === 'danger' ? 'text-danger' : tone === 'ok' ? 'text-ok' : ''}`}>{value}</div>
+    <div className="truncate text-xs text-muted">{hint}</div>
+  </>)
+  return onClick ? <button type="button" className={cls} onClick={onClick}>{body}</button> : <div className={cls}>{body}</div>
+}
+
 type Defs = { gdrive?: boolean; gdrive_web?: boolean; onedrive_web?: boolean; dropbox_web?: boolean; broker?: string }
 const PROV_BY_ID = Object.fromEntries(PROVIDERS.flatMap((g) => g.items).map((p) => [p.id, p]))
 
@@ -121,86 +134,163 @@ export default function Clouds({ me }: { me: User }) {
     try { const r = await api<{ device: DeviceInfo }>('POST', `/api/clouds/${a.id}/reauthorize`); setWizard({ id: a.id, device: r.device, name: a.name }) } catch (x) { setErr((x as ApiError).message) }
   }
 
+  const [q, setQ] = useState('')
+  const [filter, setFilter] = useState<Filter>('todos')
+  const [open, setOpen] = useState<Record<number, boolean>>({})
+  const isCloud = (a: CloudAccount) => !NET_TYPES.includes(a.type) || a.type === 's3'
+  const problem = (a: CloudAccount) => a.status !== 'connected' || !!a.last_error
+  const term = q.trim().toLowerCase()
+  const shown = accounts.filter((a) => {
+    if (term && !`${a.name} ${CLOUD_LABEL[a.type]} ${a.account_label} ${(a.accesses ?? []).map((x) => x.label).join(' ')}`.toLowerCase().includes(term)) return false
+    return filter === 'todos' || (filter === 'nuvem' && isCloud(a)) || (filter === 'rede' && !isCloud(a)) || (filter === 'problema' && problem(a)) || (filter === 'semuso' && a.jobs === 0)
+  })
+  // com problema primeiro; depois em uso; depois pelo nome
+  const order = (l: CloudAccount[]) => [...l].sort((a, b) => Number(problem(b)) - Number(problem(a)) || Number(b.jobs > 0) - Number(a.jobs > 0) || a.name.localeCompare(b.name, 'pt-BR'))
+  const groups: [string, CloudAccount[]][] = [['Nuvens', order(shown.filter(isCloud))], ['Servidores e rede', order(shown.filter((a) => !isCloud(a)))]]
+  const used = accounts.reduce((n, a) => n + (a.quota_used || 0), 0)
+  const total = accounts.reduce((n, a) => n + (a.quota_total || 0), 0)
+  const nProblem = accounts.filter(problem).length
+  const nJobs = accounts.reduce((n, a) => n + a.jobs, 0)
+  const counts: Record<Filter, number> = { todos: accounts.length, nuvem: accounts.filter(isCloud).length, rede: accounts.filter((a) => !isCloud(a)).length, problema: nProblem, semuso: accounts.filter((a) => a.jobs === 0).length }
+
+  const statusBadge = (a: CloudAccount) => a.status === 'connected' ? (a.last_error ? <Badge tone="danger">Erro</Badge> : <Badge tone="ok">Conectado</Badge>) : a.status === 'error' ? <Badge tone="danger">Erro</Badge> : <Badge tone="warn">Aguardando</Badge>
+
+  function rowActions(a: CloudAccount) {
+    return (
+      <Actions>
+        {me.role !== 'viewer' && a.status !== 'pending' && !NET_TYPES.includes(a.type) && <IconButton icon="testar" label={`Testar a conexão de ${a.name}`} onClick={() => test(a)} />}
+        {isAdmin && a.type === 'local' && <IconButton icon="testar" label={`Testar ${a.name}`} onClick={() => setTesting({ account: a })} />}
+        {isAdmin && !NET_TYPES.includes(a.type) && <IconButton icon="reautorizar" label={`Reautorizar ${a.name}`} onClick={() => reauth(a)} />}
+        {isAdmin && <IconButton icon="excluir" tone="danger" label={`Excluir ${a.name}`} onClick={async () => await confirmar({ title: `Excluir o storage "${a.name}"?`, message: a.jobs > 0 ? `${a.jobs} job(s) usam este storage e vão precisar de outro. Os arquivos já enviados não são apagados.` : 'Os arquivos já enviados não são apagados.', danger: true }) && act(() => api('DELETE', `/api/clouds/${a.id}`))} />}
+      </Actions>
+    )
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
+        <div className="min-w-0 max-w-4xl">
           <h1 className="text-2xl font-semibold">Storages</h1>
-          <p className="text-sm text-muted">Onde os backups são guardados. Nas nuvens, as credenciais ficam só no Server; nos storages de rede, quem acessa é o agente. Cada storage de rede é um equipamento, com um ou mais acessos; o compartilhamento é escolhido em cada job.</p>
+          <p className="text-sm text-muted">Onde os backups são guardados. Nas nuvens, as credenciais ficam só no Server; nos storages de rede e no S3, quem acessa é o agente, com os acessos cadastrados aqui.</p>
         </div>
-        {isAdmin && <Button onClick={() => setWizard({})}>+ Novo storage</Button>}
+        {isAdmin && <Button className="shrink-0" onClick={() => setWizard({})}>+ Novo storage</Button>}
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {accounts.length === 0 && <Card className="md:col-span-2"><p className="text-center text-muted">Nenhum storage ainda. Clique em “Novo storage”.</p></Card>}
-        {accounts.map((a) => {
-          const pct = a.quota_total ? Math.min(100, Math.round((a.quota_used / a.quota_total) * 100)) : 0
-          return (
-            <Card key={a.id} className="min-w-0">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-3">
-                  <ProviderIcon id={a.type} size={36} />
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold">{a.name}</div>
-                    <div className="truncate text-sm text-muted">{CLOUD_LABEL[a.type]}{a.account_label && ` · ${a.account_label}`}</div>
-                  </div>
-                </div>
-                {a.status === 'connected' ? <Badge tone="ok">Conectada</Badge> : a.status === 'error' ? <Badge tone="danger">Erro</Badge> : <Badge tone="warn">Aguardando autorização</Badge>}
-              </div>
-              {a.last_error && <p className="mt-2 text-sm text-danger">{a.last_error}</p>}
-              {a.quota_total > 0 && (
-                <div className="mt-3">
-                  <div className="h-2 overflow-hidden rounded-full bg-border"><div className={`h-full ${pct > 90 ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${pct}%` }} /></div>
-                  <div className="mt-1 text-xs text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} usados ({pct}%) · verificado {fmtDate(a.quota_checked_at)}</div>
-                </div>
-              )}
-              {ACCESS_TYPES.includes(a.type) && (
-                <div className="mt-3 rounded-lg border border-border">
-                  <div className="flex items-center justify-between border-b border-border px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-                    <span>Acessos</span>
-                    {isAdmin && <button type="button" className="text-xs font-medium normal-case tracking-normal text-primary hover:underline" onClick={() => setAccessEdit({ account: a })}>+ Acesso</button>}
-                  </div>
-                  {(a.accesses ?? []).length === 0 && <p className="px-3 py-2 text-sm text-muted">Nenhum acesso.</p>}
-                  <ul className="divide-y divide-border">
-                    {(a.accesses ?? []).map((x) => (
-                      <li key={x.id} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
-                        <div className="min-w-0 flex-1 truncate" title={`${x.label} · ${x.summary} · ${x.jobs} job(s)`}>
-                          <span className="font-medium">{x.label}</span>
-                          <span className="text-muted"> · {x.summary || '—'} · {x.jobs} job(s)</span>
+      {accounts.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Metric label="Storages" value={String(accounts.length)} hint={`${accounts.filter((a) => a.jobs > 0).length} em uso`} />
+          <Metric label="Com problema" value={String(nProblem)} hint={nProblem ? 'precisam de atenção' : 'todos funcionando'} tone={nProblem ? 'danger' : 'ok'} onClick={nProblem ? () => setFilter('problema') : undefined} />
+          <Metric label="Espaço nas nuvens" value={total ? fmtBytes(used) : '—'} hint={total ? `de ${fmtBytes(total)} (${Math.round((used / total) * 100)}%)` : 'sem cota informada'} />
+          <Metric label="Jobs gravando" value={String(nJobs)} hint="somando todos os storages" />
+        </div>
+      )}
+
+      {accounts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1 basis-56"><Input aria-label="Buscar storage" placeholder="Buscar por nome, conta, endereço ou acesso…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          <div role="tablist" aria-label="Filtrar storages" className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">
+            {FILTERS.map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} disabled={k !== 'todos' && counts[k] === 0}
+                className={`rounded-lg px-2.5 py-1 text-sm transition disabled:opacity-40 ${filter === k ? 'bg-primary text-white' : 'text-muted hover:bg-bg hover:text-text'}`}>
+                {l} <span className={filter === k ? 'opacity-80' : 'text-xs'}>{counts[k]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {accounts.length === 0 && <Card><p className="text-center text-muted">Nenhum storage ainda. Clique em “Novo storage”.</p></Card>}
+      {accounts.length > 0 && shown.length === 0 && <Card><p className="text-center text-muted">Nenhum storage com esse filtro{term ? ` e “${q.trim()}”` : ''}.</p></Card>}
+
+      {groups.filter(([, l]) => l.length > 0).map(([title, list]) => (
+        <section key={title} aria-label={title} className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">{title} <span className="font-normal">· {list.length}</span></h2>
+          <Card className="tabela-cards-caixa overflow-x-auto p-0">
+            <table className="tabela-cards w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted">
+                  <th className="px-4 py-2.5 font-medium">Storage</th>
+                  <th className="px-3 py-2.5 font-medium">{title === 'Nuvens' ? 'Espaço e acessos' : 'Acessos'}</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Jobs</th>
+                  <th className="px-3 py-2.5 font-medium">Situação</th>
+                  <th className="px-3 py-2.5" data-label=""><span className="sr-only">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((a) => {
+                  const pct = a.quota_total ? Math.min(100, Math.round((a.quota_used / a.quota_total) * 100)) : 0
+                  const accs = a.accesses ?? []
+                  const hasAcc = ACCESS_TYPES.includes(a.type)
+                  const isOpen = !!open[a.id]
+                  return [
+                    <tr key={a.id} className={`border-b border-border last:border-0 ${problem(a) ? 'bg-danger/5' : ''}`}>
+                      <td className="px-4 py-2.5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="shrink-0"><ProviderIcon id={a.type} size={28} /></span>
+                          <div className="min-w-0">
+                            <div className="flex min-w-0 items-center gap-2"><span className="truncate font-semibold">{a.name}</span><span className="sm:hidden">{statusBadge(a)}</span></div>
+                            <div className="truncate text-xs text-muted" title={`${CLOUD_LABEL[a.type]}${a.account_label ? ` · ${a.account_label}` : ''}`}>{CLOUD_LABEL[a.type]}{a.account_label && ` · ${a.account_label}`}</div>
+                            {a.last_error && <div className="mt-0.5 line-clamp-2 text-xs text-danger" title={a.last_error}>{a.last_error}</div>}
+                          </div>
                         </div>
-                        {isAdmin && (
-                          <Actions>
-                            <IconButton icon="testar" label={`Testar o acesso ${x.label}`} onClick={() => setTesting({ account: a, access: x })} />
-                            <IconButton icon="editar" label={`Editar o acesso ${x.label}`} onClick={() => setAccessEdit({ account: a, access: x })} />
-                            <IconButton icon="excluir" tone="danger" label={`Excluir o acesso ${x.label}`} onClick={async () => await confirmar({ title: `Excluir o acesso "${x.label}"?`, message: `Ele deixa de existir em ${a.name}. Jobs que o usam precisam trocar de acesso antes.`, danger: true }) && act(() => api('DELETE', `/api/destinations/${a.id}/accesses/${x.id}`), 'Acesso excluído.')} />
-                          </Actions>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="text-muted">{a.jobs} job(s) usando</span>
-                <Actions>
-                  {me.role !== 'viewer' && a.status !== 'pending' && !NET_TYPES.includes(a.type) && <IconButton icon="testar" label="Testar conexão" onClick={() => test(a)} />}
-                  {isAdmin && a.type === 'local' && <IconButton icon="testar" label="Testar conexão" onClick={() => setTesting({ account: a })} />}
-                  {isAdmin && !NET_TYPES.includes(a.type) && <IconButton icon="reautorizar" label="Reautorizar" onClick={() => reauth(a)} />}
-                  {isAdmin && <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o storage "${a.name}"?`, message: 'Os arquivos já enviados não são apagados.', danger: true }) && act(() => api('DELETE', `/api/clouds/${a.id}`))} />}
-                </Actions>
-              </div>
-            </Card>
-          )
-        })}
-      </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {hasAcc ? (
+                          <button type="button" className="flex w-full min-w-0 max-w-[22rem] items-center gap-1 text-left text-sm text-primary hover:underline" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [a.id]: !isOpen })}
+                            title={accs.map((x) => `${x.label} · ${x.summary}`).join('\n')}>
+                            <span className="min-w-0 truncate">{accs.length === 1 ? <>{accs[0].label} <span className="text-muted">· {accs[0].summary}</span></> : `${accs.length} acessos`}</span>
+                            <span aria-hidden className="shrink-0">{isOpen ? '▾' : '▸'}</span>
+                          </button>
+                        ) : a.quota_total > 0 ? (
+                          <div className="min-w-[10rem]" title={`verificado ${fmtDate(a.quota_checked_at)}`}>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-border"><div className={`h-full ${pct > 90 ? 'bg-danger' : pct > 75 ? 'bg-accent' : 'bg-primary'}`} style={{ width: `${Math.max(pct, 1)}%` }} /></div>
+                            <div className="mt-1 text-xs text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} · {pct}%</div>
+                          </div>
+                        ) : <span className="text-xs text-muted">{a.type === 's3' ? 'sem limite' : '—'}</span>}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{a.jobs > 0 ? <b>{a.jobs}</b> : <span className="text-muted">0</span>}</td>
+                      <td className="px-3 py-2.5" data-card="hide">{statusBadge(a)}</td>
+                      <td className="px-3 py-2.5">{rowActions(a)}</td>
+                    </tr>,
+                    hasAcc && isOpen && (
+                      <tr key={`${a.id}-acessos`} className="border-b border-border bg-bg/60 last:border-0">
+                        <td colSpan={5} className="px-4 py-2">
+                          <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+                            {accs.length === 0 && <li className="px-3 py-2 text-sm text-muted">Nenhum acesso.</li>}
+                            {accs.map((x) => (
+                              <li key={x.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-sm">
+                                <div className="min-w-0 flex-1 truncate" title={`${x.label} · ${x.summary} · ${x.jobs} job(s)`}>
+                                  <span className="font-medium">{x.label}</span><span className="text-muted"> · {x.summary || '—'} · {x.jobs} job(s)</span>
+                                </div>
+                                {isAdmin && (
+                                  <Actions>
+                                    <IconButton icon="testar" label={`Testar o acesso ${x.label}`} onClick={() => setTesting({ account: a, access: x })} />
+                                    <IconButton icon="editar" label={`Editar o acesso ${x.label}`} onClick={() => setAccessEdit({ account: a, access: x })} />
+                                    <IconButton icon="excluir" tone="danger" label={`Excluir o acesso ${x.label}`} onClick={async () => await confirmar({ title: `Excluir o acesso "${x.label}"?`, message: `Ele deixa de existir em ${a.name}. Jobs que o usam precisam trocar de acesso antes.`, danger: true }) && act(() => api('DELETE', `/api/destinations/${a.id}/accesses/${x.id}`), 'Acesso excluído.')} />
+                                  </Actions>
+                                )}
+                              </li>
+                            ))}
+                            {isAdmin && <li className="px-3 py-1.5"><button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => setAccessEdit({ account: a })}>+ Novo acesso</button></li>}
+                          </ul>
+                        </td>
+                      </tr>
+                    ),
+                  ]
+                })}
+              </tbody>
+            </table>
+          </Card>
+        </section>
+      ))}
 
       {testing && <Modal title={`Testar "${testing.account.name}"${testing.access ? ` · ${testing.access.label}` : ''}`} onClose={() => setTesting(null)}><TestDestination account={testing.account} access={testing.access} /></Modal>}
       {accessEdit && <Modal title={accessEdit.access ? `Editar o acesso "${accessEdit.access.label}"` : `Novo acesso em "${accessEdit.account.name}"`} onClose={() => setAccessEdit(null)}>
         <AccessForm account={accessEdit.account} access={accessEdit.access} onSaved={() => { setAccessEdit(null); setInfo('Acesso salvo.'); load() }} />
       </Modal>}
-      {wizard && <Modal wide={!wizard.type && !wizard.device} title={wizard.device ? 'Autorizar o acesso' : wizard.type ? `Conectar ${PROV_BY_ID[wizard.type]?.label ?? 'storage'}` : 'Novo storage'} onClose={() => { setWizard(null); load() }}>
+      {wizard && <Modal wide={(!wizard.type && !wizard.device) || wizard.type === 's3'} title={wizard.device ? 'Autorizar o acesso' : wizard.type ? `Conectar ${PROV_BY_ID[wizard.type]?.label ?? 'storage'}` : 'Novo storage'} onClose={() => { setWizard(null); load() }}>
         {wizard.device && wizard.id
           ? <Authorize id={wizard.id} name={wizard.name ?? ''} device={wizard.device} onDone={() => { setWizard(null); setInfo('Conta conectada com sucesso.'); load() }} />
           : !wizard.type ? <ProviderGrid onPick={(type) => setWizard({ type })} />

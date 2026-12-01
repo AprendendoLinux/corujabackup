@@ -408,7 +408,7 @@ func (s *Server) destWriteTest(w http.ResponseWriter, r *http.Request, _ *ctxUse
 	}
 	if err := cfg.Normalize(); err != nil { // valida compartilhamento e pasta base antes de juntar a pasta do job
 		if netdest.HasLocation(cfg.Type) && strings.TrimSpace(in.Share) == "" {
-			writeErr(w, 400, "escolha o compartilhamento (ou a exportação NFS) antes de testar")
+			writeErr(w, 400, "escolha o compartilhamento, a exportação NFS ou o bucket antes de testar")
 			return
 		}
 		writeErr(w, 400, err.Error())
@@ -489,6 +489,9 @@ func versionAtLeast(v string, want [3]int) bool {
 func destAgentCheck(cfg *netdest.Config, a *store.Agent) string {
 	if cfg == nil || a == nil {
 		return ""
+	}
+	if cfg.Type == netdest.TypeS3 && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, [3]int{0, 0, 45}) {
+		return "o agente " + a.Name + " (versão " + a.AgentVersion + ") não suporta storages S3: atualize-o para a versão 0.0.45 ou mais nova"
 	}
 	newer := cfg.Type == netdest.TypeNFS || (cfg.Type == netdest.TypeLocal && cfg.Path != "")
 	if newer && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, [3]int{0, 0, 19}) {

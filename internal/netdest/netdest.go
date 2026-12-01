@@ -43,7 +43,7 @@ const (
 
 // Is informa se o tipo é um destino direto do agente.
 func Is(typ string) bool {
-	return typ == TypeSFTP || typ == TypeFTP || typ == TypeSMB || typ == TypeLocal || typ == TypeNFS
+	return typ == TypeSFTP || typ == TypeFTP || typ == TypeSMB || typ == TypeLocal || typ == TypeNFS || typ == TypeS3
 }
 
 // Config descreve um destino. Viaja para o agente pelo canal TLS e fica cifrada no Server.
@@ -65,6 +65,11 @@ type Config struct {
 	GID        *int   `json:"gid,omitempty"`         // NFS: grupo
 	Path       string `json:"path,omitempty"`        // pasta local: caminho absoluto na máquina do agente
 	Verify     string `json:"verify,omitempty"`
+	// S3 e compatíveis: Host vazio = AWS (endereço montado pela região); User/Password = Access Key ID e Secret
+	Bucket       string `json:"bucket,omitempty"`
+	Region       string `json:"region,omitempty"`
+	PathStyle    bool   `json:"path_style,omitempty"`    // endereço /bucket/chave (MinIO e outros compatíveis)
+	StorageClass string `json:"storage_class,omitempty"` // STANDARD (padrão), STANDARD_IA, INTELLIGENT_TIERING...
 }
 
 var (
@@ -146,6 +151,9 @@ func (c *Config) normalize(needLoc bool) error {
 		bp = "/" + bp // no SFTP, caminho começado por "/" é absoluto no servidor
 	}
 	c.BasePath = bp
+	if c.Type == TypeS3 {
+		return c.normalizeS3(needLoc)
+	}
 	if c.Verify == "" {
 		c.Verify = VerifyFull
 	}
@@ -244,6 +252,8 @@ func (c Config) Label() string {
 		return c.Host + ":" + c.Export
 	case TypeSMB:
 		return fmt.Sprintf(`//%s/%s (%s)`, c.Host, c.Share, c.User)
+	case TypeS3:
+		return c.s3Label()
 	}
 	return fmt.Sprintf("%s@%s:%d", c.User, c.Host, c.Port)
 }
@@ -295,6 +305,8 @@ func Dial(ctx context.Context, c Config, env Env) (conn Conn, seen string, err e
 		conn, err = openLocal(c, env)
 	case TypeNFS:
 		conn, err = dialNFS(ctx, c)
+	case TypeS3:
+		conn, err = dialS3(ctx, c)
 	}
 	return conn, "", err
 }
@@ -468,6 +480,10 @@ func (u *Upload) Finish(j Job, check func(io.Reader) error) (Result, error) {
 		return res, fmt.Errorf("o destino guardou %d bytes, esperado %d (arquivo descartado)", size, u.n)
 	}
 	res.VerifiedBy = VerifySize
+	if pv, ok := t.conn.(interface{ verifiesParts() bool }); ok && t.c.Verify == VerifyParts && pv.verifiesParts() {
+		// o serviço conferiu o SHA-256 de cada parte ao receber: o conteúdo é o do arquivo local
+		res.Hash, res.VerifiedBy = j.SHA256, s3VerifiedBy
+	}
 	if t.c.Verify == VerifyFull {
 		sum, err := rereadRemote(t.ctx, t.conn, t.folder, u.part, check)
 		if err != nil {

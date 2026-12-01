@@ -75,14 +75,14 @@ export const ENGINE_LABEL: Record<string, string> = { mysql: 'MySQL', mariadb: '
 export const ENGINE_PORT: Record<string, number> = { mysql: 3306, mariadb: 3306, postgres: 5432, mongodb: 27017 }
 
 export type CloudAccount = {
-  id: number; name: string; type: 'onedrive' | 'gdrive' | 'dropbox' | 'sftp' | 'ftp' | 'smb' | 'nfs' | 'local'; popup?: boolean; status: 'pending' | 'connected' | 'error'; account_label: string
+  id: number; name: string; type: 'onedrive' | 'gdrive' | 'dropbox' | 'sftp' | 'ftp' | 'smb' | 'nfs' | 'local' | 's3'; popup?: boolean; status: 'pending' | 'connected' | 'error'; account_label: string
   quota_total: number; quota_used: number; quota_checked_at: string | null; last_error: string; created_at: string; jobs: number
   accesses?: DestAccess[] // storages de rede: os acessos (credenciais) ao equipamento
 }
 /** Acesso a um storage de rede: as credenciais de um usuário do equipamento (sem segredos). */
 export type DestAccess = { id: number; cloud_account_id: number; label: string; summary: string; jobs: number }
 export type DeviceInfo = { user_code: string; verification_uri: string; expires_at: string; interval: number }
-export const CLOUD_LABEL = { onedrive: 'OneDrive', gdrive: 'Google Drive', dropbox: 'Dropbox', sftp: 'SFTP', ftp: 'FTP', smb: 'Pasta de rede (SMB)', nfs: 'NFS', local: 'Pasta local' } as const
+export const CLOUD_LABEL = { onedrive: 'OneDrive', gdrive: 'Google Drive', dropbox: 'Dropbox', sftp: 'SFTP', ftp: 'FTP', smb: 'Pasta de rede (SMB)', nfs: 'NFS', local: 'Pasta local', s3: 'Amazon S3 / compatível' } as const
 export const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando para a nuvem', verifying: 'Conferindo' }
 
 export { describeSched as describeCron } from './Schedule'

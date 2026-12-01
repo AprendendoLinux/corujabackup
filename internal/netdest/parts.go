@@ -35,7 +35,7 @@ type Location struct {
 }
 
 // HasLocation diz se o tipo grava num compartilhamento (SMB) ou exportação (NFS) escolhido no job.
-func HasLocation(typ string) bool { return typ == TypeSMB || typ == TypeNFS }
+func HasLocation(typ string) bool { return typ == TypeSMB || typ == TypeNFS || typ == TypeS3 }
 
 // UsesAccesses diz se o tipo tem acessos (credenciais separadas do equipamento). A pasta local não tem.
 func UsesAccesses(typ string) bool { return Is(typ) && typ != TypeLocal }
@@ -53,8 +53,10 @@ func (c Config) Split() (equip Config, acc Access, loc Location) {
 			loc.Share = c.Share
 		case TypeNFS:
 			loc.Share = c.Export
+		case TypeS3:
+			loc.Share = c.Bucket
 		}
-		equip.Share, equip.Export = "", ""
+		equip.Share, equip.Export, equip.Bucket = "", "", ""
 	}
 	return equip, acc, loc
 }
@@ -72,6 +74,8 @@ func Join(equip Config, acc Access, loc Location) Config {
 		c.Share = loc.Share
 	case TypeNFS:
 		c.Export = loc.Share
+	case TypeS3:
+		c.Bucket = loc.Share
 	}
 	return c
 }
@@ -88,6 +92,11 @@ func (c Config) EquipmentLabel() string {
 			return fmt.Sprintf("%s (NFS, porta %d)", c.Host, c.Port)
 		}
 		return c.Host + " (NFS)"
+	case TypeS3:
+		if c.Host == "" {
+			return "Amazon S3 (AWS)"
+		}
+		return c.Host + " (S3)"
 	}
 	return c.Host + ":" + strconv.Itoa(c.Port)
 }
@@ -105,6 +114,9 @@ func (a Access) Summary(typ string) string {
 		return fmt.Sprintf("UID %d, GID %d", uid, gid)
 	}
 	u := a.User
+	if typ == TypeS3 && len(u) > 8 { // a chave não é segredo, mas não precisa aparecer inteira
+		return u[:4] + "…" + u[len(u)-4:]
+	}
 	if typ == TypeSMB && a.Domain != "" {
 		u = a.Domain + `\` + u
 	}
@@ -150,6 +162,8 @@ func TestAccess(ctx context.Context, c Config, env Env) (AccessResult, error) {
 		out.Shares = slices.Compact(ex)
 		out.Detail = fmt.Sprintf("servidor respondeu; %d exportação(ões)", len(out.Shares))
 		return out, nil
+	case TypeS3:
+		return testS3Access(ctx, c)
 	case TypeSFTP, TypeFTP:
 		c.BasePath = ""
 		conn, seen, err := Dial(ctx, c, env)

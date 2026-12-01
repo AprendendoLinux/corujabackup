@@ -86,6 +86,12 @@ func TestS3MensagensDeErro(t *testing.T) {
 			t.Errorf("%s: %s", code, m)
 		}
 	}
+	if m := (&s3Error{Status: 403, Code: "AccessDenied", Op: s3Op("PUT", "a/b", nil, "demo")}).Error(); !strings.Contains(m, "s3:PutObject") || !strings.Contains(m, "demo") {
+		t.Errorf("acesso negado com a operação: %s", m)
+	}
+	if m := (&s3Error{Status: 403, Code: "AccessDenied", Op: s3Op("GET", "", nil, "demo")}).Error(); !strings.Contains(m, "s3:ListBucket") {
+		t.Errorf("listar: %s", m)
+	}
 	if m := (&s3Error{Status: 400, Code: "AuthorizationHeaderMalformed", Region: "us-east-1"}).Error(); !strings.Contains(m, "us-east-1") {
 		t.Errorf("região: %s", m)
 	}

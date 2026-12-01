@@ -307,6 +307,7 @@ func (s *s3Conn) sign(req *http.Request, payloadHash string) {
 
 // s3Error é a resposta de erro do serviço.
 type s3Error struct {
+	Op      string // o que estava sendo feito, com a permissão do IAM (para a mensagem de acesso negado)
 	Status  int
 	Code    string `xml:"Code"`
 	Message string `xml:"Message"`
@@ -331,6 +332,9 @@ func s3Explain(e *s3Error) string {
 	case "SignatureDoesNotMatch":
 		return "o Secret Access Key não confere com o Access Key ID (confira o segredo)"
 	case "AccessDenied":
+		if e.Op != "" {
+			return "acesso negado pelo S3: a chave não tem permissão para " + e.Op + " (confira a política do usuário IAM: ela precisa estar anexada ao usuário da chave e citar este bucket)"
+		}
 		return "acesso negado pelo S3: a chave não tem permissão para esta operação neste bucket (confira a política do usuário IAM)"
 	case "NoSuchBucket":
 		return "o bucket não existe (confira o nome e a região)"
@@ -407,7 +411,7 @@ func (s *s3Conn) do(ctx context.Context, method, key string, q url.Values, hdr h
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		e := &s3Error{Status: resp.StatusCode}
+		e := &s3Error{Status: resp.StatusCode, Op: s3Op(method, key, q, s.c.Bucket)}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = xml.Unmarshal(data, e)
 		if e.Region == "" {
@@ -1026,4 +1030,22 @@ func s3Buckets(ctx context.Context, c Config) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// s3Op descreve a operação e a permissão do IAM que ela exige.
+func s3Op(method, key string, q url.Values, bucket string) string {
+	b := "o bucket " + bucket
+	switch {
+	case bucket == "":
+		return "listar os buckets da conta (s3:ListAllMyBuckets)"
+	case method == http.MethodGet && key == "":
+		return "listar " + b + " (s3:ListBucket)"
+	case method == http.MethodGet || method == http.MethodHead:
+		return "ler arquivos em " + b + " (s3:GetObject)"
+	case method == http.MethodDelete && q.Has("uploadId"):
+		return "cancelar envios em partes em " + b + " (s3:AbortMultipartUpload)"
+	case method == http.MethodDelete:
+		return "apagar arquivos em " + b + " (s3:DeleteObject; a retenção precisa disso)"
+	}
+	return "gravar em " + b + " (s3:PutObject)"
 }

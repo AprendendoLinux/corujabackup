@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não publicado] - Login federado (OAuth / OpenID Connect)
+## [0.0.44] - Login federado (OAuth / OpenID Connect)
 - **Login pelo serviço de login da empresa:** aba nova **Usuários › OAuth / OpenID Connect**, com modelos para **AD FS** (Windows Server), **Microsoft Entra ID**, **Google**, **Keycloak** e **Outro** (preencher à mão). Cada provedor ligado ganha um botão **Entrar com…** na tela de login; a senha é digitada no site do provedor, nunca no Coruja. Os campos vêm preenchidos com o que cada provedor costuma usar (servidor do AD FS, ID do locatário do Entra ID, endereço e realm do Keycloak), com o passo a passo do que cadastrar no provedor e o **endereço de retorno** pronto para copiar.
 - **Testar conexão** confere a configuração do provedor, as chaves de assinatura e o ID e o segredo do cliente. **Testar login** faz um login de verdade e mostra o que o provedor mandou (login, nome, e-mail e **grupos**) e o perfil que a conta receberia, com botões para dar acesso direto ao grupo, ao usuário ou ao domínio.
 - **Permissões** por grupo, usuário ou domínio do e-mail (Administrador, Operador ou Somente leitura; vale o maior). Opção de aceitar só e-mails de certos domínios. Os usuários são criados no primeiro login, marcados **SSO** na lista; perfil, nome e e-mail vêm do provedor. O 2FA do Coruja continua valendo para quem o ativou.

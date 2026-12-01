@@ -17,6 +17,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/agentsrv"
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
+	"github.com/AprendendoLinux/corujabackup/internal/federation"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/ratelimit"
@@ -75,8 +76,9 @@ type Server struct {
 	Agents      AgentHub
 	Clouds      CloudAdmin
 	Box         *secrets.Box
-	Dir         Directory // acesso ao Active Directory (nil = LDAP de verdade)
-	Msg         Messenger // envio imediato de e-mail/Telegram (nil = de verdade)
+	Dir         Directory          // acesso ao Active Directory (nil = LDAP de verdade)
+	Msg         Messenger          // envio imediato de e-mail/Telegram (nil = de verdade)
+	FedClient   *federation.Client // login federado (nil = cliente padrão)
 	Notifier    NotifyAdmin
 	Started     time.Time
 	Web         http.Handler
@@ -86,6 +88,7 @@ type Server struct {
 
 	LoginLimiter *ratelimit.Limiter
 	pol          policyCache
+	fed          fedState
 	sseTotal     atomic.Int32
 	sseUser      sync.Map
 	now          func() time.Time
@@ -118,6 +121,19 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/login/2fa", s.login2FA)
 	mux.HandleFunc("POST /api/login/2fa/resend", s.resend2FA)
+	mux.HandleFunc("GET /api/login/providers", s.loginProviders)
+	mux.HandleFunc("GET /auth/oidc/{id}/start", s.fedStart)
+	mux.HandleFunc("GET "+fedCallbackPath, s.fedCallback)
+	mux.HandleFunc("GET /api/fed", s.authed(roleAdmin, s.getFed))
+	mux.HandleFunc("POST /api/fed/providers", s.authed(roleAdmin, s.saveFed))
+	mux.HandleFunc("PUT /api/fed/providers/{id}", s.authed(roleAdmin, s.saveFed))
+	mux.HandleFunc("DELETE /api/fed/providers/{id}", s.authed(roleAdmin, s.deleteFed))
+	mux.HandleFunc("POST /api/fed/test", s.authed(roleAdmin, s.testFed))
+	mux.HandleFunc("GET /api/fed/test-result/{token}", s.authed(roleAdmin, s.fedTestResult))
+	mux.HandleFunc("GET /api/fed/providers/{id}/mappings", s.authed(roleAdmin, s.listFedMappings))
+	mux.HandleFunc("POST /api/fed/providers/{id}/mappings", s.authed(roleAdmin, s.addFedMapping))
+	mux.HandleFunc("PATCH /api/fed/providers/{id}/mappings/{mid}", s.authed(roleAdmin, s.patchFedMapping))
+	mux.HandleFunc("DELETE /api/fed/providers/{id}/mappings/{mid}", s.authed(roleAdmin, s.deleteFedMapping))
 	mux.HandleFunc("POST /api/logout", s.logout)
 	// autenticadas
 	mux.HandleFunc("GET /api/me", s.authed(roleAny, s.me))

@@ -91,16 +91,20 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		writeErr(w, 404, "usuário não encontrado")
 		return
 	}
-	if u.Source == "ad" { // perfil, nome e senha vêm do AD; aqui só bloquear/liberar e zerar o 2FA
+	if u.External() { // perfil, nome e senha vêm do AD ou do provedor; aqui só bloquear/liberar e zerar o 2FA
+		where := "das permissões do AD (Usuários › Active Directory)"
+		if u.Source == "oidc" {
+			where = "das permissões do provedor (Usuários › OAuth / OpenID Connect)"
+		}
 		switch {
 		case in.Role != nil && *in.Role != u.Role:
-			writeErr(w, 409, "o perfil de um usuário do AD vem das permissões do AD (Usuários › Active Directory)")
+			writeErr(w, 409, "o perfil deste usuário vem "+where)
 			return
 		case in.NewPassword != nil:
-			writeErr(w, 409, "a senha de um usuário do AD é a do próprio AD")
+			writeErr(w, 409, "a senha deste usuário é a do "+extName(u))
 			return
 		case in.given():
-			writeErr(w, 409, "o nome de um usuário do AD vem do próprio AD")
+			writeErr(w, 409, "o nome deste usuário vem do "+extName(u))
 			return
 		}
 	}
@@ -122,7 +126,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	}
 	// nunca deixar o sistema sem administrador local ativo (a porta de emergência se o AD cair), nem o administrador se
 	// trancar para fora; administradores do AD não contam
-	losesAdmin := u.Source != "ad" && u.Role == "admin" && !u.Disabled && (role != "admin" || disabled)
+	losesAdmin := !u.External() && u.Role == "admin" && !u.Disabled && (role != "admin" || disabled)
 	if losesAdmin {
 		if n, _ := s.Store.CountActiveAdmins(r.Context()); n <= 1 {
 			writeErr(w, 409, "é preciso manter pelo menos um administrador local ativo")
@@ -173,7 +177,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		writeErr(w, 404, "usuário não encontrado")
 		return
 	}
-	if u.Source != "ad" && u.Role == "admin" && !u.Disabled {
+	if !u.External() && u.Role == "admin" && !u.Disabled {
 		if n, _ := s.Store.CountActiveAdmins(r.Context()); n <= 1 {
 			writeErr(w, 409, "é preciso manter pelo menos um administrador local ativo")
 			return

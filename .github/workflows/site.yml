@@ -1,5 +1,5 @@
 name: Site
-# A cada mudança em site/ na main (ou à mão): publica a imagem do site (coruja.henrique.tec.br, que também faz o retorno do
+# A cada mudança em site/ na main (ou à mão): publica a imagem do site (corujabackup.com.br, que também faz o retorno do
 # login OAuth) no GitHub Packages, com as tags "latest" e a versão de site/VERSION. Na echelon, a stack usa a "latest" e o
 # watchtower atualiza o contêiner sozinho.
 on:

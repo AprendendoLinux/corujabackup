@@ -3,13 +3,13 @@
 Sistema de backup **centralizado**, em Docker, gerenciado por **interface web**. Um **Server** orquestra tudo; **Agentes** leves rodam
 nos servidores de destino e se conectam a ele informando só **IP:porta + token**.
 
-> **Versão 0.0.41** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
+> **Versão 0.0.42** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
 
 ## O que faz
 
 | Área | Recursos |
 | :--- | :--- |
-| **Agentes** | Em contêiner (imagem multi-arquitetura) ou **sem Docker**, em pacote **.deb/.rpm** com serviço systemd, pelo repositório APT/YUM assinado (`apt-get install coruja-agent` / `yum install coruja-agent`, guia em [/instalacao](https://coruja.henrique.tec.br/instalacao)) (Debian, Ubuntu, Mint, Oracle Linux, AlmaLinux, Rocky, CentOS 7 em diante; `amd64` e `arm64`). Token e porta em `/etc/coruja-agent/coruja-agent.conf`; o Server conecta em cada agente pelo IP e pela porta escolhida. Backups com nome `<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs`. |
+| **Agentes** | Em contêiner (imagem multi-arquitetura) ou **sem Docker**, em pacote **.deb/.rpm** com serviço systemd, pelo repositório APT/YUM assinado (`apt-get install coruja-agent` / `yum install coruja-agent`, guia em [/instalacao](https://corujabackup.com.br/instalacao)) (Debian, Ubuntu, Mint, Oracle Linux, AlmaLinux, Rocky, CentOS 7 em diante; `amd64` e `arm64`). Token e porta em `/etc/coruja-agent/coruja-agent.conf`; o Server conecta em cada agente pelo IP e pela porta escolhida. Backups com nome `<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs`. |
 | **Backups** | Pastas/arquivos (`.tar.gz` com exclusões, ou **pasta com os arquivos abertos** na pasta do agente e nos storages de rede, com links físicos nos incrementais), **full + incrementais** (full no dia escolhido, só o que mudou nos outros), **bancos de dados** (MySQL, MariaDB, PostgreSQL, MongoDB) e **roteadores MikroTik** (`.rsc` e `.backup` por SSH). Agenda por cliques com fuso; o **agente agenda sozinho** e roda mesmo com o Server fora do ar. |
 | **Storages de rede** | **SFTP**, **FTP/FTPS**, **SMB/CIFS**, **NFS** (cliente embutido, sem montar nada) e **pasta local** (qualquer disco do agente): o agente envia, confere relendo o arquivo e aplica a retenção; opção de **gravar direto no storage**, sem arquivo no agente. |
 | **Confiança** | Cada arquivo é conferido (SHA-256, gzip, estrutura) e há **teste de restauração real** de bancos num servidor descartável. A retenção só roda depois de verificar. Horários perdidos viram alerta. |
@@ -73,4 +73,4 @@ docker run --rm --network SUA_REDE -e CORUJA_TEST_DSN='usuario:senha@tcp(db:3306
 ```
 
 ---
-Coruja Backup - Versão 0.0.41 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT
+Coruja Backup - Versão 0.0.42 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT

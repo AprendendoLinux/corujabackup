@@ -584,11 +584,13 @@ func TestGoogleDriveComAplicativoPadrao(t *testing.T) {
 // Login por popup: o Server gera o endereço do provedor (PKCE, state ligado à origem), recebe o código entregue pela página
 // de retorno e cria a conta já conectada, usando o aplicativo "da Web" compilado e sem gravar credenciais.
 func TestGoogleDriveLoginPorPopup(t *testing.T) {
-	oID, oSec, oBroker := cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret, cloud.OAuthBrokerURL
+	oID, oSec, oBroker := cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret, cloud.BrokerURL()
 	defer func() {
-		cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret, cloud.OAuthBrokerURL = oID, oSec, oBroker
+		cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret = oID, oSec
+		cloud.SetBrokerURL(oBroker)
 	}()
-	cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret, cloud.OAuthBrokerURL = "gid", "seg-web", "https://broker.exemplo.test"
+	cloud.DefaultGoogleWebClientID, cloud.DefaultGoogleWebClientSecret = "gid", "seg-web"
+	cloud.SetBrokerURL("https://broker.exemplo.test")
 
 	fake := cloudtest.NewDrive("gid")
 	defer fake.Close()
@@ -671,9 +673,10 @@ func mustParse(t *testing.T, s string) *url.URL {
 
 // OneDrive pelo popup: cliente público (sem segredo), retorno em /oauth/microsoft/callback e conta funcionando.
 func TestOneDriveLoginPorPopup(t *testing.T) {
-	oID, oBroker := cloud.DefaultMicrosoftClientID, cloud.OAuthBrokerURL
-	defer func() { cloud.DefaultMicrosoftClientID, cloud.OAuthBrokerURL = oID, oBroker }()
-	cloud.DefaultMicrosoftClientID, cloud.OAuthBrokerURL = "cid", "https://broker.exemplo.test"
+	oID, oBroker := cloud.DefaultMicrosoftClientID, cloud.BrokerURL()
+	defer func() { cloud.DefaultMicrosoftClientID = oID; cloud.SetBrokerURL(oBroker) }()
+	cloud.DefaultMicrosoftClientID = "cid"
+	cloud.SetBrokerURL("https://broker.exemplo.test")
 
 	fake := cloudtest.NewGraph("cid")
 	defer fake.Close()
@@ -710,9 +713,10 @@ func TestOneDriveLoginPorPopup(t *testing.T) {
 // Dropbox de ponta a ponta: popup (cliente público), envio em partes com token só de escrita, retomada, conferência por
 // content_hash, retenção, download e detecção de arquivo corrompido na nuvem.
 func TestDropboxDePontaAPonta(t *testing.T) {
-	oKey, oBroker := cloud.DefaultDropboxAppKey, cloud.OAuthBrokerURL
-	defer func() { cloud.DefaultDropboxAppKey, cloud.OAuthBrokerURL = oKey, oBroker }()
-	cloud.DefaultDropboxAppKey, cloud.OAuthBrokerURL = "dbxkey", "https://broker.exemplo.test"
+	oKey, oBroker := cloud.DefaultDropboxAppKey, cloud.BrokerURL()
+	defer func() { cloud.DefaultDropboxAppKey = oKey; cloud.SetBrokerURL(oBroker) }()
+	cloud.DefaultDropboxAppKey = "dbxkey"
+	cloud.SetBrokerURL("https://broker.exemplo.test")
 
 	fake := cloudtest.NewDropbox("dbxkey")
 	defer fake.Close()

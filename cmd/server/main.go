@@ -47,9 +47,6 @@ func main() {
 		fmt.Printf("%s Server %s\n", version.Name, version.Version)
 		return
 	}
-	if v := os.Getenv("CORUJA_OAUTH_BROKER"); v != "" { // página de retorno do login por popup (padrão: a do projeto)
-		cloud.OAuthBrokerURL = v
-	}
 	cfg, err := config.Load(config.Getenv)
 	if *healthcheck {
 		os.Exit(probe(cfg.Listen))
@@ -94,6 +91,10 @@ func main() {
 	st := store.New(d)
 	if err := box.Verify(st.SealedSamples(ctx)); err != nil {
 		log.Error("ATENÇÃO: "+err.Error()+". Restaure o secret.key do backup, ou reconecte as nuvens e recadastre senhas de canais/bancos", "arquivo", cfg.DataDir+"/secrets/secret.key")
+	}
+	// endereço de retorno do login das nuvens por popup: configuração da página Sistema (nasce com o do projeto, migração 018)
+	if m, err := st.GetSettings(ctx, "oauth.broker_url"); err == nil {
+		cloud.SetBrokerURL(m["oauth.broker_url"])
 	}
 	clouds := cloudmgr.New(st, box)
 	// 0.0.39: storages de rede antigos (um por compartilhamento) viram equipamento + acessos; o caminho de cada job não muda

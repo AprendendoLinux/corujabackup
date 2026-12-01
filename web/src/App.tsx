@@ -19,6 +19,7 @@ import Account from './pages/Account'
 import Appearance from './pages/Appearance'
 import Security from './pages/Security'
 import Notifications from './pages/Notifications'
+import System from './pages/System'
 
 type Me = { user: User; recovery_codes_left: number; version: string }
 type Phase = 'loading' | 'setup' | 'login' | 'app'
@@ -40,7 +41,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
   { title: 'Administração', items: [
     { to: 'usuarios', label: 'Usuários', icon: 'usuarios', admin: true }, { to: 'notificacoes', label: 'Notificações', icon: 'notificacoes', admin: true },
     { to: 'seguranca', label: 'Segurança', icon: 'seguranca', admin: true }, { to: 'auditoria', label: 'Auditoria', icon: 'auditoria', admin: true },
-    { to: 'aparencia', label: 'Aparência', icon: 'aparencia', admin: true },
+    { to: 'aparencia', label: 'Aparência', icon: 'aparencia', admin: true }, { to: 'sistema', label: 'Sistema', icon: 'sistema', admin: true },
   ] },
 ]
 
@@ -50,7 +51,7 @@ export default function App() {
   const [brand, setBrand] = useState<Branding>({ name: 'Coruja Backup', theme: 'coruja', themes: [], has_logo: false })
   const [phase, setPhase] = useState<Phase>('loading')
   const [me, setMe] = useState<Me | null>(null)
-  const [version, setVersion] = useState('0.0.41')
+  const [version, setVersion] = useState('0.0.42')
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const route = useRoute()
@@ -202,6 +203,7 @@ export default function App() {
               : page === 'notificacoes' && isAdmin ? <Notifications />
               : page === 'seguranca' && isAdmin ? <Security />
               : page === 'aparencia' && isAdmin ? <Appearance />
+              : page === 'sistema' && isAdmin ? <System />
               : page === 'conta' ? <Account me={me.user} recoveryLeft={me.recovery_codes_left} reload={refresh} />
               : <Dashboard name={brand.name} canReport={me.user.role !== 'viewer'} />}
           </main>

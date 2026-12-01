@@ -6,12 +6,41 @@ import { LocalDirField } from '../LocalDir'
 // Storage de rede (0.0.39) = o EQUIPAMENTO (NAS, servidor): tipo, endereço e porta. As credenciais ficam nos ACESSOS (um
 // equipamento pode ter vários, um por usuário/permissão) e o compartilhamento e a pasta são escolhidos em cada job.
 
-export const NET_TYPES = ['sftp', 'ftp', 'smb', 'nfs', 'local']
+export const NET_TYPES = ['sftp', 'ftp', 'smb', 'nfs', 'local', 's3']
 /** Tipos com acessos (a pasta local não tem). */
-export const ACCESS_TYPES = ['sftp', 'ftp', 'smb', 'nfs']
+export const ACCESS_TYPES = ['sftp', 'ftp', 'smb', 'nfs', 's3']
 const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
 
-type Equip = { type: string; host: string; port: number; tls: string; skip_verify: boolean; verify: string; path: string }
+type Equip = {
+  type: string; host: string; port: number; tls: string; skip_verify: boolean; verify: string; path: string
+  // S3: provedor (AWS ou compatível), bucket, região, endereço /bucket/chave, classe de armazenamento, sem HTTPS
+  provider: 'aws' | 'compat'; bucket: string; region: string; path_style: boolean; storage_class: string; http: boolean
+}
+
+// Regiões da AWS mais usadas (as outras podem ser digitadas).
+const AWS_REGIONS: [string, string][] = [
+  ['us-east-1', 'Leste dos EUA (Virgínia do Norte)'], ['us-east-2', 'Leste dos EUA (Ohio)'], ['us-west-2', 'Oeste dos EUA (Oregon)'],
+  ['sa-east-1', 'América do Sul (São Paulo)'], ['us-west-1', 'Oeste dos EUA (Califórnia)'], ['ca-central-1', 'Canadá (Central)'],
+  ['eu-west-1', 'Europa (Irlanda)'], ['eu-central-1', 'Europa (Frankfurt)'], ['eu-west-2', 'Europa (Londres)'], ['eu-south-2', 'Europa (Espanha)'],
+  ['ap-southeast-1', 'Ásia-Pacífico (Singapura)'], ['ap-northeast-1', 'Ásia-Pacífico (Tóquio)'],
+]
+const S3_CLASSES: [string, string][] = [
+  ['', 'Standard (padrão)'], ['INTELLIGENT_TIERING', 'Intelligent-Tiering (a AWS move sozinha o que não é lido)'],
+  ['STANDARD_IA', 'Standard-IA (acesso pouco frequente: mais barato, cobra a leitura)'], ['ONEZONE_IA', 'One Zone-IA (uma zona só: ainda mais barato)'],
+  ['GLACIER_IR', 'Glacier Instant Retrieval (o mais barato com leitura imediata)'],
+]
+
+/** A configuração do equipamento no formato da API. */
+function equipPayload(f: Equip) {
+  if (f.type === 's3') {
+    const compat = f.provider === 'compat'
+    return {
+      type: 's3', host: compat ? f.host : '', port: compat ? f.port : 0, tls: compat && f.http ? 'none' : '', skip_verify: compat && f.skip_verify,
+      verify: f.verify, bucket: f.bucket.trim(), region: f.region.trim(), path_style: compat && f.path_style, storage_class: f.storage_class,
+    }
+  }
+  return { type: f.type, host: f.host, port: f.port, tls: f.tls, skip_verify: f.skip_verify, verify: f.verify, path: f.type === 'local' ? f.path : '' }
+}
 export type AccessCfg = { label: string; user: string; password: string; private_key: string; domain: string; uid: string; gid: string; useKey: boolean }
 export const emptyAccess = (): AccessCfg => ({ label: '', user: '', password: '', private_key: '', domain: '', uid: '', gid: '', useKey: false })
 type TestResult = { detail: string; host_key?: string; total?: number; free?: number; shares?: string[] }
@@ -69,8 +98,8 @@ export function AccessFields({ type, value: a, onChange, editing }: { type: stri
         <>
           <div className="grid gap-3 sm:grid-cols-2">
             {type === 'smb' && <Field label="Domínio (opcional)"><Input value={a.domain} onChange={(e) => onChange({ domain: e.target.value })} /></Field>}
-            <Field label="Usuário"><Input autoComplete="off" value={a.user} onChange={(e) => onChange({ user: e.target.value })} required /></Field>
-            {!a.useKey && <Field label="Senha" hint={keep}><Input type="password" autoComplete="new-password" value={a.password} onChange={(e) => onChange({ password: e.target.value })} /></Field>}
+            <Field label={type === 's3' ? 'Access Key ID' : 'Usuário'} hint={type === 's3' ? 'Ex.: AKIA… (na AWS: IAM › Usuários › Credenciais de segurança)' : undefined}><Input className={type === 's3' ? 'font-mono' : ''} autoComplete="off" value={a.user} onChange={(e) => onChange({ user: e.target.value })} required /></Field>
+            {!a.useKey && <Field label={type === 's3' ? 'Secret Access Key' : 'Senha'} hint={keep ?? (type === 's3' ? 'Fica cifrada no Server e só vai para o agente que envia.' : undefined)}><Input type="password" autoComplete="new-password" value={a.password} onChange={(e) => onChange({ password: e.target.value })} required={type === 's3' && !editing} /></Field>}
           </div>
           {type === 'sftp' && (
             <>
@@ -98,7 +127,9 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   const agents = useAgents()
   const [name, setName] = useState('')
   const [agent, setAgent] = useDefaultAgent(agents)
-  const [f, setF] = useState<Equip>({ type, host: '', port: 0, tls: 'explicit', skip_verify: false, verify: 'full', path: '' })
+  const [f, setF] = useState<Equip>({ type, host: '', port: 0, tls: 'explicit', skip_verify: false, verify: type === 's3' ? 'parts' : 'full', path: '',
+    provider: 'aws', bucket: '', region: 'us-east-1', path_style: true, storage_class: '', http: false })
+  const isS3 = type === 's3'
   const [acc, setAcc] = useState<AccessCfg>(emptyAccess())
   const [tested, setTested] = useState<TestResult | null>(null)
   const [trusted, setTrusted] = useState(false)
@@ -109,7 +140,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   const set = (p: Partial<Equip>) => { setF((v) => ({ ...v, ...p })); setTested(null); setTrusted(false) }
   const setA = (p: Partial<AccessCfg>) => { setAcc((v) => ({ ...v, ...p })); if (Object.keys(p).some((k) => k !== 'label')) { setTested(null); setTrusted(false) } }
   const defPort = type === 'sftp' ? 22 : type === 'smb' ? 445 : f.tls === 'implicit' ? 990 : 21
-  const equip = () => ({ ...f, path: isLocal ? f.path : '' })
+  const equip = () => equipPayload(f)
   const agentInfo = agents.find((a) => a.id === agent)
 
   async function test() {
@@ -131,7 +162,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
 
   return (
     <form onSubmit={save} className="space-y-4 text-sm">
-      <Field label={isLocal ? 'Nome do storage' : 'Nome do equipamento'} hint={isLocal ? 'Como aparece nos jobs. Ex.: Disco USB' : 'O NAS ou servidor. Ex.: NAS da matriz. Os compartilhamentos são escolhidos em cada job.'}><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} required /></Field>
+      <Field label={isLocal || isS3 ? 'Nome do storage' : 'Nome do equipamento'} hint={isLocal ? 'Como aparece nos jobs. Ex.: Disco USB' : isS3 ? 'Como aparece nos jobs. Ex.: AWS backups. A pasta dentro do bucket é escolhida em cada job.' : 'O NAS ou servidor. Ex.: NAS da matriz. Os compartilhamentos são escolhidos em cada job.'}><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} required /></Field>
 
       {isLocal && (
         <div className="space-y-3 rounded-lg border border-border bg-bg p-3">
@@ -156,7 +187,41 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
         </Field>
       )}
       {type === 'ftp' && f.tls === 'none' && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">Atenção: sem TLS, quem estiver na rede consegue ler a senha e o conteúdo dos backups. Use só numa rede isolada e confiável.</div>}
-      {!isLocal && (
+      {isS3 && (
+        <div className="space-y-3 rounded-lg border border-border bg-bg p-3">
+          <p className="text-muted">O agente envia direto para o bucket, em partes, e o S3 confere o SHA-256 de cada parte ao receber. Crie para o Coruja uma chave com acesso <b>só a este bucket</b> (na AWS, um usuário IAM com uma política limitada ao bucket).</p>
+          <Field label="Serviço">
+            <select className={sel} value={f.provider} onChange={(e) => set({ provider: e.target.value as Equip['provider'], region: e.target.value === 'aws' ? 'us-east-1' : '' })}>
+              <option value="aws">Amazon Web Services (AWS)</option>
+              <option value="compat">Outro compatível com S3 (Wasabi, Backblaze B2, Cloudflare R2, MinIO…)</option>
+            </select>
+          </Field>
+          {f.provider === 'compat' && (<>
+            <div className="grid gap-3 sm:grid-cols-[1fr_9rem]">
+              <Field label="Endereço do serviço" hint="Só o nome ou IP, sem https:// nem caminho. Ex.: s3.wasabisys.com, s3.us-west-004.backblazeb2.com"><Input value={f.host} onChange={(e) => set({ host: e.target.value })} placeholder="s3.wasabisys.com" required /></Field>
+              <Field label="Porta"><Input type="number" min={1} max={65535} value={f.port || ''} placeholder={f.http ? '80' : '443'} onChange={(e) => set({ port: Number(e.target.value) })} /></Field>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={f.path_style} onChange={(e) => set({ path_style: e.target.checked })} /> Endereço no formato /bucket (MinIO e servidores próprios)</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={f.http} onChange={(e) => set({ http: e.target.checked })} /> Sem HTTPS (só numa rede local isolada)</label>
+              {!f.http && <label className="flex items-center gap-2"><input type="checkbox" checked={f.skip_verify} onChange={(e) => set({ skip_verify: e.target.checked })} /> Aceitar certificado não confiável</label>}
+            </div>
+          </>)}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Bucket" hint="Só letras minúsculas, números, pontos e hífens."><Input className="font-mono" value={f.bucket} onChange={(e) => set({ bucket: e.target.value.trim().toLowerCase() })} placeholder="empresa-backups" required /></Field>
+            {f.provider === 'aws' ? (
+              <Field label="Região do bucket" hint="Em S3 › bucket › Propriedades › Região da AWS.">
+                <Input list="aws-regioes" className="font-mono" value={f.region} onChange={(e) => set({ region: e.target.value.trim().toLowerCase() })} required />
+                <datalist id="aws-regioes">{AWS_REGIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</datalist>
+              </Field>
+            ) : <Field label="Região (opcional)" hint="Vazio = us-east-1, que a maioria aceita. B2 e Wasabi: a região do endereço."><Input className="font-mono" value={f.region} onChange={(e) => set({ region: e.target.value.trim().toLowerCase() })} placeholder="us-east-1" /></Field>}
+          </div>
+          <Field label="Classe de armazenamento" hint="Muda o preço por GB e o custo de leitura. Na dúvida, Standard.">
+            <select className={sel} value={f.storage_class} onChange={(e) => set({ storage_class: e.target.value })}>{S3_CLASSES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          </Field>
+        </div>
+      )}
+      {!isLocal && !isS3 && (
         <div className="grid gap-3 sm:grid-cols-[1fr_9rem]">
           <Field label="Servidor" hint="Nome ou IP, como o agente o enxerga."><Input value={f.host} onChange={(e) => set({ host: e.target.value })} placeholder="nas.empresa.local" required /></Field>
           {type === 'nfs'
@@ -165,23 +230,24 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
         </div>
       )}
       {type === 'ftp' && f.tls !== 'none' && <label className="flex items-center gap-2"><input type="checkbox" checked={f.skip_verify} onChange={(e) => set({ skip_verify: e.target.checked })} /> Aceitar certificado autoassinado (não verifica a identidade do servidor)</label>}
-      <Field label="Conferência após o envio" hint="Completa relê o arquivo (dobra o tráfego).">
+      <Field label="Conferência após o envio" hint={isS3 ? 'Reler baixa o arquivo de novo: na AWS isso é tráfego de saída, cobrado.' : 'Completa relê o arquivo (dobra o tráfego).'}>
         <select className={sel} value={f.verify} onChange={(e) => set({ verify: e.target.value })}>
+          {isS3 && <option value="parts">Pelo S3: o serviço confere o SHA-256 de cada parte (recomendado)</option>}
           <option value="full">Completa: relê e compara o SHA-256</option>
-          <option value="size">Rápida: compara só o tamanho</option>
+          {!isS3 && <option value="size">Rápida: compara só o tamanho</option>}
         </select>
       </Field>
 
       {!isLocal && (
         <fieldset className="rounded-lg border border-border p-3">
           <legend className="px-1 font-medium">Primeiro acesso</legend>
-          <p className="mb-3 text-muted">{type === 'nfs' ? 'Quem grava nas exportações.' : 'Um usuário do equipamento.'} Depois você pode cadastrar outros acessos, cada um com as permissões do seu usuário.</p>
+          <p className="mb-3 text-muted">{type === 'nfs' ? 'Quem grava nas exportações.' : isS3 ? 'A chave de acesso ao bucket.' : 'Um usuário do equipamento.'} Depois você pode cadastrar outros acessos, cada um com as permissões do seu usuário.</p>
           <AccessFields type={type} value={acc} onChange={setA} />
         </fieldset>
       )}
 
       <div className="rounded-lg border border-border bg-bg p-3">
-        {!isLocal && <Field label="Testar a partir do agente" hint={type === 'smb' ? 'Quem acessa o storage é o agente. O teste entra com o usuário e lista os compartilhamentos do equipamento.' : type === 'nfs' ? 'Quem acessa o storage é o agente. O teste lista as exportações do servidor.' : 'Quem acessa o storage é o agente. O teste entra com o usuário e lista a pasta inicial.'}><AgentSelect agents={agents} value={agent} onChange={(v) => { setAgent(v); setTested(null) }} /></Field>}
+        {!isLocal && <Field label="Testar a partir do agente" hint={type === 'smb' ? 'Quem acessa o storage é o agente. O teste entra com o usuário e lista os compartilhamentos do equipamento.' : type === 'nfs' ? 'Quem acessa o storage é o agente. O teste lista as exportações do servidor.' : isS3 ? 'Quem acessa o bucket é o agente. O teste confere a chave e o bucket listando o bucket.' : 'Quem acessa o storage é o agente. O teste entra com o usuário e lista a pasta inicial.'}><AgentSelect agents={agents} value={agent} onChange={(v) => { setAgent(v); setTested(null) }} /></Field>}
         {isLocal && <p className="text-muted">O teste grava, relê e apaga um arquivo pequeno na pasta escolhida.</p>}
         {agents.length === 0 && <p className="mt-2 text-muted">Nenhum agente cadastrado ainda. Cadastre um em Agentes antes de criar um storage de rede.</p>}
         <div className="mt-3"><Button type="button" variant="ghost" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Testando…' : 'Testar storage'}</Button></div>
@@ -210,6 +276,7 @@ export function AccessForm({ account, access, onSaved }: { account: CloudAccount
     if (!access) return x
     x.label = access.label
     if (type === 'nfs') { const m = /UID (\d+), GID (\d+)/.exec(access.summary); if (m) { x.uid = m[1]; x.gid = m[2] } }
+    else if (type === 's3') { /* a chave aparece mascarada: digite de novo para trocar */ }
     else { const u = access.summary.replace(/ \(chave\)$/, ''); const i = u.indexOf('\\'); if (i >= 0 && type === 'smb') { x.domain = u.slice(0, i); x.user = u.slice(i + 1) } else x.user = u; x.useKey = access.summary.endsWith(' (chave)') }
     return x
   })

@@ -12,7 +12,7 @@ const PROVIDERS: { group: string; items: Prov[] }[] = [
     { id: 'gdrive', label: 'Google Drive', hint: 'Entre com a sua conta Google', state: 'ok' },
     { id: 'onedrive', label: 'OneDrive', hint: 'Microsoft pessoal ou corporativo', state: 'ok' },
     { id: 'dropbox', label: 'Dropbox', hint: 'Entre com a sua conta Dropbox', state: 'ok' },
-    { id: 's3', label: 'Amazon S3', hint: 'AWS, MinIO, Wasabi…', state: 'off' },
+    { id: 's3', label: 'Amazon S3', hint: 'AWS, Wasabi, B2, R2, MinIO…', state: 'ok' },
     { id: 'b2', label: 'Backblaze B2', hint: 'Armazenamento econômico', state: 'off' },
     { id: 'box', label: 'Box', hint: 'Armazenamento corporativo', state: 'off' },
     { id: 'mega', label: 'MEGA', hint: 'Armazenamento cifrado', state: 'off' },

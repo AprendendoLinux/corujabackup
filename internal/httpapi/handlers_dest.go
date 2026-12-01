@@ -490,6 +490,9 @@ func destAgentCheck(cfg *netdest.Config, a *store.Agent) string {
 	if cfg == nil || a == nil {
 		return ""
 	}
+	if cfg.Type == netdest.TypeS3 && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, [3]int{0, 0, 45}) {
+		return "o agente " + a.Name + " (versão " + a.AgentVersion + ") não suporta storages S3: atualize-o para a versão 0.0.45 ou mais nova"
+	}
 	newer := cfg.Type == netdest.TypeNFS || (cfg.Type == netdest.TypeLocal && cfg.Path != "")
 	if newer && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, [3]int{0, 0, 19}) {
 		kind := "NFS"

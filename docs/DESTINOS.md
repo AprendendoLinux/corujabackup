@@ -72,6 +72,36 @@ No servidor NFS, libere o IP do agente em `/etc/exports` e recarregue com `expor
 - Só **NFSv3** com `sec=sys` (AUTH_SYS), que é o padrão de Linux, Synology, QNAP, TrueNAS e Windows Server. Não funcionam: servidores só NFSv4 (inclusive **AWS EFS** e **Azure Files NFS**) e exportações com Kerberos (`sec=krb5`, `krb5i`, `krb5p`).
 - **Segurança:** no NFSv3 com `sec=sys`, o servidor confia no UID informado pelo cliente e os dados trafegam **sem criptografia**. Libere a exportação só para o IP do agente e use uma rede interna confiável (de preferência uma VLAN de backup).
 
+## Amazon S3 e compatíveis (0.0.45)
+
+AWS e qualquer serviço compatível com S3 (Wasabi, Backblaze B2, Cloudflare R2, MinIO, SeaweedFS...). O agente fala direto com o bucket, com a chave do storage, assinando cada requisição com AWS Signature V4. Nada passa pelo Server.
+
+- **Storage:** serviço (AWS, ou o endereço do compatível), **região**, **bucket** e a classe de armazenamento (Standard, Intelligent-Tiering, Standard-IA, One Zone-IA ou Glacier Instant Retrieval; Glacier e Deep Archive são recusados porque a leitura não é imediata). O **acesso** é a chave: Access Key ID e Secret Access Key (cifrados no Server). O job escolhe só a pasta dentro do bucket.
+- **Envio:** em partes de 16 MiB (crescem sozinhas para arquivos grandes, até ~5 TB), algumas ao mesmo tempo, com no máximo 64 MiB de memória. Cada parte vai assinada com o SHA-256 do próprio conteúdo e com o Content-MD5: o serviço recusa a parte se o que chegou não confere. Uma parte que falha por rede é reenviada.
+- **Conferência:** por padrão, **pelo S3** (as partes já foram conferidas pelo serviço), sem baixar o arquivo de volta. Na AWS, reler o arquivo seria tráfego de saída, cobrado. A conferência completa (relê e compara o SHA-256) continua disponível.
+- **Renomear e "link" (formato pasta aberta):** cópias feitas dentro do serviço; o que não mudou entre execuções não sobe de novo.
+- **Restauração:** lê só o trecho necessário do arquivo (cabeçalho `Range`).
+- **Teste:** o teste do acesso lista o bucket; o teste do storage grava, renomeia, relê, lista e apaga um arquivo pequeno. Erros comuns são explicados: chave inexistente, segredo errado, sem permissão, bucket inexistente, região errada (com a região certa) e relógio do agente errado.
+- Exige agente **0.0.45** ou mais novo.
+
+**Na AWS:** crie o bucket (bloqueio de acesso público ligado) e um usuário IAM só para o Coruja, sem acesso ao console, com uma política limitada ao bucket:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"],
+      "Resource": "arn:aws:s3:::SEU-BUCKET" },
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+      "Resource": "arn:aws:s3:::SEU-BUCKET/*" }
+  ]
+}
+```
+
+Depois gere uma chave de acesso do usuário ("aplicação executando fora da AWS"). Com o **versionamento** ligado no bucket, o que a retenção do Coruja apaga continua guardado como versão antiga: crie uma regra de ciclo de vida que expire as versões antigas depois de alguns dias, ou a conta cresce. Envios em partes interrompidos também ocupam espaço até serem cancelados: o Coruja cancela os que ele mesmo abandona, e uma regra de ciclo de vida que "exclui uploads incompletos" depois de 7 dias cobre o resto.
+
+**Compatíveis:** informe o endereço (sem `https://`), a porta, se usa o formato `/bucket` (MinIO e servidores próprios) e, numa rede local isolada, se é sem HTTPS.
+
 ## Pasta local
 Qualquer pasta da máquina do agente: outro disco, um volume **iSCSI** ou um **HD USB** já montados no host. Escolha o agente e a pasta no navegador de pastas, que mostra as partições e o espaço livre. Cada job grava numa subpasta dela.
 

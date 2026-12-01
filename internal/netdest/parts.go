@@ -88,6 +88,11 @@ func (c Config) EquipmentLabel() string {
 			return fmt.Sprintf("%s (NFS, porta %d)", c.Host, c.Port)
 		}
 		return c.Host + " (NFS)"
+	case TypeS3:
+		if c.Host == "" {
+			return "AWS " + c.Region + " › " + c.Bucket
+		}
+		return c.Host + " › " + c.Bucket
 	}
 	return c.Host + ":" + strconv.Itoa(c.Port)
 }
@@ -105,6 +110,9 @@ func (a Access) Summary(typ string) string {
 		return fmt.Sprintf("UID %d, GID %d", uid, gid)
 	}
 	u := a.User
+	if typ == TypeS3 && len(u) > 8 { // a chave não é segredo, mas não precisa aparecer inteira
+		return u[:4] + "…" + u[len(u)-4:]
+	}
 	if typ == TypeSMB && a.Domain != "" {
 		u = a.Domain + `\` + u
 	}
@@ -150,6 +158,8 @@ func TestAccess(ctx context.Context, c Config, env Env) (AccessResult, error) {
 		out.Shares = slices.Compact(ex)
 		out.Detail = fmt.Sprintf("servidor respondeu; %d exportação(ões)", len(out.Shares))
 		return out, nil
+	case TypeS3:
+		return testS3Access(ctx, c)
 	case TypeSFTP, TypeFTP:
 		c.BasePath = ""
 		conn, seen, err := Dial(ctx, c, env)

@@ -75,6 +75,7 @@ type Server struct {
 	Agents      AgentHub
 	Clouds      CloudAdmin
 	Box         *secrets.Box
+	Dir         Directory // acesso ao Active Directory (nil = LDAP de verdade)
 	Notifier    NotifyAdmin
 	Started     time.Time
 	Web         http.Handler
@@ -163,6 +164,16 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/notifications/rules/{id}", s.authed(roleAdmin, s.deleteRule))
 	mux.HandleFunc("POST /api/notifications/rules/{id}/send-now", s.authed(roleAdmin, s.sendRuleNow))
 	mux.HandleFunc("GET /api/notifications/log", s.authed(roleAdmin, s.notifyLog))
+	mux.HandleFunc("GET /api/ad/config", s.authed(roleAdmin, s.getADConfig))
+	mux.HandleFunc("PUT /api/ad/config", s.authed(roleAdmin, s.saveADConfig))
+	mux.HandleFunc("POST /api/ad/test", s.authed(roleAdmin, s.testAD))
+	mux.HandleFunc("GET /api/ad/tree", s.authed(roleAdmin, s.adTree))
+	mux.HandleFunc("GET /api/ad/search", s.authed(roleAdmin, s.adSearch))
+	mux.HandleFunc("GET /api/ad/mappings", s.authed(roleAdmin, s.listADMappings))
+	mux.HandleFunc("POST /api/ad/mappings", s.authed(roleAdmin, s.addADMapping))
+	mux.HandleFunc("PATCH /api/ad/mappings/{id}", s.authed(roleAdmin, s.updateADMapping))
+	mux.HandleFunc("DELETE /api/ad/mappings/{id}", s.authed(roleAdmin, s.deleteADMapping))
+	mux.HandleFunc("POST /api/ad/check", s.authed(roleAdmin, s.checkADUser))
 	mux.HandleFunc("GET /api/system/settings", s.authed(roleAdmin, s.getSystem))
 	mux.HandleFunc("PUT /api/system/settings", s.authed(roleAdmin, s.saveSystem))
 	mux.HandleFunc("POST /api/system/oauth-broker/test", s.authed(roleAdmin, s.testBroker))

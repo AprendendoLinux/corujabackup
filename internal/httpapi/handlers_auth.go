@@ -96,8 +96,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.Store.UserByUsername(r.Context(), name)
+	// sem usuário local com esse login (ou é um usuário do AD): com o AD ligado, quem confere é o AD
+	if err != nil || u.Source == "ad" {
+		if cfg, ok, cerr := s.adConfig(r.Context()); cerr == nil && ok && cfg.Enabled {
+			s.adLogin(w, r, cfg, in.Username, in.Password, name)
+			return
+		}
+	}
 	hash := auth.DummyHash // gasta o mesmo tempo quando o usuário não existe
-	if err == nil {
+	if err == nil && u.Source != "ad" {
 		hash = u.PasswordHash
 	}
 	okPass := auth.CheckPassword(in.Password, hash)
@@ -212,6 +219,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxU
 	if !decodeLoose(w, r, &in) {
 		return
 	}
+	if cu.User.Source == "ad" {
+		writeErr(w, 409, "sua senha é a do Active Directory: troque-a no Windows (Ctrl+Alt+Del) ou com o suporte de TI")
+		return
+	}
 	if !auth.CheckPassword(in.Current, cu.User.PasswordHash) {
 		writeErr(w, 400, "a senha atual está incorreta")
 		return
@@ -239,6 +250,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxU
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	var in nameInput
 	if !decodeLoose(w, r, &in) {
+		return
+	}
+	if cu.User.Source == "ad" {
+		writeErr(w, 409, "seu nome vem do Active Directory e é atualizado a cada login")
 		return
 	}
 	if !in.given() {
@@ -322,7 +337,7 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 409, "o 2FA não está ativo")
 		return
 	}
-	if !auth.CheckPassword(in.Password, cu.User.PasswordHash) || !s.checkSecondFactor(r, cu.User, in.Code) {
+	if !s.checkUserPassword(r.Context(), cu.User, in.Password) || !s.checkSecondFactor(r, cu.User, in.Code) {
 		writeErr(w, 400, "senha ou código incorretos")
 		return
 	}

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Não publicado] - Login pelo Active Directory
+- **Login pelo Active Directory, configurado pela tela:** em **Usuários › Active Directory**, o administrador informa o servidor, a segurança (LDAPS na 636, StartTLS na 389 ou sem criptografia), o domínio e uma conta de consulta. A senha fica cifrada no banco e nunca volta para a tela. **Testar conexão** mostra cada etapa (DNS, porta, TLS, login da conta, base) e diz exatamente qual falhou e por quê.
+- **Diretório e permissões:** árvore do AD que abre e recolhe (OUs, contêineres, grupos e usuários), busca por nome, login ou e-mail, e **Dar acesso** a grupos ou usuários como Administrador, Operador ou Somente leitura. Grupos dentro de grupos contam, vale o maior perfil, e quem não tem permissão não entra. **Conferir o acesso de um usuário** mostra o perfil que ele receberia, sem pedir a senha.
+- **Login:** `usuario`, `DOMINIO\usuario` ou `usuario@dominio`, com a senha do Windows. O usuário é criado no primeiro login (marcado **AD** na lista), e o perfil e o nome vêm do AD a cada login. Conta desativada, bloqueada ou com senha vencida é recusada com o motivo. O 2FA do Coruja continua disponível para quem entra pelo AD.
+- **Segurança:** os usuários locais continuam entrando mesmo com o AD fora do ar, e o Coruja sempre mantém pelo menos um **administrador local** ativo. Mudar as permissões ou a conexão encerra as sessões de quem entrou pelo AD. A senha nunca aparece em logs nem na auditoria.
+- Novo componente de abas, usado em Usuários e Notificações.
+
 ## [0.0.42] - Domínio próprio corujabackup.com.br e página Sistema
 - **Endereço oficial novo:** o site do projeto e o retorno do login das nuvens passam para **https://corujabackup.com.br** (antes, `coruja.henrique.tec.br`). As contas já conectadas continuam funcionando sem reconectar: o retorno só é usado no momento do login.
 - **Página Sistema (Administração):** o endereço de retorno do login das nuvens (Google Drive, OneDrive, Dropbox) deixa de ficar no código e vira configuração, na página nova **Administração › Sistema**: a instalação já vem com `https://corujabackup.com.br`, e trocar vale no próximo login, sem atualizar o Server. O botão **Testar endereço** confere se as três páginas de retorno respondem nele antes de salvar; salvar sem testar (ou deixar vazio, o que desliga o login pelo botão) pede confirmação. O **endereço público do sistema** (links nos e-mails) sai de Notificações e vai para essa mesma página. A variável `CORUJA_OAUTH_BROKER` deixa de existir.

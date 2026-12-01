@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { Channel, EVENT_LABEL, Job, NotifLog, Rule, api, ApiError, fmtDate } from '../api'
-import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal } from '../ui'
+import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
 import { confirmar } from '../Dialogs'
 
 type Tab = 'canais' | 'regras' | 'historico'
@@ -33,11 +33,7 @@ export default function Notifications() {
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
-      <div role="tablist" className="flex gap-1 border-b border-border">
-        {([['canais', 'Canais'], ['regras', 'Regras'], ['historico', 'Histórico de envios']] as [Tab, string][]).map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px rounded-t-md border border-b-0 px-4 py-2 text-sm ${tab === k ? 'border-border bg-surface font-medium' : 'border-transparent text-muted hover:text-text'}`}>{l}</button>
-        ))}
-      </div>
+      <Tabs label="Seções de notificações" value={tab} onChange={setTab} items={[['canais', 'Canais'], ['regras', 'Regras'], ['historico', 'Histórico de envios']]} />
       {tab === 'canais' && <Channels channels={channels} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
       {tab === 'regras' && <Rules rules={rules} channels={channels} jobs={jobs} act={act} reload={load} />}
       {tab === 'historico' && <History log={log} />}

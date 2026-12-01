@@ -71,3 +71,17 @@ Desde a 0.0.17 é o Server quem abre a conexão TCP com cada agente, no IP e na 
 - **O Server confere o agente:** na primeira conexão, pelo token de uso único; depois, pela credencial do agente (o Server guarda só o hash).
 - **Porta aberta no agente:** é uma superfície nova. O agente limita os handshakes simultâneos, derruba conexões que não concluem o TLS em 15 s e não registra no log cada tentativa estranha. Mesmo assim, **libere a porta só para o IP do Server**.
 - **Quem cadastra o endereço:** Operador ou Administrador. O Server só tenta um handshake TLS nesse endereço; não envia dados a quem não for o agente.
+
+## Login pelo Active Directory
+
+Em **Usuários › Active Directory**, o administrador liga o login pelo AD, sem editar arquivos:
+
+- **Conexão:** servidor, segurança (**LDAPS** na 636, recomendado; **StartTLS** na 389; ou sem criptografia, só para testes, porque a senha trafega aberta), domínio, base de busca (opcional) e uma conta de consulta. Uma conta comum do AD basta: o Coruja só lê o diretório. A senha dessa conta fica **cifrada** no banco (o mesmo cofre das senhas de storages e nuvens), nunca volta para a tela e nunca vai para logs nem para a auditoria.
+- **Testar conexão** mostra cada etapa (nome do servidor, porta, TLS, login da conta, base) e diz qual falhou: DNS, firewall ou porta errada, certificado não confiável, vencido ou com outro nome, senha errada, conta bloqueada ou expirada, base inexistente.
+- **Permissões:** na árvore (OUs, contêineres, grupos e usuários) ou pela busca, cada grupo ou usuário recebe um perfil: Administrador, Operador ou Somente leitura. A permissão fica presa ao `objectGUID`, então mover ou renomear o objeto no AD não a quebra. Grupos dentro de grupos contam; com mais de uma permissão vale o **maior** perfil; sem nenhuma, a pessoa não entra. **Conferir o acesso de um usuário** mostra o perfil que um login receberia, e por quê, sem pedir a senha dele.
+
+**No login:** a pessoa digita `usuario`, `DOMINIO\usuario` ou `usuario@dominio`. O Coruja acha o usuário com a conta de consulta, confere se está ativo, confere a senha entrando no AD com ela e lê os grupos. Uma senha vazia é recusada antes de falar com o AD (no LDAP, ela viraria um login anônimo). Conta desativada, bloqueada ou com senha vencida é recusada com o motivo; senha errada, com a mensagem de sempre. O usuário é criado no Coruja no primeiro login, marcado **AD**, e o perfil e o nome são atualizados a cada login. A senha dele é a do AD (não é guardada no Coruja), e nem ele nem um administrador a trocam pelo Coruja. O 2FA do Coruja continua disponível e segue a política de **Segurança**. Bloquear o usuário no Coruja vale mesmo que o AD o libere.
+
+**Mudanças:** alterar ou remover uma permissão, desligar o login pelo AD ou apontar para outro servidor ou domínio encerra as sessões de quem entrou pelo AD (o novo perfil vale no próximo login). A remoção de alguém de um grupo, feita no próprio AD, vale no próximo login dele.
+
+**Porta de emergência:** os usuários **locais** continuam entrando, mesmo com o AD fora do ar, e um usuário local tem prioridade sobre um do AD com o mesmo login. O Coruja sempre mantém pelo menos um **administrador local** ativo (um administrador do AD não substitui), para não ficar sem acesso se o AD cair.

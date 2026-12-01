@@ -135,3 +135,15 @@ export function Spinner({ className = 'h-3.5 w-3.5' }: { className?: string }) {
     </svg>
   )
 }
+
+/** Abas de uma página (role=tablist). items: [chave, rótulo]. Rola de lado só dentro da faixa, nunca a página. */
+export function Tabs<K extends string>({ items, value, onChange, label }: { items: [K, string][]; value: K; onChange: (k: K) => void; label: string }) {
+  return (
+    <div role="tablist" aria-label={label} className="scroll-fino flex gap-1 overflow-x-auto border-b border-border">
+      {items.map(([k, l]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)}
+          className={`-mb-px shrink-0 rounded-t-md border border-b-0 px-4 py-2 text-sm ${value === k ? 'border-border bg-surface font-medium' : 'border-transparent text-muted hover:text-text'}`}>{l}</button>
+      ))}
+    </div>
+  )
+}

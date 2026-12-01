@@ -15,12 +15,19 @@ export default function Account({ me, recoveryLeft, reload }: { me: User; recove
       </div>
       {flags.needs2FA && !me.totp_enabled && <div className="rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm"><b>A política de segurança exige a verificação em duas etapas.</b> Ative o 2FA abaixo para continuar usando o sistema.</div>}
       <Photo me={me} reload={reload} />
-      <Card>
-        <h2 className="mb-1 font-semibold">Seus dados</h2>
-        <p className="mb-3 text-sm text-muted">Aparece no menu lateral e na lista de usuários. Seu usuário de acesso continua <b className="font-mono">{me.username}</b>.</p>
-        <NameForm user={me} url="/api/me" onDone={reload} />
-      </Card>
-      <Password />
+      {me.source === 'ad' ? (
+        <Card>
+          <h2 className="mb-1 font-semibold">Seus dados e senha</h2>
+          <p className="text-sm text-muted">Você entra pelo Active Directory com <b className="font-mono">{me.username}</b>. Nome, perfil e senha vêm do AD e são atualizados a cada login: para trocar a senha, use o Windows (Ctrl+Alt+Del) ou fale com o suporte de TI.</p>
+        </Card>
+      ) : (<>
+        <Card>
+          <h2 className="mb-1 font-semibold">Seus dados</h2>
+          <p className="mb-3 text-sm text-muted">Aparece no menu lateral e na lista de usuários. Seu usuário de acesso continua <b className="font-mono">{me.username}</b>.</p>
+          <NameForm user={me} url="/api/me" onDone={reload} />
+        </Card>
+        <Password />
+      </>)}
       <TwoFA me={me} recoveryLeft={recoveryLeft} reload={() => { flags.needs2FA = false; reload() }} />
       <Sessions />
     </div>
@@ -141,7 +148,7 @@ function TwoFA({ me, recoveryLeft, reload }: { me: User; recoveryLeft: number; r
       )}
       {off && (
         <form onSubmit={disable} className="grid max-w-md gap-3">
-          <Field label="Senha"><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
+          <Field label={me.source === 'ad' ? 'Senha do Windows (AD)' : 'Senha'}><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
           <Field label="Código do aplicativo (ou de recuperação)"><Input value={code} onChange={(e) => setCode(e.target.value)} required /></Field>
           <div className="flex gap-2"><Button variant="danger">Desativar</Button><Button type="button" variant="ghost" onClick={() => setOff(false)}>Cancelar</Button></div>
         </form>

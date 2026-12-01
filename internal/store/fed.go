@@ -186,8 +186,9 @@ func (s *Store) UpsertFedUser(ctx context.Context, providerID int64, subject, us
 	return s.UserByFedSubject(ctx, providerID, subject)
 }
 
-// DeleteFedSessions encerra as sessões de quem entrou pelo provedor (permissões ou configuração mudaram).
-func (s *Store) DeleteFedSessions(ctx context.Context, providerID int64) error {
-	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE source='oidc' AND fed_provider_id=?)", providerID)
+// DeleteFedSessions encerra as sessões de quem entrou pelo provedor (permissões ou configuração mudaram), menos a
+// sessão keep (a de quem fez a mudança; vazio = todas).
+func (s *Store) DeleteFedSessions(ctx context.Context, providerID int64, keep string) error {
+	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE source='oidc' AND fed_provider_id=?) AND id<>?", providerID, keep)
 	return err
 }

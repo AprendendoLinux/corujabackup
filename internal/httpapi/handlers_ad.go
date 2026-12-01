@@ -144,7 +144,7 @@ func (s *Server) saveADConfig(w http.ResponseWriter, r *http.Request, cu *ctxUse
 	}
 	// desligar ou apontar para outro diretório encerra as sessões de quem entrou pelo AD
 	if !cfg.Enabled || saved.Host != cfg.Host || saved.Domain != cfg.Domain || saved.BaseDN != cfg.BaseDN {
-		_ = s.Store.DeleteADSessions(r.Context())
+		s.adChanged(r.Context(), cu)
 	}
 	state := "desligado"
 	if cfg.Enabled {
@@ -254,7 +254,7 @@ func (s *Server) addADMapping(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteADSessions(r.Context()) // o perfil de quem já entrou pode mudar: entra de novo
+	s.adChanged(r.Context(), cu) // o perfil de quem já entrou pode mudar: entra de novo
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", e.Kind+" "+e.Name+" → "+in.Role, s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"id": id})
 }
@@ -283,7 +283,7 @@ func (s *Server) updateADMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteADSessions(r.Context())
+	s.adChanged(r.Context(), cu)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", "permissão "+itoa64(id)+" → "+in.Role, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -302,7 +302,7 @@ func (s *Server) deleteADMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteADSessions(r.Context())
+	s.adChanged(r.Context(), cu)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping.removed", "permissão "+itoa64(id), s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -460,4 +460,51 @@ func adMail(m string) string {
 		return a
 	}
 	return ""
+}
+
+// adChanged é chamado quando as permissões ou a conexão do AD mudam: encerra as sessões dos outros usuários do AD (o
+// novo perfil vale no próximo login) e confere na hora o de quem fez a mudança, se ele mesmo entrou pelo AD. Ele só sai
+// se a mudança tirar o próprio acesso (ou desligar o AD); se o AD não responder, a sessão dele continua como está.
+func (s *Server) adChanged(ctx context.Context, cu *ctxUser) {
+	keep := ""
+	if cu.User.Source == "ad" {
+		keep = cu.Session.IDHash
+	}
+	_ = s.Store.DeleteADSessions(ctx, keep)
+	if keep == "" {
+		return
+	}
+	out := func() { _ = s.Store.DeleteSession(ctx, keep) }
+	cfg, ok, err := s.adConfig(ctx)
+	if err != nil || !ok || !cfg.Enabled {
+		out()
+		return
+	}
+	c, err := s.dir().Open(ctx, cfg)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	id, err := c.Membership(cu.User.Username)
+	switch {
+	case errors.Is(err, directory.ErrNoUser), err != nil && id != nil: // sumiu do AD ou foi desativado lá
+		out()
+		return
+	case err != nil:
+		return
+	case cu.User.ADGUID != "" && !strings.EqualFold(id.GUID, cu.User.ADGUID): // outro objeto com o mesmo login
+		out()
+		return
+	}
+	mappings, err := s.Store.ListADMappings(ctx)
+	if err != nil {
+		return
+	}
+	role, _ := adRole(mappings, id)
+	switch {
+	case role == "":
+		out()
+	case role != cu.User.Role:
+		_ = s.Store.UpdateUser(ctx, cu.User.ID, cu.User.FirstName, cu.User.LastName, role, cu.User.Disabled)
+	}
 }

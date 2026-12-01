@@ -141,6 +141,11 @@ func TestLoginFederado(t *testing.T) {
 	if me := b.mustOK("GET", "/api/me", nil)["user"].(map[string]any); me["role"] != "admin" {
 		t.Fatalf("maior perfil: %v", me)
 	}
+	// a administradora que entrou pelo provedor mexe nas permissões dele sem perder a própria sessão
+	b.mustOK("POST", "/api/fed/providers/"+pid+"/mappings", map[string]any{"kind": "domain", "value": "empresa.com", "role": "viewer"})
+	if code, _ := b.do("GET", "/api/me", nil); code != 200 {
+		t.Fatalf("sessão de quem mudou a permissão: %d", code)
+	}
 	// e-mail não confirmado: a permissão por e-mail não vale (só a do grupo)
 	idp.Claims["email_verified"] = false
 	b = e.browser()

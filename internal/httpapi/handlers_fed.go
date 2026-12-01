@@ -237,7 +237,7 @@ func (s *Server) saveFed(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		s.fedc().Forget(saved.Issuer)
 		// trocou de provedor/cliente ou desligou: quem entrou por ele sai
 		if saved.Issuer != p.Issuer || saved.ClientID != p.ClientID || (saved.Enabled && !p.Enabled) || saved.UsernameClaim != p.UsernameClaim {
-			_ = s.Store.DeleteFedSessions(r.Context(), id)
+			s.fedChanged(r.Context(), id, cu)
 		}
 	}
 	detail := p.Name + " (" + p.Kind + ", " + p.Issuer + ")"
@@ -361,7 +361,7 @@ func (s *Server) addFedMapping(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteFedSessions(r.Context(), id)
+	s.fedChanged(r.Context(), id, cu)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", in.Kind+" "+v+" → "+in.Role, s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true, "id": mid})
 }
@@ -390,7 +390,7 @@ func (s *Server) patchFedMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteFedSessions(r.Context(), id)
+	s.fedChanged(r.Context(), id, cu)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", strconv.FormatInt(mid, 10)+" → "+in.Role, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -409,7 +409,7 @@ func (s *Server) deleteFedMapping(w http.ResponseWriter, r *http.Request, cu *ct
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	_ = s.Store.DeleteFedSessions(r.Context(), id)
+	s.fedChanged(r.Context(), id, cu)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_deleted", strconv.FormatInt(mid, 10), s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -781,4 +781,14 @@ func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.P
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// fedChanged encerra as sessões de quem entrou pelo provedor (permissões ou configuração mudaram), menos a de quem fez a
+// mudança: os grupos dele só chegam num login, então o perfil novo vale quando ele entrar de novo.
+func (s *Server) fedChanged(ctx context.Context, providerID int64, cu *ctxUser) {
+	keep := ""
+	if cu.User.Source == "oidc" && cu.User.FedProviderID == providerID {
+		keep = cu.Session.IDHash
+	}
+	_ = s.Store.DeleteFedSessions(ctx, providerID, keep)
 }

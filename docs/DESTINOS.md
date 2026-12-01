@@ -76,7 +76,7 @@ No servidor NFS, libere o IP do agente em `/etc/exports` e recarregue com `expor
 
 AWS e qualquer serviço compatível com S3 (Wasabi, Backblaze B2, Cloudflare R2, MinIO, SeaweedFS...). O agente fala direto com o bucket, com a chave do storage, assinando cada requisição com AWS Signature V4. Nada passa pelo Server.
 
-- **Storage:** serviço (AWS, ou o endereço do compatível), **região**, **bucket** e a classe de armazenamento (Standard, Intelligent-Tiering, Standard-IA, One Zone-IA ou Glacier Instant Retrieval; Glacier e Deep Archive são recusados porque a leitura não é imediata). O **acesso** é a chave: Access Key ID e Secret Access Key (cifrados no Server). O job escolhe só a pasta dentro do bucket.
+- **Storage:** serviço (AWS, ou o endereço e, se preciso, a região do compatível) e a classe de armazenamento (Standard, Intelligent-Tiering, Standard-IA, One Zone-IA ou Glacier Instant Retrieval; Glacier e Deep Archive são recusados porque a leitura não é imediata). O **acesso** é a chave: Access Key ID e Secret Access Key (cifrados no Server). O **bucket é escolhido no job**, numa lista com os buckets que a chave enxerga (permissão `s3:ListAllMyBuckets`; sem ela, o nome é digitado), e depois a pasta dentro dele. Na AWS, a região de cada bucket é descoberta sozinha.
 - **Envio:** em partes de 16 MiB (crescem sozinhas para arquivos grandes, até ~5 TB), algumas ao mesmo tempo, com no máximo 64 MiB de memória. Cada parte vai assinada com o SHA-256 do próprio conteúdo e com o Content-MD5: o serviço recusa a parte se o que chegou não confere. Uma parte que falha por rede é reenviada.
 - **Conferência:** por padrão, **pelo S3** (as partes já foram conferidas pelo serviço), sem baixar o arquivo de volta. Na AWS, reler o arquivo seria tráfego de saída, cobrado. A conferência completa (relê e compara o SHA-256) continua disponível.
 - **Renomear e "link" (formato pasta aberta):** cópias feitas dentro do serviço; o que não mudou entre execuções não sobe de novo.
@@ -84,12 +84,13 @@ AWS e qualquer serviço compatível com S3 (Wasabi, Backblaze B2, Cloudflare R2,
 - **Teste:** o teste do acesso lista o bucket; o teste do storage grava, renomeia, relê, lista e apaga um arquivo pequeno. Erros comuns são explicados: chave inexistente, segredo errado, sem permissão, bucket inexistente, região errada (com a região certa) e relógio do agente errado.
 - Exige agente **0.0.45** ou mais novo.
 
-**Na AWS:** crie o bucket (bloqueio de acesso público ligado) e um usuário IAM só para o Coruja, sem acesso ao console, com uma política limitada ao bucket:
+**Na AWS:** crie o bucket (bloqueio de acesso público ligado) e um usuário IAM só para o Coruja, sem acesso ao console, com uma política limitada ao bucket (a primeira linha só serve para listar os nomes dos buckets na hora de escolher; sem ela, digite o nome no job):
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
+    { "Effect": "Allow", "Action": ["s3:ListAllMyBuckets"], "Resource": "*" },
     { "Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"],
       "Resource": "arn:aws:s3:::SEU-BUCKET" },
     { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],

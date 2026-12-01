@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,13 @@ func TestS3Real(t *testing.T) {
 
 	if r, err := TestAccess(ctx, c, Env{}); err != nil || !strings.Contains(r.Detail, "chave aceita") {
 		t.Fatalf("teste do acesso: %v %+v", err, r)
+	}
+	noBucket := c
+	noBucket.Bucket = ""
+	if r, err := TestAccess(ctx, noBucket, Env{}); err != nil || !slices.Contains(r.Shares, c.Bucket) {
+		t.Fatalf("lista de buckets: %v %+v", err, r)
+	} else {
+		t.Log(r.Detail, r.Shares)
 	}
 	if r, err := Test(ctx, c, Env{}); err != nil {
 		t.Fatalf("teste do storage: %v", err)

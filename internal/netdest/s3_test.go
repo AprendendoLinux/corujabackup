@@ -39,7 +39,6 @@ func TestS3Configuracao(t *testing.T) {
 	}
 	bad := []Config{
 		{Type: TypeS3, Bucket: "Bucket_Errado", Region: "us-east-1", User: "a", Password: "b"},
-		{Type: TypeS3, Bucket: "demo", Region: "", User: "a", Password: "b"},
 		{Type: TypeS3, Bucket: "demo", Region: "us-east-1", User: "a", Password: ""},
 		{Type: TypeS3, Bucket: "demo", Region: "us-east-1", User: "a", Password: "b", StorageClass: "DEEP_ARCHIVE"},
 		{Type: TypeS3, Bucket: "demo", Region: "us-east-1", User: "a", Password: "b", Host: "https://x/y"},
@@ -65,11 +64,15 @@ func TestS3Configuracao(t *testing.T) {
 	if s := conn.(*s3Conn); s.host != "s3.sa-east-1.amazonaws.com" || !s.path {
 		t.Fatalf("bucket com ponto: %+v", s)
 	}
+	// o bucket é o "local" do job (como o compartilhamento do SMB): um storage, vários buckets
 	e, a, l := ok.Split()
-	if e.User != "" || e.Password != "" || a.User != "AKIA123" || e.Bucket != "demo-bucket" || l.Base != "" {
+	if e.User != "" || e.Password != "" || a.User != "AKIA123" || e.Bucket != "" || l.Share != "demo-bucket" {
 		t.Fatalf("split: %+v %+v %+v", e, a, l)
 	}
-	if j := Join(e, a, Location{Base: "coruja"}); j.Bucket != "demo-bucket" || j.User != "AKIA123" || j.BasePath != "coruja" {
+	if err := e.NormalizeNoLocation(); err != nil {
+		t.Fatalf("storage sem bucket: %v", err)
+	}
+	if j := Join(e, a, Location{Share: "outro-bucket", Base: "coruja"}); j.Bucket != "outro-bucket" || j.User != "AKIA123" || j.BasePath != "coruja" {
 		t.Fatalf("join: %+v", j)
 	}
 	if s := (Access{User: "AKIATIP3SHGBX6TGDRXG"}).Summary(TypeS3); s != "AKIA…DRXG" {

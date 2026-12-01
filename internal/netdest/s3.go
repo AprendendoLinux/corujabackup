@@ -67,18 +67,18 @@ func (c *Config) normalizeS3(needLoc bool) error {
 	if strings.HasSuffix(c.Host, ".amazonaws.com") && !strings.HasPrefix(c.Host, "s3") {
 		return errors.New("endereço da AWS inválido: deixe o campo vazio (o Coruja monta o endereço pela região)")
 	}
-	if c.Region == "" {
-		if c.Host != "" {
-			c.Region = s3DefaultRegio // MinIO e a maioria dos compatíveis aceitam qualquer região
-		} else {
-			return errors.New("informe a região do bucket (ex.: us-east-1, sa-east-1)")
-		}
+	// na AWS a região é descoberta sozinha para cada bucket (vazia = automática); nos compatíveis, us-east-1 serve na
+	// maioria (MinIO, SeaweedFS); B2 e Wasabi usam a região do endereço
+	if c.Region == "" && c.Host != "" {
+		c.Region = s3DefaultRegio
 	}
-	if !s3RegionRE.MatchString(c.Region) {
+	if c.Region != "" && !s3RegionRE.MatchString(c.Region) {
 		return errors.New("região inválida (ex.: us-east-1, sa-east-1)")
 	}
-	if !s3BucketRE.MatchString(c.Bucket) || strings.Contains(c.Bucket, "..") {
-		return errors.New("informe o nome do bucket: 3 a 63 caracteres, só letras minúsculas, números, pontos e hífens")
+	if needLoc || c.Bucket != "" {
+		if !s3BucketRE.MatchString(c.Bucket) || strings.Contains(c.Bucket, "..") {
+			return errors.New("escolha o bucket: 3 a 63 caracteres, só letras minúsculas, números, pontos e hífens")
+		}
 	}
 	if !s3ClassRE.MatchString(c.StorageClass) {
 		return errors.New("classe de armazenamento inválida")
@@ -112,7 +112,10 @@ func (c *Config) normalizeS3(needLoc bool) error {
 }
 
 func (c Config) s3Label() string {
-	where := "AWS " + c.Region
+	where := "AWS"
+	if c.Region != "" {
+		where += " " + c.Region
+	}
 	if c.Host != "" {
 		where = c.Host
 	}
@@ -161,11 +164,23 @@ func s3Transport(skip bool) *http.Transport {
 }
 
 func dialS3(ctx context.Context, c Config) (Conn, error) {
+	if c.Host == "" && c.Bucket != "" && c.Region == "" { // AWS com região automática: pergunta ao S3
+		r, err := s3BucketRegion(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		c.Region = r
+	}
+	if c.Region == "" {
+		c.Region = s3DefaultRegio
+	}
 	s := &s3Conn{c: c, ctx: ctx, hc: &http.Client{Transport: s3Transport(c.SkipVerify)}, scheme: "https", now: time.Now}
 	if c.TLS == TLSNone {
 		s.scheme = "http"
 	}
 	switch {
+	case c.Host == "" && c.Bucket == "": // sem bucket: só a lista de buckets da conta
+		s.host, s.path = "s3."+c.Region+".amazonaws.com", true
 	case c.Host == "":
 		// AWS: virtual-hosted (bucket.s3.região.amazonaws.com); bucket com ponto quebraria o certificado → path-style
 		if strings.Contains(c.Bucket, ".") {
@@ -179,7 +194,7 @@ func dialS3(ctx context.Context, c Config) (Conn, error) {
 			s.host = net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 		}
 		s.path = true
-		if !c.PathStyle && !strings.Contains(c.Bucket, ".") && looksVirtualHosted(c.Host) {
+		if !c.PathStyle && c.Bucket != "" && !strings.Contains(c.Bucket, ".") && looksVirtualHosted(c.Host) {
 			s.host, s.path = c.Bucket+"."+s.host, false
 		}
 	}
@@ -219,6 +234,9 @@ func s3Escape(p string, slash bool) string {
 }
 
 func (s *s3Conn) objectPath(key string) string {
+	if s.c.Bucket == "" {
+		return "/"
+	}
 	if s.path {
 		if key == "" {
 			return "/" + s.c.Bucket
@@ -898,9 +916,24 @@ func (s *s3Conn) RemoveAll(dir string) error {
 // verifiesParts: o envio já foi conferido parte a parte pelo próprio serviço (SHA-256 assinado + Content-MD5).
 func (s *s3Conn) verifiesParts() bool { return true }
 
-// testS3Access confere a chave e o bucket listando o bucket (sem gravar nada).
+// testS3Access confere a chave. Sem bucket (cadastro do storage), lista os buckets que ela enxerga; com bucket, lista o
+// bucket (sem gravar nada).
 func testS3Access(ctx context.Context, c Config) (AccessResult, error) {
 	var out AccessResult
+	if c.Bucket == "" {
+		names, err := s3Buckets(ctx, c)
+		if errors.Is(err, errS3NoList) {
+			out.Detail = errS3NoList.Error()
+			out.Shares = []string{}
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		out.Shares = names
+		out.Detail = fmt.Sprintf("chave aceita; %d bucket(s) visível(is)", len(names))
+		return out, nil
+	}
 	conn, err := dialS3(ctx, c)
 	if err != nil {
 		return out, err
@@ -911,6 +944,86 @@ func testS3Access(ctx context.Context, c Config) (AccessResult, error) {
 		return out, err
 	}
 	drain(resp)
-	out.Detail = fmt.Sprintf("chave aceita; bucket %s acessível (%s)", c.Bucket, map[bool]string{true: "AWS " + c.Region, false: c.Host}[c.Host == ""])
+	out.Detail = fmt.Sprintf("chave aceita; bucket %s acessível (%s)", c.Bucket, map[bool]string{true: "AWS " + s.c.Region, false: c.Host}[c.Host == ""])
+	out.Shares = []string{c.Bucket}
+	return out, nil
+}
+
+// s3Regions guarda a região descoberta de cada bucket da AWS.
+var (
+	s3RegMu sync.Mutex
+	s3Reg   = map[string]string{}
+)
+
+// s3BucketRegion descobre a região de um bucket da AWS: o S3 informa no cabeçalho x-amz-bucket-region, mesmo numa
+// resposta de acesso negado ou de redirecionamento, sem precisar de credenciais.
+func s3BucketRegion(ctx context.Context, c Config) (string, error) {
+	s3RegMu.Lock()
+	r, ok := s3Reg[c.Bucket]
+	s3RegMu.Unlock()
+	if ok {
+		return r, nil
+	}
+	u := "https://" + c.Bucket + ".s3.amazonaws.com/"
+	if strings.Contains(c.Bucket, ".") {
+		u = "https://s3.amazonaws.com/" + c.Bucket
+	}
+	rctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodHead, u, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := (&http.Client{Transport: s3Transport(false), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		return "", s3NetErr(err)
+	}
+	drain(resp)
+	r = resp.Header.Get("x-amz-bucket-region")
+	if r == "" {
+		if resp.StatusCode == http.StatusNotFound {
+			return "", errors.New("o bucket " + c.Bucket + " não existe na AWS (confira o nome)")
+		}
+		return "", fmt.Errorf("não foi possível descobrir a região do bucket %s (HTTP %d)", c.Bucket, resp.StatusCode)
+	}
+	s3RegMu.Lock()
+	s3Reg[c.Bucket] = r
+	s3RegMu.Unlock()
+	return r, nil
+}
+
+// s3Buckets lista os buckets que a chave enxerga (ListBuckets). Sem a permissão s3:ListAllMyBuckets, devolve
+// errS3NoList: a chave vale, mas o bucket tem de ser digitado.
+var errS3NoList = errors.New("chave aceita, mas sem permissão para listar os buckets (s3:ListAllMyBuckets): digite o nome do bucket no job")
+
+func s3Buckets(ctx context.Context, c Config) ([]string, error) {
+	c.Bucket = ""
+	conn, err := dialS3(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	s := conn.(*s3Conn)
+	resp, err := s.do(ctx, http.MethodGet, "", nil, nil, nil)
+	var e *s3Error
+	if errors.As(err, &e) && e.Code == "AccessDenied" {
+		return nil, errS3NoList
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var l struct {
+		Buckets []struct {
+			Name string `xml:"Name"`
+		} `xml:"Buckets>Bucket"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&l); err != nil {
+		return nil, fmt.Errorf("lista de buckets ilegível: %w", err)
+	}
+	out := []string{}
+	for _, b := range l.Buckets {
+		out = append(out, b.Name)
+	}
+	sort.Strings(out)
 	return out, nil
 }

@@ -119,10 +119,10 @@ export default function Jobs({ me }: { me: User }) {
 }
 
 /** Opção de um grupo (bolinha de seleção + texto, que pode conter campos). */
-function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+function Choice({ on, onClick, children, className = '' }: { on: boolean; onClick: () => void; children: ReactNode; className?: string }) {
   return (
     <div role="radio" aria-checked={on} tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick() } }}
-      className={`flex cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-2 rounded-xl border px-3 py-2.5 text-sm transition ${on ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
+      className={`flex cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-2 rounded-xl border px-3 py-2.5 text-sm transition ${className} ${on ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
       <span className={`mr-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${on ? 'border-primary' : 'border-border'}`}>{on && <span className="h-2 w-2 rounded-full bg-primary" />}</span>
       {children}
     </div>
@@ -222,9 +222,9 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   // storage de rede (0.0.39): equipamento com acessos; no SMB e no NFS o job escolhe o compartilhamento/exportação
   const accesses = dest?.accesses ?? []
   const netAcc = !!dest && ['sftp', 'ftp', 'smb', 'nfs'].includes(dest.type)
-  const hasShare = !!dest && ['smb', 'nfs'].includes(dest.type)
+  const hasShare = !!dest && ['smb', 'nfs', 's3'].includes(dest.type)
   const accessId = f.dest_access_id || (accesses.length === 1 ? accesses[0].id : 0)
-  const shareWord = dest?.type === 'nfs' ? 'exportação' : 'compartilhamento'
+  const shareWord = dest?.type === 'nfs' ? 'exportação' : dest?.type === 's3' ? 'bucket' : 'compartilhamento'
   // backup em pasta (arquivos abertos): só jobs de arquivos, fora da nuvem; num storage, sempre direto
   const asDir = filesLike && !destIsCloud && f.format === 'dir'
   const direct = !!dest && !destIsCloud && (f.cloud_direct || asDir) // grava direto no storage, sem arquivo no agente
@@ -429,12 +429,12 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         {f.cloud_account_id !== 0 && (<>
           <div className={hasShare ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
             {hasShare && dest && (
-              <ShareField key={`${dest.id}-${accessId}`} nfs={dest.type === 'nfs'} agentId={Number(f.agent_id)} value={f.dest_share}
+              <ShareField key={`${dest.id}-${accessId}`} kind={dest.type as 'smb' | 'nfs' | 's3'} agentId={Number(f.agent_id)} value={f.dest_share}
                 disabledReason={!accessId ? 'Escolha o acesso primeiro.' : undefined}
                 load={async () => (await api<{ shares?: string[] }>('GET', `/api/clouds/${dest.id}/shares?agent_id=${f.agent_id}&access_id=${accessId}`)).shares ?? []}
                 onChange={(dest_share) => setF((v) => ({ ...v, dest_share, cloud_folder: v.dest_share === dest_share ? v.cloud_folder : '' }))} />
             )}
-            <FolderField key={`${f.cloud_account_id}-${accessId}-${f.dest_share}-${f.dest_base}`} label={dest?.type === 'nfs' ? 'Pasta na exportação' : dest?.type === 'smb' ? 'Pasta no compartilhamento' : 'Pasta no storage'} hint="Automática = Coruja Backup/<agente>/<job>." value={f.cloud_folder} autoText="(automática)"
+            <FolderField key={`${f.cloud_account_id}-${accessId}-${f.dest_share}-${f.dest_base}`} label={dest?.type === 'nfs' ? 'Pasta na exportação' : dest?.type === 'smb' ? 'Pasta no compartilhamento' : dest?.type === 's3' ? 'Pasta no bucket' : 'Pasta no storage'} hint="Automática = Coruja Backup/<agente>/<job>." value={f.cloud_folder} autoText="(automática)"
               disabledReason={hasShare && !f.dest_share.trim() ? `Escolha o ${shareWord} primeiro.` : netAcc && !accessId ? 'Escolha o acesso primeiro.' : undefined}
               onChange={(cloud_folder) => setF((v) => ({ ...v, cloud_folder }))}
               picker={{ title: `Pasta em ${dest?.name ?? 'storage'}`, rootLabel: dest?.name ?? 'Storage',
@@ -465,14 +465,14 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
           )}
           <div>
             <span className="mb-1.5 block text-sm font-medium">Por quanto tempo guardar no storage</span>
-            <div role="radiogroup" aria-label="Retenção no storage" className="space-y-2">
+            <div role="radiogroup" aria-label="Retenção no storage" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Choice on={f.cloud_keep > 0 && !f.cloud_keep_days} onClick={() => setF({ ...f, cloud_keep: f.cloud_keep || 7, cloud_keep_days: 0 })}>
                 As últimas <Count value={f.cloud_keep || 7} min={1} max={3650} onChange={(n) => setF({ ...f, cloud_keep: n, cloud_keep_days: 0 })} unit={chains ? 'semanas' : asDir ? 'pastas' : 'cópias'} />
               </Choice>
               <Choice on={!f.cloud_keep && f.cloud_keep_days > 0} onClick={() => setF({ ...f, cloud_keep: 0, cloud_keep_days: f.cloud_keep_days || 30 })}>
                 Tudo dos últimos <Count value={f.cloud_keep_days || 30} min={1} max={3650} onChange={(n) => setF({ ...f, cloud_keep: 0, cloud_keep_days: n })} unit="dias" />
               </Choice>
-              <Choice on={f.cloud_keep > 0 && f.cloud_keep_days > 0} onClick={() => setF({ ...f, cloud_keep: f.cloud_keep || 7, cloud_keep_days: f.cloud_keep_days || 30 })}>
+              <Choice className="sm:col-span-2" on={f.cloud_keep > 0 && f.cloud_keep_days > 0} onClick={() => setF({ ...f, cloud_keep: f.cloud_keep || 7, cloud_keep_days: f.cloud_keep_days || 30 })}>
                 No máximo <Count value={f.cloud_keep || 7} min={1} max={3650} onChange={(n) => setF({ ...f, cloud_keep: n, cloud_keep_days: f.cloud_keep_days || 30 })} unit={chains ? 'semanas' : asDir ? 'pastas' : 'cópias'} />
                 {' '}e nenhuma com mais de <Count value={f.cloud_keep_days || 30} min={1} max={3650} onChange={(n) => setF({ ...f, cloud_keep: f.cloud_keep || 7, cloud_keep_days: n })} unit="dias" />
               </Choice>

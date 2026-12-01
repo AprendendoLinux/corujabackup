@@ -35,7 +35,7 @@ type Location struct {
 }
 
 // HasLocation diz se o tipo grava num compartilhamento (SMB) ou exportação (NFS) escolhido no job.
-func HasLocation(typ string) bool { return typ == TypeSMB || typ == TypeNFS }
+func HasLocation(typ string) bool { return typ == TypeSMB || typ == TypeNFS || typ == TypeS3 }
 
 // UsesAccesses diz se o tipo tem acessos (credenciais separadas do equipamento). A pasta local não tem.
 func UsesAccesses(typ string) bool { return Is(typ) && typ != TypeLocal }
@@ -53,8 +53,10 @@ func (c Config) Split() (equip Config, acc Access, loc Location) {
 			loc.Share = c.Share
 		case TypeNFS:
 			loc.Share = c.Export
+		case TypeS3:
+			loc.Share = c.Bucket
 		}
-		equip.Share, equip.Export = "", ""
+		equip.Share, equip.Export, equip.Bucket = "", "", ""
 	}
 	return equip, acc, loc
 }
@@ -72,6 +74,8 @@ func Join(equip Config, acc Access, loc Location) Config {
 		c.Share = loc.Share
 	case TypeNFS:
 		c.Export = loc.Share
+	case TypeS3:
+		c.Bucket = loc.Share
 	}
 	return c
 }
@@ -90,9 +94,9 @@ func (c Config) EquipmentLabel() string {
 		return c.Host + " (NFS)"
 	case TypeS3:
 		if c.Host == "" {
-			return "AWS " + c.Region + " › " + c.Bucket
+			return "Amazon S3 (AWS)"
 		}
-		return c.Host + " › " + c.Bucket
+		return c.Host + " (S3)"
 	}
 	return c.Host + ":" + strconv.Itoa(c.Port)
 }

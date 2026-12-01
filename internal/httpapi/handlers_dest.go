@@ -408,7 +408,7 @@ func (s *Server) destWriteTest(w http.ResponseWriter, r *http.Request, _ *ctxUse
 	}
 	if err := cfg.Normalize(); err != nil { // valida compartilhamento e pasta base antes de juntar a pasta do job
 		if netdest.HasLocation(cfg.Type) && strings.TrimSpace(in.Share) == "" {
-			writeErr(w, 400, "escolha o compartilhamento (ou a exportação NFS) antes de testar")
+			writeErr(w, 400, "escolha o compartilhamento, a exportação NFS ou o bucket antes de testar")
 			return
 		}
 		writeErr(w, 400, err.Error())

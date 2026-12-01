@@ -98,9 +98,19 @@ func (s *Server) checkEmailCode(ctx context.Context, u *store.User, purpose, cod
 
 // begin2FA abre a sessão pendente do segundo fator; no 2FA por e-mail, já manda o código.
 func (s *Server) begin2FA(w http.ResponseWriter, r *http.Request, u *store.User) {
-	if err := s.startSession(r.Context(), w, r, u.ID, true); err != nil {
+	out, err := s.pending2FA(w, r, u)
+	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// pending2FA abre a sessão pendente do segundo fator (e manda o código, no 2FA por e-mail). Devolve o que a tela precisa
+// saber: o método, a dica do e-mail e um erro de envio.
+func (s *Server) pending2FA(w http.ResponseWriter, r *http.Request, u *store.User) (map[string]any, error) {
+	if err := s.startSession(r.Context(), w, r, u.ID, true); err != nil {
+		return nil, err
 	}
 	out := map[string]any{"ok": true, "needs_2fa": true, "method": "totp"}
 	if u.MFAMethod == "email" {
@@ -110,7 +120,7 @@ func (s *Server) begin2FA(w http.ResponseWriter, r *http.Request, u *store.User)
 			out["send_error"] = err.Error() + ". Use um código de recuperação."
 		}
 	}
-	writeJSON(w, 200, out)
+	return out, nil
 }
 
 // resend2FA manda de novo o código do login (sessão pendente do 2FA por e-mail).
@@ -139,7 +149,7 @@ func (s *Server) resend2FA(w http.ResponseWriter, r *http.Request) {
 func (s *Server) mfaOptions(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	writeJSON(w, 200, map[string]any{
 		"enabled": cu.User.TOTPEnabled, "method": cu.User.MFAMethod, "email": cu.User.Email,
-		"email_available": notify.MailReady(r.Context(), s.Store, s.Box), "email_editable": cu.User.Source != "ad",
+		"email_available": notify.MailReady(r.Context(), s.Store, s.Box), "email_editable": !cu.User.External(),
 	})
 }
 
@@ -151,8 +161,8 @@ func (s *Server) setMyEmail(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	if !decode(w, r, &in) {
 		return
 	}
-	if cu.User.Source == "ad" {
-		writeErr(w, 409, "seu e-mail vem do Active Directory")
+	if cu.User.External() {
+		writeErr(w, 409, "seu e-mail vem do "+extName(cu.User))
 		return
 	}
 	if cu.User.TOTPEnabled && cu.User.MFAMethod == "email" {
@@ -192,7 +202,7 @@ func (s *Server) emailCodeSend(w http.ResponseWriter, r *http.Request, cu *ctxUs
 			writeErr(w, 409, "o 2FA já está ativo: desative o atual para trocar de método")
 			return
 		}
-		if u.Source != "ad" && strings.TrimSpace(in.Email) != "" {
+		if !u.External() && strings.TrimSpace(in.Email) != "" {
 			a, err := notify.CheckAddress(in.Email)
 			if err != nil {
 				writeErr(w, 400, err.Error())
@@ -263,7 +273,7 @@ func (s *Server) emailMFAEnable(w http.ResponseWriter, r *http.Request, cu *ctxU
 		hashes[i] = auth.SHA256Hex(x)
 	}
 	hj, _ := json.Marshal(hashes)
-	if cu.User.Source != "ad" {
+	if !cu.User.External() {
 		_ = s.Store.SetEmail(r.Context(), cu.User.ID, email)
 	}
 	if err := s.Store.EnableMFA(r.Context(), cu.User.ID, "email", string(hj)); err != nil {

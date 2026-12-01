@@ -122,6 +122,18 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
   const [caps, setCaps] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sso, setSso] = useState<{ id: number; name: string; kind: string }[]>([])
+  const [going, setGoing] = useState(0)
+  useEffect(() => {
+    api<{ providers: { id: number; name: string; kind: string }[] }>('GET', '/api/login/providers').then((r) => setSso(r.providers)).catch(() => {})
+    // volta do login da empresa: erro, ou o 2FA do Coruja (sessão pendente já aberta)
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('sso_erro') || q.get('sso')) {
+      if (q.get('sso_erro')) setErr(q.get('sso_erro')!)
+      if (q.get('sso') === '2fa') { setMfa({ method: q.get('metodo') ?? 'totp', hint: q.get('dica') ?? undefined, sendError: q.get('erro_envio') ?? undefined }); setStep('2fa') }
+      window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+    }
+  }, [])
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setErr('')
     try {
@@ -178,6 +190,17 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
         <ErrorBox message={err} />
         <Button className="h-11 w-full text-base" disabled={busy}>{busy ? <><Spinner className="h-4 w-4" />Entrando…</> : 'Entrar'}</Button>
       </form>
+      {sso.length > 0 && (
+        <div className="mt-5 space-y-2">
+          <div className="flex items-center gap-3 text-xs uppercase tracking-wide text-muted"><span className="h-px flex-1 bg-border" />ou<span className="h-px flex-1 bg-border" /></div>
+          {sso.map((p) => (
+            <button key={p.id} type="button" disabled={going !== 0} onClick={() => { setGoing(p.id); window.location.href = `/auth/oidc/${p.id}/start` }}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium transition hover:border-primary hover:text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60">
+              {going === p.id ? <Spinner className="h-4 w-4" /> : <Icon name="conta" size={18} />}{p.name}
+            </button>
+          ))}
+        </div>
+      )}
     </Shell>
   )
 }

@@ -105,8 +105,9 @@ func (s *Store) UpsertADUser(ctx context.Context, guid, username, first, last, e
 	return s.UserByADGUID(ctx, guid)
 }
 
-// DeleteADSessions encerra as sessões de todos os usuários do AD (ao mudar as permissões ou a conexão).
-func (s *Store) DeleteADSessions(ctx context.Context) error {
-	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE source='ad')")
+// DeleteADSessions encerra as sessões dos usuários do AD (ao mudar as permissões ou a conexão), menos a sessão keep
+// (a de quem fez a mudança, que é conferida à parte; vazio = todas).
+func (s *Store) DeleteADSessions(ctx context.Context, keep string) error {
+	_, err := s.DB.ExecContext(ctx, "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE source='ad') AND id<>?", keep)
 	return err
 }

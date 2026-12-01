@@ -15,10 +15,12 @@ export default function Account({ me, recoveryLeft, reload }: { me: User; recove
       </div>
       {flags.needs2FA && !me.totp_enabled && <div className="rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm"><b>A política de segurança exige a verificação em duas etapas.</b> Ative o 2FA abaixo para continuar usando o sistema.</div>}
       <Photo me={me} reload={reload} />
-      {me.source === 'ad' ? (
+      {me.source === 'ad' || me.source === 'oidc' ? (
         <Card>
           <h2 className="mb-1 font-semibold">Seus dados e senha</h2>
-          <p className="text-sm text-muted">Você entra pelo Active Directory com <b className="font-mono">{me.username}</b>. Nome, e-mail, perfil e senha vêm do AD e são atualizados a cada login: para trocar a senha, use o Windows (Ctrl+Alt+Del) ou fale com o suporte de TI.</p>
+          {me.source === 'ad'
+            ? <p className="text-sm text-muted">Você entra pelo Active Directory com <b className="font-mono">{me.username}</b>. Nome, e-mail, perfil e senha vêm do AD e são atualizados a cada login: para trocar a senha, use o Windows (Ctrl+Alt+Del) ou fale com o suporte de TI.</p>
+            : <p className="text-sm text-muted">Você entra pelo login da empresa (OAuth / OpenID Connect) como <b className="font-mono">{me.username}</b>. Nome, e-mail e perfil vêm do provedor e são atualizados a cada login; a senha é a do provedor, nunca do Coruja.</p>}
           {me.email && <p className="mt-2 text-sm">E-mail: <b>{me.email}</b></p>}
         </Card>
       ) : (<>
@@ -197,7 +199,7 @@ function TwoFA({ me, recoveryLeft, reload }: { me: User; recoveryLeft: number; r
       )}
       {off && (
         <form onSubmit={disable} className="grid max-w-md gap-3">
-          <Field label={me.source === 'ad' ? 'Senha do Windows (AD)' : 'Senha'}><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
+          {me.source !== 'oidc' && <Field label={me.source === 'ad' ? 'Senha do Windows (AD)' : 'Senha'}><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>}
           <Field label={viaEmail ? 'Código enviado por e-mail (ou de recuperação)' : 'Código do aplicativo (ou de recuperação)'}>
             <div className="flex gap-2">
               <Input value={code} onChange={(e) => setCode(e.target.value)} required />

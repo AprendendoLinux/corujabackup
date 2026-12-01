@@ -28,7 +28,7 @@ export type User = {
   id: number; username: string; display_name: string; first_name?: string; last_name?: string; role: 'admin' | 'operator' | 'viewer'
   totp_enabled: boolean; disabled: boolean; created_at: string; last_login_at: string | null; avatar_version?: string
   must_change_password?: boolean // senha padrão (admin/admin): troca obrigatória antes de usar o sistema
-  source?: 'local' | 'ad' // ad: login pelo Active Directory (perfil, nome e senha vêm do AD)
+  source?: 'local' | 'ad' | 'oidc' // ad: Active Directory; oidc: login federado (perfil, nome e senha vêm de lá)
   email?: string; mfa_method?: 'totp' | 'email' // com o 2FA ativo (totp_enabled), qual método vale
 }
 /** Nome completo do usuário ou, sem nome, o login. */

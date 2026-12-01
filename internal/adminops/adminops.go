@@ -25,6 +25,9 @@ func ResetPassword(ctx context.Context, st *store.Store, username, newPassword s
 	if u.Source == "ad" {
 		return fmt.Errorf("%q é um usuário do Active Directory: a senha é a do AD (para entrar sem o AD, use um administrador local)", username)
 	}
+	if u.Source == "oidc" {
+		return fmt.Errorf("%q entra pelo login federado (provedor OpenID Connect) e não tem senha no Coruja (para entrar sem o provedor, use um administrador local)", username)
+	}
 	if err := auth.ValidatePassword(newPassword); err != nil {
 		return err
 	}

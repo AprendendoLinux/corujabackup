@@ -269,6 +269,27 @@ func TestLoginPeloActiveDirectory(t *testing.T) {
 		t.Fatalf("a sessão do administrador local continua: %d", code)
 	}
 
+	// quem mexe nas permissões, tendo entrado pelo AD, não perde a própria sessão; o perfil dele é conferido na hora
+	_, _, c = login("ana", "senha-ana") // administradora pelo usuário dela
+	m := c.mustOK("POST", "/api/ad/mappings", map[string]any{"guid": gAdmins, "role": "operator"})
+	if me := c.mustOK("GET", "/api/me", nil)["user"].(map[string]any); me["role"] != "admin" {
+		t.Fatalf("administradora do AD depois de mudar uma permissão: %v", me)
+	}
+	c.mustOK("PATCH", "/api/ad/mappings/"+jsonNum(m["id"].(float64)), map[string]any{"role": "viewer"})
+	ms := c.mustOK("GET", "/api/ad/mappings", nil)["mappings"].([]any)
+	var ownID float64
+	for _, x := range ms {
+		if x.(map[string]any)["guid"] == uAna {
+			ownID = x.(map[string]any)["id"].(float64)
+		}
+	}
+	// tirar a própria permissão de administradora: o perfil cai na hora para o do grupo (operadora), sem desconectar
+	c.mustOK("DELETE", "/api/ad/mappings/"+jsonNum(ownID), nil)
+	if me := c.mustOK("GET", "/api/me", nil)["user"].(map[string]any); me["role"] != "operator" {
+		t.Fatalf("perfil recalculado ao tirar a própria permissão: %v", me)
+	}
+	adm.mustOK("POST", "/api/ad/mappings", map[string]any{"guid": uAna, "role": "admin"})
+
 	// senha errada, sem permissão, conta desativada, AD fora do ar
 	if code, m, _ := login("ana", "errada"); code != 401 || m["error"] != loginFailMsg {
 		t.Fatalf("senha errada: %d %v", code, m)

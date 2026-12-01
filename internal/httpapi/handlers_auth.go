@@ -104,11 +104,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	hash := auth.DummyHash // gasta o mesmo tempo quando o usuário não existe
-	if err == nil && u.Source != "ad" {
+	if err == nil && !u.External() {
 		hash = u.PasswordHash
 	}
 	okPass := auth.CheckPassword(in.Password, hash)
-	if err != nil || !okPass || u.Disabled {
+	if err != nil || !okPass || u.Disabled || u.External() {
 		s.LoginLimiter.Fail("ip:" + ip)
 		s.LoginLimiter.Fail("u:" + name)
 		s.Store.Audit(r.Context(), 0, name, "login.failed", "", ip)
@@ -224,6 +224,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxU
 		writeErr(w, 409, "sua senha é a do Active Directory: troque-a no Windows (Ctrl+Alt+Del) ou com o suporte de TI")
 		return
 	}
+	if cu.User.Source == "oidc" {
+		writeErr(w, 409, "você entra pelo login da empresa: a senha é a do provedor, não do Coruja")
+		return
+	}
 	if !auth.CheckPassword(in.Current, cu.User.PasswordHash) {
 		writeErr(w, 400, "a senha atual está incorreta")
 		return
@@ -253,8 +257,8 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	if !decodeLoose(w, r, &in) {
 		return
 	}
-	if cu.User.Source == "ad" {
-		writeErr(w, 409, "seu nome vem do Active Directory e é atualizado a cada login")
+	if cu.User.External() {
+		writeErr(w, 409, "seu nome vem do "+extName(cu.User)+" e é atualizado a cada login")
 		return
 	}
 	if !in.given() {
@@ -339,7 +343,8 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 409, "o 2FA não está ativo")
 		return
 	}
-	if !s.checkUserPassword(r.Context(), cu.User, in.Password) || !s.checkSecondFactor(r, cu.User, in.Code, "disable") {
+	// quem entra pelo login federado não tem senha no Coruja: basta o código do 2FA
+	if (cu.User.Source != "oidc" && !s.checkUserPassword(r.Context(), cu.User, in.Password)) || !s.checkSecondFactor(r, cu.User, in.Code, "disable") {
 		writeErr(w, 400, "senha ou código incorretos")
 		return
 	}
@@ -356,4 +361,12 @@ func decodeLoose(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// extName é de onde vêm o nome, o perfil e a senha de um usuário externo, para as mensagens.
+func extName(u *store.User) string {
+	if u.Source == "oidc" {
+		return "login da empresa (provedor)"
+	}
+	return "Active Directory"
 }

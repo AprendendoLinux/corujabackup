@@ -22,6 +22,11 @@ func isDup(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "Error 1062") || strings.Contains(err.Error(), "Duplicate entry"))
 }
 
+// isFK: chave estrangeira violada (o registro pai não existe).
+func isFK(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "Error 1452") || strings.Contains(err.Error(), "foreign key constraint fails"))
+}
+
 // ---------------------------------------------------------------- usuários
 
 type User struct {
@@ -42,21 +47,24 @@ type User struct {
 	AvatarVersion   string     `json:"avatar_version"` // vazio = sem foto
 	// MustChangePassword: só pode trocar a senha antes de usar o sistema (o admin/admin criado na primeira subida)
 	MustChangePassword bool `json:"must_change_password"`
-	// Source: "local" (senha no Coruja) ou "ad" (login pelo Active Directory; perfil vem das permissões do AD)
+	// Source: "local" (senha no Coruja), "ad" (login pelo Active Directory) ou "oidc" (login federado por um provedor
+	// OpenID Connect); nos dois últimos, o perfil vem das permissões e não há senha no Coruja
 	Source string `json:"source"`
 	ADGUID string `json:"-"`
+	// FedProviderID: o provedor do usuário "oidc"
+	FedProviderID int64 `json:"fed_provider_id,omitempty"`
 	// Email: endereço do usuário (2FA por e-mail); MFAMethod: com o 2FA ativo, "totp" (aplicativo) ou "email"
 	Email     string `json:"email"`
 	MFAMethod string `json:"mfa_method"`
 }
 
-const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password, source, COALESCE(ad_guid,''), email, mfa_method"
+const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password, source, COALESCE(ad_guid,''), email, mfa_method, COALESCE(fed_provider_id,0)"
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var ll sql.NullTime
 	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &u.TOTPSecret, &u.TOTPEnabled,
-		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword, &u.Source, &u.ADGUID, &u.Email, &u.MFAMethod); err != nil {
+		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword, &u.Source, &u.ADGUID, &u.Email, &u.MFAMethod, &u.FedProviderID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -362,6 +370,7 @@ func (s *Store) SealedSamples(ctx context.Context) []string {
 		"SELECT config FROM notification_channels LIMIT 3",
 		"SELECT db_config FROM jobs WHERE db_config IS NOT NULL AND db_config<>'' LIMIT 3",
 		"SELECT v FROM settings WHERE k='ad.config' AND v<>''",
+		"SELECT config FROM fed_providers LIMIT 3",
 	} {
 		rows, err := s.DB.QueryContext(ctx, q)
 		if err != nil {
@@ -397,3 +406,7 @@ func (s *Store) Avatar(ctx context.Context, id int64) ([]byte, string, error) {
 	}
 	return b, typ, err
 }
+
+// External diz se o usuário entra por um sistema de fora (AD ou provedor OIDC): sem senha no Coruja, perfil e nome vêm
+// de lá.
+func (u *User) External() bool { return u.Source == "ad" || u.Source == "oidc" }

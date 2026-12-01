@@ -74,7 +74,7 @@ func wrap76(b []byte) []byte {
 }
 
 // BuildMessage monta o e-mail MIME: texto + HTML (com imagem embutida opcional) + anexos.
-func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inline *Inline, atts []Attachment, now time.Time) ([]byte, error) {
+func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inlines []Inline, atts []Attachment, now time.Time) ([]byte, error) {
 	if len(to) == 0 {
 		return nil, errors.New("sem destinatários")
 	}
@@ -133,21 +133,27 @@ func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inli
 		return nil, err
 	}
 	_, _ = ap.Write(altBuf.Bytes())
-	if inline != nil {
-		ip, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {inline.MIME}, "Content-Transfer-Encoding": {"base64"},
-			"Content-ID": {"<" + inline.CID + ">"}, "Content-Disposition": {`inline; filename="` + inline.CID + `"`}})
+	for _, in := range inlines {
+		ip, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {in.MIME}, "Content-Transfer-Encoding": {"base64"},
+			"Content-ID": {"<" + in.CID + ">"}, "Content-Disposition": {mime.FormatMediaType("inline", map[string]string{"filename": in.CID})}})
 		if err != nil {
 			return nil, err
 		}
-		_, _ = ip.Write(wrap76(inline.Data))
+		_, _ = ip.Write(wrap76(in.Data))
 	}
 	if err := related.Close(); err != nil {
 		return nil, err
 	}
 	_, _ = mp.Write(relBuf.Bytes())
 	for _, a := range atts {
-		p, err := mixed.CreatePart(textproto.MIMEHeader{"Content-Type": {a.MIME + `; name="` + a.Name + `"`}, "Content-Transfer-Encoding": {"base64"},
-			"Content-Disposition": {`attachment; filename="` + a.Name + `"`}})
+		// nomes com acento ou espaço vão codificados (RFC 2231): chegam inteiros em qualquer cliente
+		mt, params, err := mime.ParseMediaType(a.MIME) // o tipo pode trazer parâmetros (ex.: charset)
+		if err != nil {
+			mt, params = "application/octet-stream", map[string]string{}
+		}
+		params["name"] = a.Name
+		p, err := mixed.CreatePart(textproto.MIMEHeader{"Content-Type": {mime.FormatMediaType(mt, params)}, "Content-Transfer-Encoding": {"base64"},
+			"Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": a.Name})}})
 		if err != nil {
 			return nil, err
 		}

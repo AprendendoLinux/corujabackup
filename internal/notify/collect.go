@@ -125,7 +125,8 @@ func lum(hex string) float64 {
 
 func rowFrom(r store.Run, kind string) report.RunRow {
 	return report.RunRow{ID: r.ID, Job: r.JobName, Agent: r.AgentName, Kind: kind, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Scheduled: r.ScheduledFor,
-		BytesOut: r.BytesOutput, Files: r.Files, CloudStatus: r.CloudStatus, CloudPath: r.CloudPath, VerifiedBy: r.CloudVerifiedBy, Error: r.Error, OutputName: r.OutputName}
+		BytesOut: r.BytesOutput, Files: r.Files, CloudStatus: r.CloudStatus, CloudPath: r.CloudPath, VerifiedBy: r.CloudVerifiedBy, Error: r.Error, OutputName: r.OutputName,
+		BackupKind: r.BackupKind, Dest: r.DestName}
 }
 
 const onlineWindow = 90 * time.Second
@@ -135,8 +136,13 @@ const HistoryDays = 14
 
 // Collect monta o relatório diário das últimas 24 h (até "now").
 func Collect(ctx context.Context, st *store.Store, brand report.Brand, now time.Time, loc *time.Location) (*report.Daily, error) {
-	from := now.Add(-24 * time.Hour)
-	runs, err := st.RunsBetween(ctx, from, now)
+	return CollectRange(ctx, st, brand, now, now.Add(-24*time.Hour), now, loc)
+}
+
+// CollectRange monta o relatório das execuções que começaram em [from, to) (um ciclo da estratégia); o resto (jobs,
+// agentes, nuvens) é o estado em "now".
+func CollectRange(ctx context.Context, st *store.Store, brand report.Brand, now, from, to time.Time, loc *time.Location) (*report.Daily, error) {
+	runs, err := st.RunsBetween(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +155,7 @@ func Collect(ctx context.Context, st *store.Store, brand report.Brand, now time.
 	agents, _ := st.ListAgents(ctx)
 	clouds, _ := st.ListClouds(ctx)
 
-	d := &report.Daily{Brand: brand, Loc: loc, Generated: now, From: from, To: now}
+	d := &report.Daily{Brand: brand, Loc: loc, Generated: now, From: from, To: to}
 	agentName := map[int64]string{}
 	for _, a := range agents {
 		agentName[a.ID] = a.Name

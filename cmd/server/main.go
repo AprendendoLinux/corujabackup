@@ -113,6 +113,11 @@ func main() {
 	} else if n > 0 {
 		log.Info("canais de notificação convertidos para os remetentes centrais", "canais", n)
 	}
+	if n, err := notify.ConvertLegacyRules(ctx, st); err != nil {
+		log.Error("não foi possível converter as regras de notificação para a estratégia (as antigas continuam valendo)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("regras de notificação convertidas para a estratégia", "regras", n)
+	}
 	hub.Notify = notifier
 	dialer := agentsrv.NewDialer(st.DialTargets) // o Server conecta em cada agente cadastrado (host:porta)
 	hub.Dialer = dialer

@@ -25,6 +25,11 @@ func sample() Daily {
 	r2 := mk("Bancos de dados", "umami-db", "ok", 7, 207<<20, "ok", "")
 	r3 := mk("Arquivos do server3", "umami-server3", "failed", 5, 3<<30, "failed", "o backup local foi concluído e conferido, mas o envio para a nuvem falhou: sessão expirada (ç ã é ü)")
 	r4 := mk("Home dos usuários", "umami-server3", "warning", 6, 900<<20, "ok", "")
+	r1.Dest, r2.Dest, r4.Dest = "OneDrive Umami", "nas-cpd › /volume1/backup", "OneDrive Umami"
+	r1.BackupKind, r4.BackupKind = "incremental", "incremental"
+	r2.Kind = "database"
+	r3.Dest = "OneDrive Umami"
+	r3.LogTail = []string{"05:00:01 iniciando o job \"Arquivos do server3\" (schedule)", "05:00:02 copiando /srv/arquivos", "05:06:40 arquivo gerado: 3.0 GiB", "05:06:58 conferência local ok (sha256)", "05:07:10 enviando para OneDrive Umami", "05:07:12 envio para a nuvem falhou: sessão expirada (ç ã é ü)"}
 	d := Daily{Brand: DefaultBrand(), Loc: loc, Generated: now, From: now.Add(-24 * time.Hour), To: now,
 		Counts: Counts{OK: 2, Warning: 1, Failed: 1}, Overall: "fail",
 		Jobs: []JobRow{{Name: "Servidor web", Agent: "umami-server2", Enabled: true, Last: &r1}, {Name: "Bancos de dados", Agent: "umami-db", Enabled: true, Last: &r2},
@@ -56,7 +61,7 @@ func sample() Daily {
 
 func TestRelatorioDiarioHTMLEscapaEContem(t *testing.T) {
 	d := sample()
-	d.Jobs[0].Name = `<script>alert("x")</script> & cia`
+	d.Runs[0].Job = `<script>alert("x")</script> & cia`
 	h := d.HTML()
 	for _, want := range []string{"Relatório de backup", "Tudo certo", "&lt;script&gt;", "umami-server3", "88%", "Desenvolvido por", "Henrique Fagundes", "Precisa de atenção", "cid:" + "logo"} {
 		if want == "Tudo certo" || want == "cid:logo" {
@@ -80,9 +85,10 @@ func TestRelatorioDiarioHTMLEscapaEContem(t *testing.T) {
 
 func TestTelegramRespeitaOLimiteEEscapa(t *testing.T) {
 	d := sample()
-	for i := 0; i < 300; i++ {
-		r := d.Runs[0]
-		d.Jobs = append(d.Jobs, JobRow{Name: fmt.Sprintf("Job <%d> & mais um nome bem comprido para encher a mensagem", i), Agent: "srv", Enabled: true, Last: &r})
+	for i := 0; i < 300; i++ { // muitas falhas: a lista é cortada com "e mais"
+		r := d.Runs[2]
+		r.Job = fmt.Sprintf("Job <%d> & mais um nome bem comprido para encher a mensagem", i)
+		d.Runs = append(d.Runs, r)
 	}
 	tg := d.Telegram()
 	if len(tg) > 4096 {
@@ -92,7 +98,7 @@ func TestTelegramRespeitaOLimiteEEscapa(t *testing.T) {
 		t.Fatalf("truncamento/escape:\n%s", tg[:300])
 	}
 	ev := RunEvent{Brand: DefaultBrand(), Run: d.Runs[2]}
-	if s := ev.Telegram(); !strings.Contains(s, "Falhou") || !strings.Contains(s, "<code>") || len(s) > 4096 {
+	if s := ev.Telegram(); !strings.Contains(s, "Falha no backup") || !strings.Contains(s, "<code>") || len(s) > 4096 {
 		t.Fatal(s)
 	}
 	long := ev
@@ -126,8 +132,22 @@ func TestPDFA4ComVariasPaginasESemPaginaEmBranco(t *testing.T) {
 		os.WriteFile(filepath.Join(out, "relatorio.pdf"), pdf, 0o644)
 		os.WriteFile(filepath.Join(out, "relatorio-grande.pdf"), big, 0o644)
 		os.WriteFile(filepath.Join(out, "relatorio.html"), []byte(d.HTML()), 0o644)
-		ev := RunEvent{Brand: DefaultBrand(), Run: sample().Runs[2]}
+		ev := RunEvent{Brand: DefaultBrand(), Run: sample().Runs[2], AttachPDF: true, AttachLog: true}
 		os.WriteFile(filepath.Join(out, "evento.html"), []byte(ev.HTML()), 0o644)
+		epdf, _ := ev.PDF()
+		os.WriteFile(filepath.Join(out, "evento.pdf"), epdf, 0o644)
+		cy := sample()
+		cy.Cycle, cy.AttachPDF, cy.AttachLogs = true, true, true
+		html := cy.HTML()
+		for _, im := range cy.Images() { // no navegador, as imagens do e-mail viram arquivos ao lado
+			os.WriteFile(filepath.Join(out, im.CID+".png"), im.Data, 0o644)
+			html = strings.ReplaceAll(html, "cid:"+im.CID, im.CID+".png")
+		}
+		os.WriteFile(filepath.Join(out, "ciclo.html"), []byte(html), 0o644)
+		cpdf, _ := cy.PDF()
+		os.WriteFile(filepath.Join(out, "ciclo.pdf"), cpdf, 0o644)
+		os.WriteFile(filepath.Join(out, "telegram-ciclo.txt"), []byte(cy.Telegram()), 0o644)
+		os.WriteFile(filepath.Join(out, "telegram-evento.txt"), []byte(ev.Telegram()), 0o644)
 	}
 }
 
@@ -137,10 +157,13 @@ func TestEventoDeAgenteOfflineEExecucao(t *testing.T) {
 		t.Fatal("evento de agente offline")
 	}
 	e := RunEvent{Brand: DefaultBrand(), Run: sample().Runs[0]}
-	for _, s := range []string{e.HTML(), e.Text(), e.Telegram()} {
+	for _, s := range []string{e.HTML(), e.Text()} {
 		if !strings.Contains(s, "Servidor web") || !strings.Contains(s, "quickxor") {
 			t.Fatalf("evento sem os dados:\n%s", s)
 		}
+	}
+	if tg := e.Telegram(); !strings.Contains(tg, "Servidor web") || !strings.Contains(tg, "Backup concluído") || !strings.Contains(tg, "conferido") {
+		t.Fatalf("Telegram do evento:\n%s", tg)
 	}
 }
 

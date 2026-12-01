@@ -53,6 +53,16 @@ Em **Notificações › Remetentes** ficam, para o sistema inteiro, **um** servi
 - Em **Destinatários**, as listas dizem quem recebe: endereços de e-mail ou destinatários do bot. As regras escolhem as listas.
 - Na atualização para a 0.0.43, os canais antigos (cada um com o próprio SMTP ou token) passam sozinhos para esse modelo: o primeiro SMTP vira o remetente e o primeiro token vira o bot, com os chats como destinatários.
 
+## Estratégia de notificação
+
+Em **Notificações › Estratégia** fica como o sistema avisa sobre os backups. Cada bloco tem um botão de ligar e as listas de destinatários (e-mail e/ou Telegram, juntos ou separados):
+
+- **A cada job:** um aviso por execução, logo que ela termina, para falha (inclui backups perdidos), aviso e/ou sucesso. No e-mail vão os números da execução, o motivo da falha, as últimas linhas do log e, se marcados, os anexos: o **relatório da execução em PDF** e o **log completo**. No Telegram, uma mensagem curta com o motivo. As etapas de um job com várias etapas não avisam sozinhas: o aviso é o do job principal.
+- **Resumo consolidado:** um único envio por ciclo, em um ou mais horários por dia. O ciclo vai do horário anterior até o atual (com 07:00 e 19:00, o das 07:00 traz o que rodou desde as 19:00 da véspera; com um horário só, as 24 horas anteriores). Ele pode **esperar** os jobs do ciclo que ainda estão rodando (até 240 minutos) e ser enviado **só quando houver problema**. O e-mail traz o resumo executivo (jobs processados, sucesso, avisos, falhas, em andamento, taxa de sucesso, tempo total de processamento), gráficos (distribuição por estado e os últimos 14 dias), a lista das execuções com tipo, duração, tamanho e erros, e os anexos: o **relatório completo em PDF** (com o detalhe de cada execução e o log das que falharam) e os **logs das execuções** num `.zip`. No Telegram vão os números, o status geral e só os jobs que precisam de atenção, cada um com o motivo.
+- **Agente offline:** avisa quando um agente fica N minutos sem sinal.
+
+Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **não avisar** a cada execução (continua no resumo), na etapa **Revisão** do editor do job. Na atualização para a 0.0.43, as regras antigas viram a estratégia sozinhas.
+
 ## Monitoramento
 - **Métricas Prometheus**: em **Segurança**, gere o token e use o trecho de `prometheus.yml` mostrado. Principais séries:
   `coruja_agents{state}`, `coruja_job_last_run_ok{job,agent,status}`, `coruja_job_last_run_timestamp_seconds`, `coruja_runs_24h{status}`,

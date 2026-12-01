@@ -83,12 +83,18 @@ type RuleParams struct {
 	OfflineMin   int    `json:"offline_minutes,omitempty"` // agent_offline
 	AttachPDF    bool   `json:"attach_pdf"`
 	OnlyProblems bool   `json:"only_problems,omitempty"` // daily_report: não envia se tudo estiver bem
+	// estratégia (0.0.43)
+	Events     []string `json:"events,omitempty"`       // a cada job: failed | warning | ok (failed inclui perdidos)
+	Times      []string `json:"times,omitempty"`        // resumo: um ou mais horários HH:MM por dia (o ciclo vai do anterior a este)
+	AttachLogs bool     `json:"attach_logs,omitempty"`  // anexar os logs das execuções
+	WaitMin    int      `json:"wait_minutes,omitempty"` // resumo: esperar até N minutos pelos jobs do ciclo ainda em andamento
 }
 
 type Rule struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
-	Event      string     `json:"event"` // run_failed | run_warning | run_ok | daily_report | agent_offline
+	Event      string     `json:"event"`   // run_failed | run_warning | run_ok | run_any | daily_report | agent_offline
+	Managed    string     `json:"managed"` // "" = regra avulsa; job | summary | offline = parte da estratégia
 	Enabled    bool       `json:"enabled"`
 	JobIDs     []int64    `json:"job_ids"`
 	ChannelIDs []int64    `json:"channel_ids"`
@@ -111,7 +117,7 @@ func ruleJSON(r *Rule) (jobs, chans, params string) {
 
 func (s *Store) CreateRule(ctx context.Context, r *Rule) (int64, error) {
 	j, c, p := ruleJSON(r)
-	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_rules (name, event, enabled, job_ids, channel_ids, params) VALUES (?,?,?,?,?,?)", r.Name, r.Event, r.Enabled, j, c, p)
+	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_rules (name, event, enabled, job_ids, channel_ids, params, managed) VALUES (?,?,?,?,?,?,?)", r.Name, r.Event, r.Enabled, j, c, p, r.Managed)
 	if err != nil {
 		if isDup(err) {
 			return 0, ErrDuplicate
@@ -133,7 +139,7 @@ func (s *Store) UpdateRule(ctx context.Context, r *Rule) error {
 func scanRule(r interface{ Scan(...any) error }) (*Rule, error) {
 	var x Rule
 	var j, c, p string
-	if err := r.Scan(&x.ID, &x.Name, &x.Event, &x.Enabled, &j, &c, &p, &x.CreatedAt); err != nil {
+	if err := r.Scan(&x.ID, &x.Name, &x.Event, &x.Enabled, &j, &c, &p, &x.CreatedAt, &x.Managed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -151,7 +157,7 @@ func scanRule(r interface{ Scan(...any) error }) (*Rule, error) {
 	return &x, nil
 }
 
-const ruleCols = "id, name, event, enabled, job_ids, channel_ids, params, created_at"
+const ruleCols = "id, name, event, enabled, job_ids, channel_ids, params, created_at, managed"
 
 func (s *Store) GetRule(ctx context.Context, id int64) (*Rule, error) {
 	return scanRule(s.DB.QueryRowContext(ctx, "SELECT "+ruleCols+" FROM notification_rules WHERE id=?", id))
@@ -271,6 +277,13 @@ func (s *Store) PurgeNotifications(ctx context.Context, olderThan time.Time) err
 // ---------------------------------------------------------------- consultas para relatórios
 
 // RunsBetween devolve as execuções iniciadas (ou previstas) no intervalo, da mais recente para a mais antiga.
+// RunsBusyBetween conta as execuções (do job principal) do intervalo que ainda estão na fila ou rodando.
+func (s *Store) RunsBusyBetween(ctx context.Context, from, to time.Time) (n int, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs r WHERE r.group_uid IS NULL AND r.status IN ('queued','running')
+  AND COALESCE(r.started_at, r.scheduled_for, r.created_at) >= ? AND COALESCE(r.started_at, r.scheduled_for, r.created_at) < ?`, from.UTC(), to.UTC()).Scan(&n)
+	return
+}
+
 func (s *Store) RunsBetween(ctx context.Context, from, to time.Time) ([]Run, error) {
 	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE r.group_uid IS NULL AND COALESCE(r.started_at, r.scheduled_for, r.created_at) >= ? AND COALESCE(r.started_at, r.scheduled_for, r.created_at) < ? ORDER BY COALESCE(r.started_at, r.scheduled_for, r.created_at) DESC, r.id DESC", from.UTC(), to.UTC())
 	if err != nil {

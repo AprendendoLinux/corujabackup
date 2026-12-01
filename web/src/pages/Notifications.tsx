@@ -1,25 +1,22 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { Channel, EVENT_LABEL, Job, NotifLog, Rule, api, ApiError, fmtDate } from '../api'
+import { Channel, NotifLog, api, ApiError, fmtDate } from '../api'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
 import { confirmar } from '../Dialogs'
 import Senders, { SendersView } from './Senders'
+import Strategy from './Strategy'
 
-type Tab = 'remetentes' | 'canais' | 'regras' | 'historico'
+type Tab = 'remetentes' | 'canais' | 'estrategia' | 'historico'
 
 export default function Notifications() {
   const [tab, setTab] = useState<Tab>('remetentes')
   const [senders, setSenders] = useState<SendersView | null>(null)
   const [channels, setChannels] = useState<Channel[]>([])
-  const [rules, setRules] = useState<Rule[]>([])
-  const [jobs, setJobs] = useState<Job[]>([])
   const [log, setLog] = useState<NotifLog[]>([])
   const [err, setErr] = useState('')
   const [info, setInfo] = useState('')
 
   const load = useCallback(() => {
     api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setChannels(r.channels)).catch((x) => setErr((x as ApiError).message))
-    api<{ rules: Rule[] }>('GET', '/api/notifications/rules').then((r) => setRules(r.rules)).catch(() => {})
-    api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => setJobs(r.jobs)).catch(() => {})
     api<{ notifications: NotifLog[] }>('GET', '/api/notifications/log?limit=100').then((r) => setLog(r.notifications)).catch(() => {})
   }, [])
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t) }, [load])
@@ -34,14 +31,14 @@ export default function Notifications() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Notificações e relatórios</h1>
-        <p className="text-sm text-muted">Avisos por e-mail e Telegram, relatório diário consolidado em PDF A4 e alerta de agente offline.</p>
+        <p className="text-sm text-muted">Quem envia (remetentes), para quem (destinatários) e como avisar sobre os backups (estratégia): a cada job, resumo consolidado e agente offline.</p>
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
-      <Tabs label="Seções de notificações" value={tab} onChange={setTab} items={[['remetentes', 'Remetentes'], ['canais', 'Destinatários'], ['regras', 'Regras'], ['historico', 'Histórico de envios']]} />
+      <Tabs label="Seções de notificações" value={tab} onChange={setTab} items={[['remetentes', 'Remetentes'], ['canais', 'Destinatários'], ['estrategia', 'Estratégia'], ['historico', 'Histórico de envios']]} />
       {tab === 'remetentes' && (senders ? <Senders view={senders} reload={loadSenders} /> : <p className="text-sm text-muted">Carregando…</p>)}
       {tab === 'canais' && <Channels channels={channels} senders={senders} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
-      {tab === 'regras' && <Rules rules={rules} channels={channels} jobs={jobs} act={act} reload={load} />}
+      {tab === 'estrategia' && <Strategy channels={channels} />}
       {tab === 'historico' && <History log={log} />}
       <p className="text-xs text-muted">O endereço usado no link “Ver o log completo” das mensagens fica em <a className="text-primary hover:underline" href="#/sistema">Sistema</a>.</p>
     </div>
@@ -86,7 +83,7 @@ function Channels({ channels, senders, act, reload, setErr, setInfo }: { channel
                 <IconButton icon="enviar" label="Enviar teste" disabled={testing === c.id} onClick={() => test(c)} />
                 <IconButton icon="editar" label="Editar" onClick={() => setEdit(c)} />
                 <IconButton icon="ligar" label={c.enabled ? 'Desativar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/notifications/channels/${c.id}`, { enabled: !c.enabled }))} />
-                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir a lista "${c.name}"?`, message: 'As regras que a usam deixam de enviar para ela.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
+                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir a lista "${c.name}"?`, message: 'A estratégia e os jobs que a usam deixam de enviar para ela.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
               </Actions>
             </div>
           </Card>
@@ -144,105 +141,6 @@ function ChannelForm({ ch, senders, onDone }: { ch: Channel | null; senders: Sen
       )}
       <ErrorBox message={err} />
       <Button disabled={busy}>{ch ? 'Salvar alterações' : 'Criar lista'}</Button>
-    </form>
-  )
-}
-
-function Rules({ rules, channels, jobs, act, reload }: { rules: Rule[]; channels: Channel[]; jobs: Job[]; act: (f: () => Promise<unknown>, ok?: string) => void; reload: () => void }) {
-  const [edit, setEdit] = useState<Rule | 'new' | null>(null)
-  const chName = (id: number) => channels.find((c) => c.id === id)?.name ?? `#${id}`
-  const describe = (r: Rule) => {
-    const p = r.params
-    if (r.event === 'daily_report') return `todo dia às ${p.time} (${p.timezone})${p.attach_pdf ? ' · com PDF' : ''}${p.only_problems ? ' · só se houver problemas' : ''}`
-    if (r.event === 'agent_offline') return `sem sinal há mais de ${p.offline_minutes} min`
-    return r.job_ids.length === 0 ? 'todos os jobs' : r.job_ids.map((id) => jobs.find((j) => j.id === id)?.name ?? `#${id}`).join(', ')
-  }
-  async function quickSetup() {
-    if (channels.length === 0) return
-    const ids = channels.filter((c) => c.enabled).map((c) => c.id)
-    await act(async () => {
-      await api('POST', '/api/notifications/rules', { name: 'Falhas e backups perdidos', event: 'run_failed', channel_ids: ids })
-      await api('POST', '/api/notifications/rules', { name: 'Relatório diário', event: 'daily_report', channel_ids: ids, params: { time: '07:00', timezone: 'America/Sao_Paulo', attach_pdf: true } })
-      await api('POST', '/api/notifications/rules', { name: 'Agente offline', event: 'agent_offline', channel_ids: ids, params: { offline_minutes: 15 } })
-    }, 'Regras recomendadas criadas: falhas, relatório diário às 07:00 (com PDF) e agente offline.')
-  }
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap justify-end gap-2">
-        {rules.length === 0 && channels.length > 0 && <Button variant="ghost" onClick={quickSetup}>✨ Criar regras recomendadas</Button>}
-        <Button onClick={() => setEdit('new')} disabled={channels.length === 0} title={channels.length === 0 ? 'Crie uma lista de destinatários primeiro' : ''}>+ Nova regra</Button>
-      </div>
-      <Card className="tabela-cards-caixa overflow-x-auto p-0">
-        <table className="tabela-cards w-full text-sm">
-          <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Regra</th><th className="p-3">Quando</th><th className="p-3">Enviar por</th><th className="p-3" /></tr></thead>
-          <tbody>
-            {rules.length === 0 && <tr><td colSpan={4} className="p-6 text-center text-muted">Nenhuma regra. {channels.length === 0 ? 'Crie uma lista de destinatários e depois as regras.' : 'Use “Criar regras recomendadas” para começar.'}</td></tr>}
-            {rules.map((r) => (
-              <tr key={r.id} className="border-b border-border align-top last:border-0">
-                <td className="p-3"><b>{r.name}</b> {!r.enabled && <Badge tone="off">Pausada</Badge>}<div className="text-xs text-muted">{EVENT_LABEL[r.event]}</div></td>
-                <td data-card="full" className="p-3 text-muted">{describe(r)}</td>
-                <td className="p-3 text-muted">{r.channel_ids.map(chName).join(', ')}</td>
-                <td className="p-3 text-right whitespace-nowrap">
-                  <Actions>
-                    {r.event === 'daily_report' && <IconButton icon="enviar" label="Enviar agora" onClick={() => act(() => api('POST', `/api/notifications/rules/${r.id}/send-now`), 'Relatório enfileirado: chega em instantes (veja o histórico).')} />}
-                    <IconButton icon="editar" label="Editar" onClick={() => setEdit(r)} />
-                    <IconButton icon={r.enabled ? 'pausar' : 'ativar'} label={r.enabled ? 'Pausar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/notifications/rules/${r.id}`, { ...r, enabled: !r.enabled }))} />
-                    <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir a regra "${r.name}"?`, danger: true }) && act(() => api('DELETE', `/api/notifications/rules/${r.id}`))} />
-                  </Actions>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-      {edit && <Modal title={edit === 'new' ? 'Nova regra' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}><RuleForm rule={edit === 'new' ? null : edit} channels={channels} jobs={jobs} onDone={() => { setEdit(null); reload() }} /></Modal>}
-    </div>
-  )
-}
-
-function RuleForm({ rule, channels, jobs, onDone }: { rule: Rule | null; channels: Channel[]; jobs: Job[]; onDone: () => void }) {
-  const [f, setF] = useState({ name: rule?.name ?? '', event: rule?.event ?? 'run_failed', enabled: rule?.enabled ?? true, job_ids: rule?.job_ids ?? [], channel_ids: rule?.channel_ids ?? [],
-    time: rule?.params.time ?? '07:00', timezone: rule?.params.timezone ?? 'America/Sao_Paulo', offline: rule?.params.offline_minutes ?? 15, attach_pdf: rule?.params.attach_pdf ?? true, only_problems: rule?.params.only_problems ?? false })
-  const [err, setErr] = useState('')
-  const toggle = (arr: number[], id: number) => (arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id])
-  const isRun = f.event.startsWith('run_')
-  async function submit(e: FormEvent) {
-    e.preventDefault(); setErr('')
-    const params = f.event === 'daily_report' ? { time: f.time, timezone: f.timezone, attach_pdf: f.attach_pdf, only_problems: f.only_problems } : f.event === 'agent_offline' ? { offline_minutes: Number(f.offline) } : {}
-    const body = { name: f.name, event: f.event, enabled: f.enabled, job_ids: isRun ? f.job_ids : [], channel_ids: f.channel_ids, params }
-    try { rule ? await api('PATCH', `/api/notifications/rules/${rule.id}`, body) : await api('POST', '/api/notifications/rules', body); onDone() } catch (x) { setErr((x as ApiError).message) }
-  }
-  const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
-  return (
-    <form onSubmit={submit} className="space-y-3 text-sm">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Nome da regra"><Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required /></Field>
-        <Field label="Quando avisar"><select className={sel} value={f.event} onChange={(e) => setF({ ...f, event: e.target.value })}>{Object.entries(EVENT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-      </div>
-      {f.event === 'daily_report' && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Horário" hint="Resumo das últimas 24 h, no fuso abaixo."><Input type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} required /></Field>
-          <Field label="Fuso horário"><Input value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })} /></Field>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={f.attach_pdf} onChange={(e) => setF({ ...f, attach_pdf: e.target.checked })} /> Anexar o relatório em PDF (A4)</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={f.only_problems} onChange={(e) => setF({ ...f, only_problems: e.target.checked })} /> Enviar só se houver problemas</label>
-        </div>
-      )}
-      {f.event === 'agent_offline' && <Field label="Minutos sem sinal do agente" hint="O agente envia um sinal a cada 15 s. Um alerta por queda."><Input type="number" min={1} max={1440} value={f.offline} onChange={(e) => setF({ ...f, offline: Number(e.target.value) })} /></Field>}
-      {isRun && (
-        <Field label="Jobs" hint="Nenhum marcado = todos os jobs.">
-          <div className="max-h-36 space-y-1 overflow-auto rounded-lg border border-border p-2">
-            {jobs.length === 0 && <span className="text-muted">Nenhum job cadastrado.</span>}
-            {jobs.map((j) => <label key={j.id} className="flex items-center gap-2"><input type="checkbox" checked={f.job_ids.includes(j.id)} onChange={() => setF({ ...f, job_ids: toggle(f.job_ids, j.id) })} /> {j.name} <span className="text-xs text-muted">({j.agent_name})</span></label>)}
-          </div>
-        </Field>
-      )}
-      <Field label="Enviar por">
-        <div className="space-y-1 rounded-lg border border-border p-2">
-          {channels.map((c) => <label key={c.id} className="flex items-center gap-2"><input type="checkbox" checked={f.channel_ids.includes(c.id)} onChange={() => setF({ ...f, channel_ids: toggle(f.channel_ids, c.id) })} /> {c.type === 'email' ? '✉️' : '✈️'} {c.name}{!c.enabled && <span className="text-xs text-muted"> (desativado)</span>}</label>)}
-        </div>
-      </Field>
-      <ErrorBox message={err} />
-      <Button>{rule ? 'Salvar alterações' : 'Criar regra'}</Button>
     </form>
   )
 }

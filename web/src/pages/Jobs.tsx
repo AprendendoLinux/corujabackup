@@ -1,5 +1,5 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
-import { Agent, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtBytes, fmtDate, STATUS } from '../api'
+import { Agent, Channel, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtBytes, fmtDate, STATUS } from '../api'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
@@ -8,6 +8,9 @@ import { Wizard } from '../Wizard'
 import { ScheduleEditor, describeSched } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
+import { EventPicker, ListPicker } from './Strategy'
+
+type JobNotify = { mode: 'default' | 'custom' | 'off'; events: string[]; channel_ids: number[] }
 
 export default function Jobs({ me }: { me: User }) {
   const [jobs, setJobs] = useState<Job[]>([])
@@ -109,7 +112,7 @@ export default function Jobs({ me }: { me: User }) {
       </Card>
 
       {edit && <Modal wide title={edit === 'new' ? 'Novo job' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}>
-        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} onDone={() => { setEdit(null); load() }} />
+        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} isAdmin={me.role === 'admin'} onDone={() => { setEdit(null); load() }} />
       </Modal>}
     </div>
   )
@@ -178,7 +181,17 @@ function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
   )
 }
 
-function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | null; steps: Job[]; agents: Agent[]; clouds: CloudAccount[]; onDone: () => void }) {
+function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { job: Job | null; steps: Job[]; agents: Agent[]; clouds: CloudAccount[]; isAdmin: boolean; onDone: () => void }) {
+  // aviso deste job (só administradores): seguir a estratégia, personalizar ou não avisar a cada execução
+  const [notify, setNotify] = useState<JobNotify>({ mode: 'default', events: ['failed'], channel_ids: [] })
+  const [notifyLoaded, setNotifyLoaded] = useState<string>('')
+  const [lists, setLists] = useState<Channel[]>([])
+  useEffect(() => {
+    if (!isAdmin) return
+    api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
+    if (job) api<JobNotify>('GET', `/api/jobs/${job.id}/notify`).then((n) => { const v = { ...n, events: n.events.length ? n.events : ['failed'] }; setNotify(v); setNotifyLoaded(JSON.stringify(v)) }).catch(() => {})
+    else setNotifyLoaded(JSON.stringify({ mode: 'default', events: ['failed'], channel_ids: [] }))
+  }, [isAdmin, job])
   const [f, setF] = useState({
     name: job?.name ?? '', agent_id: job?.agent_id ?? agents[0]?.id ?? 0,
     paths: job?.paths ?? [], excludes: job?.excludes ?? [],
@@ -274,7 +287,13 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
     else Object.assign(body, { clear_cloud: true })
     if (f.kind === 'database') body.db = dbPayload(db)
     if (f.kind === 'mikrotik') body.mikrotik = mtPayload(mt)
-    try { job ? await api('PATCH', `/api/jobs/${job.id}`, body) : await api('POST', '/api/jobs', body); onDone() }
+    try {
+      let id = job?.id
+      if (job) await api('PATCH', `/api/jobs/${job.id}`, body)
+      else id = (await api<{ id: number }>('POST', '/api/jobs', body)).id
+      if (isAdmin && id && JSON.stringify(notify) !== notifyLoaded) await api('PUT', `/api/jobs/${id}/notify`, notify)
+      onDone()
+    }
     catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
   }
   const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
@@ -508,7 +527,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
         </div>
         </>)}
       </>)}
-      {step === 5 && (
+      {step === 5 && (<>
         <dl className="divide-y divide-border rounded-xl border border-border text-sm">
           {review.map(([k, v]) => (
             <div key={k} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[10rem_1fr]">
@@ -516,7 +535,24 @@ function JobForm({ job, steps: stepJobs, agents, clouds, onDone }: { job: Job | 
             </div>
           ))}
         </dl>
-      )}
+        {isAdmin && (
+          <fieldset className="space-y-3 rounded-xl border border-border p-4">
+            <legend className="px-1 text-sm font-medium">Avisos deste job</legend>
+            <div role="radiogroup" aria-label="Avisos deste job" className="grid gap-2 sm:grid-cols-3">
+              {([['default', 'Seguir a estratégia', 'Como definido em Notificações › Estratégia.'], ['custom', 'Personalizar', 'Eventos e listas só deste job.'], ['off', 'Não avisar', 'Sem aviso a cada execução (continua no resumo consolidado).']] as const).map(([k, t, d]) => (
+                <button key={k} type="button" role="radio" aria-checked={notify.mode === k} onClick={() => setNotify({ ...notify, mode: k })}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition ${notify.mode === k ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
+                  <b className="block text-sm">{t}</b><span className="mt-0.5 block text-xs text-muted">{d}</span>
+                </button>
+              ))}
+            </div>
+            {notify.mode === 'custom' && (<>
+              <div><span className="mb-1.5 block text-sm font-medium">Avisar quando terminar com</span><EventPicker value={notify.events} onChange={(events) => setNotify({ ...notify, events })} /></div>
+              <div><span className="mb-1.5 block text-sm font-medium">Enviar para</span><ListPicker channels={lists} value={notify.channel_ids} onChange={(channel_ids) => setNotify({ ...notify, channel_ids })} /></div>
+            </>)}
+          </fieldset>
+        )}
+      </>)}
     </Wizard>
   )
 }

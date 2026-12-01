@@ -42,15 +42,21 @@ type User struct {
 	AvatarVersion   string     `json:"avatar_version"` // vazio = sem foto
 	// MustChangePassword: só pode trocar a senha antes de usar o sistema (o admin/admin criado na primeira subida)
 	MustChangePassword bool `json:"must_change_password"`
+	// Source: "local" (senha no Coruja) ou "ad" (login pelo Active Directory; perfil vem das permissões do AD)
+	Source string `json:"source"`
+	ADGUID string `json:"-"`
+	// Email: endereço do usuário (2FA por e-mail); MFAMethod: com o 2FA ativo, "totp" (aplicativo) ou "email"
+	Email     string `json:"email"`
+	MFAMethod string `json:"mfa_method"`
 }
 
-const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password"
+const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password, source, COALESCE(ad_guid,''), email, mfa_method"
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var ll sql.NullTime
 	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &u.TOTPSecret, &u.TOTPEnabled,
-		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword); err != nil {
+		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword, &u.Source, &u.ADGUID, &u.Email, &u.MFAMethod); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -70,7 +76,8 @@ func (s *Store) CountUsers(ctx context.Context) (n int, err error) {
 
 // CountActiveAdmins evita que o último administrador seja removido/desativado.
 func (s *Store) CountActiveAdmins(ctx context.Context) (n int, err error) {
-	err = s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0").Scan(&n)
+	// só administradores locais: são a porta de emergência se o AD cair (um administrador do AD não substitui)
+	err = s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0 AND source='local'").Scan(&n)
 	return
 }
 
@@ -354,6 +361,7 @@ func (s *Store) SealedSamples(ctx context.Context) []string {
 		"SELECT config FROM cloud_accounts WHERE config LIKE 'v1:%' LIMIT 3",
 		"SELECT config FROM notification_channels LIMIT 3",
 		"SELECT db_config FROM jobs WHERE db_config IS NOT NULL AND db_config<>'' LIMIT 3",
+		"SELECT v FROM settings WHERE k='ad.config' AND v<>''",
 	} {
 		rows, err := s.DB.QueryContext(ctx, q)
 		if err != nil {

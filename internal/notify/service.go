@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -68,13 +67,34 @@ func contains(ids []int64, id int64) bool {
 	return false
 }
 
-// OnRunFinished enfileira as notificações de uma execução que acabou de terminar.
+// statusClass agrupa o estado de uma execução nos eventos da estratégia: failed (falhou ou perdido), warning, ok.
+func statusClass(status string) string {
+	switch status {
+	case "failed", "missed":
+		return "failed"
+	case "warning", "ok":
+		return status
+	}
+	return ""
+}
+
+func hasStr(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// OnRunFinished enfileira as notificações de uma execução que acabou de terminar. As etapas de um job com várias
+// etapas não avisam sozinhas: quem avisa é a execução do job principal, que já traz o resultado de todas.
 func (s *Service) OnRunFinished(ctx context.Context, runID int64) {
 	run, err := s.Store.GetRun(ctx, runID)
-	if err != nil {
+	if err != nil || run.GroupUID != "" {
 		return
 	}
-	ev := eventFor(run.Status)
+	ev, class := eventFor(run.Status), statusClass(run.Status)
 	if ev == "" {
 		return
 	}
@@ -83,15 +103,38 @@ func (s *Service) OnRunFinished(ctx context.Context, runID int64) {
 		return
 	}
 	now := s.now()
-	for _, r := range rules {
-		if !r.Enabled || r.Event != ev || (len(r.JobIDs) > 0 && !contains(r.JobIDs, run.JobID)) {
-			continue
-		}
-		for _, cid := range r.ChannelIDs {
-			if _, err := s.Store.Enqueue(ctx, r.ID, cid, "run", strconv.FormatInt(run.ID, 10), now); err != nil {
+	ref := strconv.FormatInt(run.ID, 10)
+	enqueue := func(ruleID int64, chans []int64) {
+		for _, cid := range chans {
+			if _, err := s.Store.Enqueue(ctx, ruleID, cid, "run", ref, now); err != nil {
 				s.Log.Warn("não foi possível enfileirar a notificação", "erro", err.Error())
 			}
 		}
+	}
+	for _, r := range rules {
+		if r.Managed == "job" {
+			// estratégia: o ajuste do job (personalizado ou desligado) vale mesmo com o padrão desligado
+			jn, err := s.Store.GetJobNotify(ctx, run.JobID)
+			if err != nil {
+				continue
+			}
+			switch jn.Mode {
+			case "off":
+			case "custom":
+				if hasStr(jn.Events, class) {
+					enqueue(r.ID, jn.ChannelIDs)
+				}
+			default:
+				if r.Enabled && hasStr(r.Params.Events, class) {
+					enqueue(r.ID, r.ChannelIDs)
+				}
+			}
+			continue
+		}
+		if !r.Enabled || r.Event != ev || (len(r.JobIDs) > 0 && !contains(r.JobIDs, run.JobID)) {
+			continue
+		}
+		enqueue(r.ID, r.ChannelIDs)
 	}
 }
 
@@ -121,13 +164,23 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 		case "daily_report":
 			loc := s.locOf(r.Params.Timezone)
 			ln := now.In(loc)
-			hh, mm := parseHM(r.Params.Time)
-			at := time.Date(ln.Year(), ln.Month(), ln.Day(), hh, mm, 0, 0, loc)
-			if ln.Before(at) || ln.Sub(at) > dailyLateWindow {
-				continue
-			}
-			for _, cid := range r.ChannelIDs {
-				_, _ = s.Store.Enqueue(ctx, r.ID, cid, "daily", ln.Format("2006-01-02"), now)
+			for _, slot := range slots(r.Params, ln, loc) {
+				if ln.Before(slot) || ln.Sub(slot) > dailyLateWindow {
+					continue
+				}
+				ref := slot.Format("2006-01-02")
+				if len(r.Params.Times) > 0 {
+					ref = slot.Format("2006-01-02 15:04")
+				}
+				// esperar os jobs do ciclo que ainda estão rodando (até o limite escolhido)
+				if w := time.Duration(r.Params.WaitMin) * time.Minute; w > 0 && ln.Sub(slot) < w {
+					if busy, _ := s.Store.RunsBusyBetween(ctx, cycleStart(r.Params, slot, loc), slot); busy > 0 {
+						continue
+					}
+				}
+				for _, cid := range r.ChannelIDs {
+					_, _ = s.Store.Enqueue(ctx, r.ID, cid, "daily", ref, now)
+				}
 			}
 		case "agent_offline":
 			if agents == nil {
@@ -147,6 +200,33 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 			}
 		}
 	}
+}
+
+// slots devolve os horários do resumo no dia de "ln" (e no dia anterior, para o atraso que atravessa a meia-noite).
+func slots(p store.RuleParams, ln time.Time, loc *time.Location) []time.Time {
+	times := p.Times
+	if len(times) == 0 {
+		times = []string{p.Time}
+	}
+	var out []time.Time
+	for _, d := range []time.Time{ln.AddDate(0, 0, -1), ln} {
+		for _, t := range times {
+			hh, mm := parseHM(t)
+			out = append(out, time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, loc))
+		}
+	}
+	return out
+}
+
+// cycleStart é o começo do ciclo que termina em "at": o horário de resumo anterior (24 h antes, com um horário só).
+func cycleStart(p store.RuleParams, at time.Time, loc *time.Location) time.Time {
+	prev := at.Add(-24 * time.Hour)
+	for _, s := range slots(p, at, loc) {
+		if s.Before(at) && s.After(prev) {
+			prev = s
+		}
+	}
+	return prev
 }
 
 func parseHM(s string) (int, int) {
@@ -211,7 +291,9 @@ func (s *Service) deliver(ctx context.Context, n store.Notification) {
 
 type message struct {
 	subject, text, html, telegram string
-	pdf                           []byte
+	images                        []report.Image // gráficos embutidos no e-mail
+	atts                          []Attachment   // anexos do e-mail (PDF, logs)
+	pdf                           []byte         // regras antigas: o PDF também vai ao Telegram, como documento
 	pdfName                       string
 	skip                          string // não enviar (motivo)
 }
@@ -258,8 +340,25 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 			jk = job.Kind
 		}
 		loc := s.locOf(rule.Params.Timezone)
-		ev := report.RunEvent{Brand: brand, Loc: loc, Run: rowFrom(*run, jk)}
-		return &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram()}, nil
+		row := rowFrom(*run, jk)
+		logs := s.runLogLines(ctx, *run, loc)
+		row.LogTail = tail(logs, 12)
+		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs}
+		m := &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram()}
+		stamp := fileStamp(run, loc)
+		if rule.Params.AttachPDF {
+			full := ev
+			full.Run.LogTail = logs
+			pdf, err := full.PDF()
+			if err != nil {
+				return nil, fmt.Errorf("não foi possível gerar o PDF: %w", err)
+			}
+			m.atts = append(m.atts, Attachment{Name: "Relatório - " + fileName(run.JobName) + " - " + stamp + ".pdf", MIME: "application/pdf", Data: pdf})
+		}
+		if rule.Params.AttachLogs && len(logs) > 0 {
+			m.atts = append(m.atts, Attachment{Name: "Log - " + fileName(run.JobName) + " - " + stamp + ".log", MIME: "text/plain; charset=utf-8", Data: []byte(logHeader(*run, loc) + strings.Join(capLines(logs, maxLogBytes), "\n") + "\n")})
+		}
+		return m, nil
 	case "offline":
 		idStr, _, _ := strings.Cut(ref, ":")
 		id, _ := strconv.ParseInt(idStr, 10, 64)
@@ -275,24 +374,55 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		return &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram()}, nil
 	case "daily", "test", "manual":
 		loc := s.locOf(rule.Params.Timezone)
-		d, err := Collect(ctx, s.Store, brand, s.now(), loc)
+		now := s.now()
+		from, to := now.Add(-24*time.Hour), now
+		// resumo da estratégia: o ciclo vai do horário de resumo anterior até o deste envio
+		if at, err := time.ParseInLocation("2006-01-02 15:04", ref, loc); kind == "daily" && err == nil {
+			from, to = cycleStart(rule.Params, at, loc), at
+		}
+		d, err := CollectRange(ctx, s.Store, brand, now, from, to, loc)
 		if err != nil {
 			return nil, err
 		}
+		d.Cycle = rule.Managed == "summary"
 		if kind == "daily" && rule.Params.OnlyProblems && d.Overall == "ok" {
 			return &message{skip: "tudo certo, relatório não enviado (só em caso de problemas)"}, nil
 		}
-		m := &message{subject: d.Subject(), text: d.Text(), html: d.HTML(), telegram: d.Telegram()}
+		// as últimas linhas do log das execuções que precisam de atenção (cartões do PDF)
+		runs, _ := s.Store.RunsBetween(ctx, from, to)
+		byID := map[int64]store.Run{}
+		for _, r := range runs {
+			byID[r.ID] = r
+		}
+		for i, r := range d.Runs {
+			if r.Status == "failed" || r.Status == "warning" || r.Status == "missed" {
+				d.Runs[i].LogTail = tail(s.runLogLines(ctx, byID[r.ID], loc), 18)
+			}
+		}
+		d.AttachPDF, d.AttachLogs = rule.Params.AttachPDF, rule.Params.AttachLogs && len(runs) > 0
+		m := &message{subject: d.Subject(), text: d.Text(), html: d.HTML(), telegram: d.Telegram(), images: d.Images()}
 		if kind == "test" {
 			m.subject = "[TESTE] " + m.subject
 			m.telegram = "<b>[TESTE]</b> " + m.telegram
 		}
-		if rule.Params.AttachPDF {
+		stamp := d.To.In(loc).Format("2006-01-02 15h04")
+		if d.AttachPDF {
 			pdf, err := d.PDF()
 			if err != nil {
 				return nil, fmt.Errorf("não foi possível gerar o PDF: %w", err)
 			}
-			m.pdf, m.pdfName = pdf, "Relatorio-Backup-"+d.Generated.In(loc).Format("2006-01-02")+".pdf"
+			name := "Relatório de backup - " + stamp + ".pdf"
+			m.atts = append(m.atts, Attachment{Name: name, MIME: "application/pdf", Data: pdf})
+			if rule.Managed == "" { // regra antiga: o PDF também vai ao Telegram
+				m.pdf, m.pdfName = pdf, "Relatorio-Backup-"+d.Generated.In(loc).Format("2006-01-02")+".pdf"
+			}
+		}
+		if d.AttachLogs {
+			z, err := s.logsZip(ctx, runs, loc)
+			if err != nil {
+				return nil, err
+			}
+			m.atts = append(m.atts, Attachment{Name: "Logs dos backups - " + stamp + ".zip", MIME: "application/zip", Data: z})
 		}
 		return m, nil
 	}
@@ -306,30 +436,29 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 	}
 	switch ch.Type {
 	case "email":
-		var cfg EmailConfig
-		if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
-			return "", false, err
-		}
-		var atts []Attachment
-		if m.pdf != nil {
-			atts = append(atts, Attachment{Name: m.pdfName, MIME: "application/pdf", Data: m.pdf})
-		}
-		brand := LoadBrand(ctx, s.Store)
-		var inline *Inline
-		if len(brand.LogoPNG) > 0 {
-			inline = &Inline{CID: "logo", MIME: brand.LogoMIME, Data: brand.LogoPNG}
-		}
-		raw, err := BuildMessage(cfg, cfg.To, m.subject, m.text, m.html, inline, atts, s.now())
+		cfg, to, err := s.mailFor(ctx, plain)
 		if err != nil {
 			return "", false, err
 		}
-		if err := SendMail(ctx, cfg, cfg.To, raw); err != nil {
+		brand := LoadBrand(ctx, s.Store)
+		var inlines []Inline
+		if len(brand.LogoPNG) > 0 {
+			inlines = append(inlines, Inline{CID: "logo", MIME: brand.LogoMIME, Data: brand.LogoPNG})
+		}
+		for _, im := range m.images {
+			inlines = append(inlines, Inline{CID: im.CID, MIME: im.MIME, Data: im.Data})
+		}
+		raw, err := BuildMessage(cfg, to, m.subject, m.text, m.html, inlines, m.atts, s.now())
+		if err != nil {
+			return "", false, err
+		}
+		if err := SendMail(ctx, cfg, to, raw); err != nil {
 			return "", true, err
 		}
 		return "", false, nil
 	case "telegram":
-		var cfg TelegramConfig
-		if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
+		cfg, err := s.telegramFor(ctx, plain)
+		if err != nil {
 			return "", false, err
 		}
 		var failed []string

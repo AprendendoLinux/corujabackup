@@ -145,7 +145,7 @@ func TestEntregaDeFalhaPorEmailETelegramEHistorico(t *testing.T) {
 	if !strings.Contains(parts["text/plain"], "Backup web") || !strings.Contains(parts["text/html"], "sessão expirada") || !strings.Contains(parts["text/html"], "Desenvolvido por") {
 		t.Fatalf("conteúdo: %v", parts)
 	}
-	if len(tg.Messages) != 2 || !strings.Contains(tg.Messages[0]["text"], "Falhou") || !strings.Contains(tg.Messages[0]["text"], "Backup web") {
+	if len(tg.Messages) != 2 || !strings.Contains(tg.Messages[0]["text"], "Falha no backup") || !strings.Contains(tg.Messages[0]["text"], "Backup web") {
 		t.Fatalf("telegram: %v", tg.Messages)
 	}
 	for _, n := range r.log() {
@@ -220,7 +220,7 @@ func TestRelatorioDiarioNoHorarioUmaVezPorDiaComPDF(t *testing.T) {
 		t.Fatalf("o relatório deveria sair às 07:00: %d", len(ms))
 	}
 	_, parts := parseMail(t, ms[0].Data)
-	pdf := parts["application/pdf:Relatorio-Backup-2026-11-26.pdf"]
+	pdf := parts["application/pdf:Relatório de backup - 2026-11-26 07h00.pdf"]
 	if !strings.HasPrefix(pdf, "%PDF") || !strings.Contains(parts["text/html"], "Precisa de atenção") || !strings.Contains(parts["text/html"], "falha de teste") {
 		t.Fatalf("anexo/conteúdo: pdf=%q", pdf[:min(8, len(pdf))])
 	}
@@ -354,7 +354,7 @@ func TestEnvioDeTesteEColetaDoRelatorio(t *testing.T) {
 			t.Errorf("relatório sem %q", want)
 		}
 	}
-	if !strings.HasPrefix(parts["application/pdf:Relatorio-Backup-2026-11-26.pdf"], "%PDF") {
+	if !strings.HasPrefix(parts["application/pdf:Relatório de backup - 2026-11-26 07h00.pdf"], "%PDF") {
 		t.Fatal("o teste deve levar o PDF")
 	}
 	if len(tg.Messages) != 1 || !strings.Contains(tg.Messages[0]["text"], "TESTE") || len(tg.Docs) != 1 {

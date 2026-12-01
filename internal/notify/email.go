@@ -30,8 +30,18 @@ type EmailConfig struct {
 	Password   string   `json:"password,omitempty"`
 	From       string   `json:"from"`
 	FromName   string   `json:"from_name"`
-	To         []string `json:"to"`
-	SkipVerify bool     `json:"skip_verify"` // não validar o certificado (autoassinado)
+	To         []string `json:"to,omitempty"`       // só nos canais antigos (antes do remetente central)
+	SkipVerify bool     `json:"skip_verify"`        // não validar o certificado (autoassinado)
+	Auth       string   `json:"auth,omitempty"`     // none | login (vazio = login quando houver usuário)
+	ReplyTo    string   `json:"reply_to,omitempty"` // endereço de resposta (opcional)
+}
+
+// UsesAuth diz se o envio autentica com usuário e senha.
+func (c EmailConfig) UsesAuth() bool {
+	if c.Auth == "none" {
+		return false
+	}
+	return c.User != ""
 }
 
 type Attachment struct {
@@ -64,7 +74,7 @@ func wrap76(b []byte) []byte {
 }
 
 // BuildMessage monta o e-mail MIME: texto + HTML (com imagem embutida opcional) + anexos.
-func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inline *Inline, atts []Attachment, now time.Time) ([]byte, error) {
+func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inlines []Inline, atts []Attachment, now time.Time) ([]byte, error) {
 	if len(to) == 0 {
 		return nil, errors.New("sem destinatários")
 	}
@@ -76,6 +86,9 @@ func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inli
 		domain = cfg.From[i+1:]
 	}
 	hdr("From", from.String())
+	if cfg.ReplyTo != "" {
+		hdr("Reply-To", cfg.ReplyTo)
+	}
 	hdr("To", strings.Join(to, ", "))
 	hdr("Subject", mime.QEncoding.Encode("utf-8", subject))
 	hdr("Date", now.Format(time.RFC1123Z))
@@ -120,21 +133,27 @@ func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inli
 		return nil, err
 	}
 	_, _ = ap.Write(altBuf.Bytes())
-	if inline != nil {
-		ip, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {inline.MIME}, "Content-Transfer-Encoding": {"base64"},
-			"Content-ID": {"<" + inline.CID + ">"}, "Content-Disposition": {`inline; filename="` + inline.CID + `"`}})
+	for _, in := range inlines {
+		ip, err := related.CreatePart(textproto.MIMEHeader{"Content-Type": {in.MIME}, "Content-Transfer-Encoding": {"base64"},
+			"Content-ID": {"<" + in.CID + ">"}, "Content-Disposition": {mime.FormatMediaType("inline", map[string]string{"filename": in.CID})}})
 		if err != nil {
 			return nil, err
 		}
-		_, _ = ip.Write(wrap76(inline.Data))
+		_, _ = ip.Write(wrap76(in.Data))
 	}
 	if err := related.Close(); err != nil {
 		return nil, err
 	}
 	_, _ = mp.Write(relBuf.Bytes())
 	for _, a := range atts {
-		p, err := mixed.CreatePart(textproto.MIMEHeader{"Content-Type": {a.MIME + `; name="` + a.Name + `"`}, "Content-Transfer-Encoding": {"base64"},
-			"Content-Disposition": {`attachment; filename="` + a.Name + `"`}})
+		// nomes com acento ou espaço vão codificados (RFC 2231): chegam inteiros em qualquer cliente
+		mt, params, err := mime.ParseMediaType(a.MIME) // o tipo pode trazer parâmetros (ex.: charset)
+		if err != nil {
+			mt, params = "application/octet-stream", map[string]string{}
+		}
+		params["name"] = a.Name
+		p, err := mixed.CreatePart(textproto.MIMEHeader{"Content-Type": {mime.FormatMediaType(mt, params)}, "Content-Transfer-Encoding": {"base64"},
+			"Content-Disposition": {mime.FormatMediaType("attachment", map[string]string{"filename": a.Name})}})
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +222,7 @@ func SendMail(ctx context.Context, cfg EmailConfig, rcpts []string, msg []byte) 
 			return fmt.Errorf("falha no STARTTLS: %w", err)
 		}
 	}
-	if cfg.User != "" {
+	if cfg.UsesAuth() {
 		if err := c.Auth(plainAuth{cfg.User, cfg.Password}); err != nil {
 			return fmt.Errorf("autenticação SMTP recusada: %s", cleanErr(err, cfg.Password))
 		}

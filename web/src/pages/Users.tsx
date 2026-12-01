@@ -1,11 +1,28 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { ROLE_LABEL, User, api, ApiError, fmtDate, userName } from '../api'
 import NameForm from '../NameForm'
-import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal } from '../ui'
+import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
+import ActiveDirectory from './ActiveDirectory'
 import Avatar from '../Avatar'
 import { confirmar, perguntar } from '../Dialogs'
 
 export default function Users({ me }: { me: User }) {
+  const [tab, setTab] = useState<'usuarios' | 'ad'>('usuarios')
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Usuários</h1>
+          <p className="text-sm text-muted">Quem acessa o Coruja Backup e com qual perfil.</p>
+        </div>
+      </div>
+      <Tabs label="Seções de usuários" value={tab} onChange={setTab} items={[['usuarios', 'Usuários'], ['ad', 'Active Directory']]} />
+      {tab === 'usuarios' ? <UserList me={me} /> : <ActiveDirectory />}
+    </div>
+  )
+}
+
+function UserList({ me }: { me: User }) {
   const [users, setUsers] = useState<User[]>([])
   const [err, setErr] = useState('')
   const [modal, setModal] = useState(false)
@@ -17,12 +34,9 @@ export default function Users({ me }: { me: User }) {
   async function act(fn: () => Promise<unknown>) { try { await fn(); setErr(''); load() } catch (x) { setErr((x as ApiError).message) } }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Usuários</h1>
-          <p className="text-sm text-muted">Quem acessa o Coruja Backup e com qual perfil.</p>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">Usuários locais têm senha no Coruja. Os marcados <Badge tone="off">AD</Badge> entram pelo Active Directory: perfil, nome e senha vêm de lá.</p>
         <Button onClick={() => setModal(true)}>+ Novo usuário</Button>
       </div>
       <ErrorBox message={err} />
@@ -32,19 +46,20 @@ export default function Users({ me }: { me: User }) {
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className="border-b border-border last:border-0">
-                <td className="p-3"><div className="flex items-center gap-3"><Avatar user={u} size={34} /><div><b>{userName(u)}</b>{u.id === me.id && <span className="ml-2 text-xs text-muted">(você)</span>}{u.display_name && <div className="font-mono text-xs text-muted">{u.username}</div>}</div></div></td>
+                <td className="p-3"><div className="flex items-center gap-3"><Avatar user={u} size={34} /><div><b>{userName(u)}</b>{u.source === 'ad' && <span className="ml-2"><Badge tone="off">AD</Badge></span>}{u.id === me.id && <span className="ml-2 text-xs text-muted">(você)</span>}{u.display_name && <div className="font-mono text-xs text-muted">{u.username}</div>}</div></div></td>
                 <td className="p-3">
+                  {u.source === 'ad' ? <span title="Definido pelas permissões do Active Directory">{ROLE_LABEL[u.role]}</span> :
                   <select aria-label={`Perfil de ${u.username}`} className="rounded-md border border-border bg-surface px-2 py-1" value={u.role}
                     onChange={(e) => act(() => api('PATCH', `/api/users/${u.id}`, { role: e.target.value }))}>
                     {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                  </select>
+                  </select>}
                 </td>
                 <td className="p-3">{u.totp_enabled ? <Badge tone="ok">Ativo</Badge> : <Badge tone="off">Desligado</Badge>}</td>
                 <td className="p-3 text-muted">{fmtDate(u.last_login_at)} {u.disabled && <Badge tone="danger">Desativado</Badge>}</td>
                 <td className="p-3 text-right whitespace-nowrap">
                   <Actions>
-                    <IconButton icon="editar" label="Editar nome" onClick={() => setRename(u)} />
-                    <IconButton icon="senha" label="Redefinir senha" onClick={async () => { const p = await perguntar({ title: `Redefinir a senha de ${u.username}`, label: 'Nova senha', type: 'password', hint: 'Mínimo de 10 caracteres. As sessões abertas dele são encerradas.', confirmLabel: 'Redefinir', icon: 'senha' }); if (p) act(() => api('PATCH', `/api/users/${u.id}`, { new_password: p })) }} />
+                    {u.source !== 'ad' && <IconButton icon="editar" label="Editar nome" onClick={() => setRename(u)} />}
+                    {u.source !== 'ad' && <IconButton icon="senha" label="Redefinir senha" onClick={async () => { const p = await perguntar({ title: `Redefinir a senha de ${u.username}`, label: 'Nova senha', type: 'password', hint: 'Mínimo de 10 caracteres. As sessões abertas dele são encerradas.', confirmLabel: 'Redefinir', icon: 'senha' }); if (p) act(() => api('PATCH', `/api/users/${u.id}`, { new_password: p })) }} />}
                     {u.totp_enabled && <IconButton icon="resetar2fa" label="Resetar 2FA" onClick={async () => await confirmar({ title: `Desativar o 2FA de ${u.username}?`, message: 'Ele passa a entrar só com a senha até ativar a verificação de novo.', confirmLabel: 'Desativar 2FA', danger: true, icon: 'resetar2fa' }) && act(() => api('PATCH', `/api/users/${u.id}`, { reset_2fa: true }))} />}
                     <IconButton icon="ligar" label={u.disabled ? 'Ativar' : 'Desativar'} onClick={() => act(() => api('PATCH', `/api/users/${u.id}`, { disabled: !u.disabled }))} />
                     {u.id !== me.id && <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir ${u.username}?`, message: 'O acesso dele é removido definitivamente.', danger: true }) && act(() => api('DELETE', `/api/users/${u.id}`))} />}

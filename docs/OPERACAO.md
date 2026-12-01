@@ -43,6 +43,26 @@ docker exec -it corujabackup-server coruja-server admin create-admin -user novo.
 ```
 A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessões do usuário são encerradas e a ação vai para a auditoria.
 
+## Remetentes (e-mail e Telegram)
+
+Em **Notificações › Remetentes** ficam, para o sistema inteiro, **um** servidor de e-mail (SMTP) e **um** bot do Telegram:
+
+- **E-mail:** servidor, porta (587 STARTTLS, 465 SSL/TLS, 25 ou outra), segurança, autenticação (usuário e senha, ou nenhuma para relay interno), remetente, nome de exibição e **Responder para** (Reply-To). **Enviar e-mail de teste** manda uma mensagem ao endereço escolhido antes de salvar.
+- **Telegram:** token do bot (crie com o @BotFather) e os **destinatários**, cada um com nome e ID (pessoa, grupo ou canal), com teste por destinatário ou de todos.
+- Senha e token ficam cifrados no banco e nunca voltam para a tela (campo vazio = manter).
+- Em **Destinatários**, as listas dizem quem recebe: endereços de e-mail ou destinatários do bot. As regras escolhem as listas.
+- Na atualização para a 0.0.43, os canais antigos (cada um com o próprio SMTP ou token) passam sozinhos para esse modelo: o primeiro SMTP vira o remetente e o primeiro token vira o bot, com os chats como destinatários.
+
+## Estratégia de notificação
+
+Em **Notificações › Estratégia** fica como o sistema avisa sobre os backups. Cada bloco tem um botão de ligar e as listas de destinatários (e-mail e/ou Telegram, juntos ou separados):
+
+- **A cada job:** um aviso por execução, logo que ela termina, para falha (inclui backups perdidos), aviso e/ou sucesso. No e-mail vão os números da execução, o motivo da falha, as últimas linhas do log e, se marcados, os anexos: o **relatório da execução em PDF** e o **log completo**. No Telegram, uma mensagem curta com o motivo. As etapas de um job com várias etapas não avisam sozinhas: o aviso é o do job principal.
+- **Resumo consolidado:** um único envio por ciclo, em um ou mais horários por dia. O ciclo vai do horário anterior até o atual (com 07:00 e 19:00, o das 07:00 traz o que rodou desde as 19:00 da véspera; com um horário só, as 24 horas anteriores). Ele pode **esperar** os jobs do ciclo que ainda estão rodando (até 240 minutos) e ser enviado **só quando houver problema**. O e-mail traz o resumo executivo (jobs processados, sucesso, avisos, falhas, em andamento, taxa de sucesso, tempo total de processamento), gráficos (distribuição por estado e os últimos 14 dias), a lista das execuções com tipo, duração, tamanho e erros, e os anexos: o **relatório completo em PDF** (com o detalhe de cada execução e o log das que falharam) e os **logs das execuções** num `.zip`. No Telegram vão os números, o status geral e só os jobs que precisam de atenção, cada um com o motivo.
+- **Agente offline:** avisa quando um agente fica N minutos sem sinal.
+
+Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **não avisar** a cada execução (continua no resumo), na etapa **Revisão** do editor do job. Na atualização para a 0.0.43, as regras antigas viram a estratégia sozinhas.
+
 ## Monitoramento
 - **Métricas Prometheus**: em **Segurança**, gere o token e use o trecho de `prometheus.yml` mostrado. Principais séries:
   `coruja_agents{state}`, `coruja_job_last_run_ok{job,agent,status}`, `coruja_job_last_run_timestamp_seconds`, `coruja_runs_24h{status}`,
@@ -67,7 +87,8 @@ A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessõe
 | Nuvem em "Erro" | refresh token revogado/expirado | Nuvem > Reautorizar |
 | O agente não sobe: "o agente precisa de acesso ao Docker" | `docker.sock` não montado (obrigatório no contêiner desde a 0.0.33; o agente do pacote `.deb`/`.rpm` sobe sem ele) | acrescente `- /var/run/docker.sock:/var/run/docker.sock` na stack do agente |
 | Dump de banco falha no modo contêiner | contêiner fora da lista permitida | revise `CORUJA_ALLOWED_CONTAINERS` |
-| E-mail não sai | SMTP/segurança/porta | Notificações > Enviar teste mostra o erro exato; histórico de envios traz as tentativas |
+| E-mail não sai | SMTP/segurança/porta | Notificações › Remetentes › **Enviar e-mail de teste** mostra o erro explicado (DNS, porta, certificado, autenticação); o histórico de envios traz as tentativas |
+| Telegram não chega | token ou chat | Notificações › Remetentes › **Testar o token** / **Testar** em cada destinatário: "chat não encontrado" = a pessoa ainda não falou com o bot (ou o bot não está no grupo) |
 | Log ao vivo não aparece atrás de proxy | buffering do proxy | `proxy_buffering off` (veja a instalação) |
 | Server não inicia: "banco ... MAIS NOVA" | binário mais antigo que o banco | use a versão correta ou restaure o dump |
 

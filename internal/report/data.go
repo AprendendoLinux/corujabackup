@@ -64,6 +64,9 @@ type RunRow struct {
 	VerifiedBy  string
 	Error       string
 	OutputName  string
+	BackupKind  string   // full | incremental
+	Dest        string   // storage em que o backup ficou ("nas-cpd › /volume1/backup")
+	LogTail     []string // últimas linhas do log (detalhe no PDF e no e-mail de falha)
 }
 
 type JobRow struct {
@@ -108,6 +111,10 @@ type Daily struct {
 	Clouds    []CloudRow
 	Attention []string
 	History   []DayStat // últimos 14 dias, para o gráfico do PDF
+	// Cycle: resumo da estratégia (um ciclo entre dois horários de resumo), em vez do relatório das últimas 24 h
+	Cycle bool
+	// o que vai anexado (aparece no fim do e-mail)
+	AttachPDF, AttachLogs bool
 }
 
 // RunEvent é a notificação de uma execução (falha, aviso ou sucesso).
@@ -115,6 +122,20 @@ type RunEvent struct {
 	Brand
 	Loc *time.Location
 	Run RunRow
+	// o que vai anexado (aparece no fim do e-mail)
+	AttachPDF, AttachLog bool
+}
+
+func (e RunEvent) attachNote() string {
+	switch {
+	case e.AttachPDF && e.AttachLog:
+		return "Em anexo: o relatório desta execução em PDF e o log completo."
+	case e.AttachPDF:
+		return "Em anexo: o relatório desta execução em PDF."
+	case e.AttachLog:
+		return "Em anexo: o log completo desta execução."
+	}
+	return ""
 }
 
 type AgentEvent struct {
@@ -227,6 +248,9 @@ func (d Daily) overallColor() string {
 
 func (d Daily) Subject() string {
 	icon := map[string]string{"ok": "🟢", "warn": "🟡", "fail": "🔴"}[d.Overall]
+	if d.Cycle {
+		return fmt.Sprintf("%s Resumo dos backups · %s · %s", icon, d.To.In(d.loc()).Format("02/01/2006 15:04"), d.OverallLabel())
+	}
 	return fmt.Sprintf("%s Relatório de backup · %s · %s", icon, d.Generated.In(d.loc()).Format("02/01/2006"), d.OverallLabel())
 }
 

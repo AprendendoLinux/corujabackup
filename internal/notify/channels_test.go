@@ -62,8 +62,8 @@ func cfg(port int, sec string) EmailConfig {
 func TestMensagemMIMEComLogoAnexoEAcentos(t *testing.T) {
 	c := cfg(25, "none")
 	now := time.Date(2026, 11, 26, 7, 0, 0, 0, time.UTC)
-	raw, err := BuildMessage(c, c.To, "🟢 Relatório · ação concluída", "texto simples ç", "<p>html ç</p><img src=\"cid:logo\">", &Inline{CID: "logo", MIME: "image/png", Data: []byte("\x89PNGdados")},
-		[]Attachment{{Name: "Relatorio.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 conteudo")}}, now)
+	raw, err := BuildMessage(c, c.To, "🟢 Relatório · ação concluída", "texto simples ç", "<p>html ç</p><img src=\"cid:logo\">", []Inline{{CID: "logo", MIME: "image/png", Data: []byte("\x89PNGdados")}, {CID: "grafico-estados", MIME: "image/png", Data: []byte("\x89PNGgrafico")}},
+		[]Attachment{{Name: "Relatorio.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 conteudo")}, {Name: "Logs ação 01-12.zip", MIME: "application/zip", Data: []byte("PKzip")}}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestMensagemMIMEComLogoAnexoEAcentos(t *testing.T) {
 	if !strings.Contains(parts["text/plain"], "texto simples ç") || !strings.Contains(parts["text/html"], "html ç") || !strings.Contains(parts["text/html"], "cid:logo") {
 		t.Fatalf("partes de texto: %v", parts)
 	}
-	if parts["application/pdf:Relatorio.pdf"] != "%PDF-1.4 conteudo" || !strings.HasPrefix(parts["image/png:logo"], "\x89PNG") {
+	if parts["application/pdf:Relatorio.pdf"] != "%PDF-1.4 conteudo" || !strings.HasPrefix(parts["image/png:logo"], "\x89PNG") || !strings.HasPrefix(parts["image/png:grafico-estados"], "\x89PNG") || parts["application/zip:Logs ação 01-12.zip"] != "PKzip" {
 		t.Fatalf("anexos: %v", parts)
 	}
 	if _, err := BuildMessage(c, nil, "x", "x", "x", nil, nil, now); err == nil {

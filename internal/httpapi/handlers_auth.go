@@ -96,8 +96,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.Store.UserByUsername(r.Context(), name)
+	// sem usuário local com esse login (ou é um usuário do AD): com o AD ligado, quem confere é o AD
+	if err != nil || u.Source == "ad" {
+		if cfg, ok, cerr := s.adConfig(r.Context()); cerr == nil && ok && cfg.Enabled {
+			s.adLogin(w, r, cfg, in.Username, in.Password, name)
+			return
+		}
+	}
 	hash := auth.DummyHash // gasta o mesmo tempo quando o usuário não existe
-	if err == nil {
+	if err == nil && u.Source != "ad" {
 		hash = u.PasswordHash
 	}
 	okPass := auth.CheckPassword(in.Password, hash)
@@ -109,11 +116,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.TOTPEnabled {
-		if err := s.startSession(r.Context(), w, r, u.ID, true); err != nil {
-			writeErr(w, 500, "erro interno")
-			return
-		}
-		writeJSON(w, 200, map[string]bool{"ok": true, "needs_2fa": true})
+		s.begin2FA(w, r, u)
 		return
 	}
 	s.finishLogin(w, r, u)
@@ -148,7 +151,7 @@ func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 429, "muitas tentativas; faça login novamente mais tarde")
 		return
 	}
-	if !s.checkSecondFactor(r, cu.User, in.Code) {
+	if !s.checkSecondFactor(r, cu.User, in.Code, "login") {
 		s.LoginLimiter.Fail(key)
 		s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "login.2fa_failed", "", s.clientIP(r))
 		writeErr(w, 401, "código inválido")
@@ -159,9 +162,14 @@ func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
 	s.finishLogin(w, r, cu.User)
 }
 
-// checkSecondFactor valida TOTP (com anti-replay) ou consome um código de recuperação.
-func (s *Server) checkSecondFactor(r *http.Request, u *store.User, code string) bool {
+// checkSecondFactor valida o segundo fator: o código do aplicativo (TOTP, com anti-replay) ou, no 2FA por e-mail, o
+// código enviado (purpose: login ou disable); ou consome um código de recuperação.
+func (s *Server) checkSecondFactor(r *http.Request, u *store.User, code, purpose string) bool {
 	code = strings.TrimSpace(strings.ToLower(code))
+	if len(code) == 6 && u.MFAMethod == "email" {
+		_, ok := s.checkEmailCode(r.Context(), u, purpose, code)
+		return ok
+	}
 	if len(code) == 6 {
 		fresh, err := s.Store.UserByID(r.Context(), u.ID)
 		if err != nil {
@@ -212,6 +220,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxU
 	if !decodeLoose(w, r, &in) {
 		return
 	}
+	if cu.User.Source == "ad" {
+		writeErr(w, 409, "sua senha é a do Active Directory: troque-a no Windows (Ctrl+Alt+Del) ou com o suporte de TI")
+		return
+	}
 	if !auth.CheckPassword(in.Current, cu.User.PasswordHash) {
 		writeErr(w, 400, "a senha atual está incorreta")
 		return
@@ -239,6 +251,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxU
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	var in nameInput
 	if !decodeLoose(w, r, &in) {
+		return
+	}
+	if cu.User.Source == "ad" {
+		writeErr(w, 409, "seu nome vem do Active Directory e é atualizado a cada login")
 		return
 	}
 	if !in.given() {
@@ -308,6 +324,7 @@ func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		writeErr(w, 500, "erro interno")
 		return
 	}
+	_ = s.Store.EnableMFA(r.Context(), cu.User.ID, "totp", string(hj))
 	_ = s.Store.SetTOTPCounter(r.Context(), cu.User.ID, c)
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "2fa.enabled", "", s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"recovery_codes": codes}) // mostrados UMA vez
@@ -322,7 +339,7 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 409, "o 2FA não está ativo")
 		return
 	}
-	if !auth.CheckPassword(in.Password, cu.User.PasswordHash) || !s.checkSecondFactor(r, cu.User, in.Code) {
+	if !s.checkUserPassword(r.Context(), cu.User, in.Password) || !s.checkSecondFactor(r, cu.User, in.Code, "disable") {
 		writeErr(w, 400, "senha ou código incorretos")
 		return
 	}

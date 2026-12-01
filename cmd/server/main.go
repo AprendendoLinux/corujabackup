@@ -107,6 +107,17 @@ func main() {
 	hub.Cloud = clouds
 	hub.Box = box
 	notifier := notify.New(st, box)
+	// 0.0.43: canais antigos (cada um com o próprio SMTP ou token) passam a usar os remetentes centrais
+	if n, err := notify.ConvertLegacyChannels(ctx, st, box); err != nil {
+		log.Error("não foi possível converter os canais de notificação para os remetentes centrais (os antigos continuam funcionando)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("canais de notificação convertidos para os remetentes centrais", "canais", n)
+	}
+	if n, err := notify.ConvertLegacyRules(ctx, st); err != nil {
+		log.Error("não foi possível converter as regras de notificação para a estratégia (as antigas continuam valendo)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("regras de notificação convertidas para a estratégia", "regras", n)
+	}
 	hub.Notify = notifier
 	dialer := agentsrv.NewDialer(st.DialTargets) // o Server conecta em cada agente cadastrado (host:porta)
 	hub.Dialer = dialer

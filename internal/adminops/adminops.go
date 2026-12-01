@@ -22,6 +22,9 @@ func ResetPassword(ctx context.Context, st *store.Store, username, newPassword s
 	if err != nil {
 		return fmt.Errorf("usuário %q não encontrado", username)
 	}
+	if u.Source == "ad" {
+		return fmt.Errorf("%q é um usuário do Active Directory: a senha é a do AD (para entrar sem o AD, use um administrador local)", username)
+	}
 	if err := auth.ValidatePassword(newPassword); err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ import (
 const (
 	cookieName   = "coruja_session"
 	sessionTTL   = 12 * time.Hour
-	pendingTTL   = 5 * time.Minute
+	pendingTTL   = 10 * time.Minute // cabe o código do 2FA por e-mail (vale 10 minutos)
 	roleAny      = 0
 	roleOperator = 1
 	roleAdmin    = 2

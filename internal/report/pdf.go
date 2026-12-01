@@ -379,9 +379,13 @@ func (d *doc) statusCard(dl Daily) {
 	if c.Missed > 0 {
 		parts = append(parts, plural(c.Missed, "perdido", "perdidos"))
 	}
-	sentence := "Nenhum backup terminou nas últimas 24 horas."
+	when := "nas últimas 24 horas"
+	if dl.Cycle {
+		when = "neste ciclo"
+	}
+	sentence := "Nenhum backup terminou " + when + "."
 	if fin > 0 {
-		sentence = plural(fin, "backup terminou", "backups terminaram") + " nas últimas 24 horas: " + strings.Join(parts, ", ") + "."
+		sentence = plural(fin, "backup terminou", "backups terminaram") + " " + when + ": " + strings.Join(parts, ", ") + "."
 	}
 	if c.Running > 0 {
 		sentence += " " + plural(c.Running, "em execução agora", "em execução agora") + "."
@@ -699,12 +703,17 @@ func (dl Daily) PDF() ([]byte, error) {
 	d := newDoc(b, "Relatório de backup", "gerado em "+dl.Generated.In(loc).Format("02/01/2006 às 15:04"))
 	p := d.p
 	p.AddPage()
+	tag := dl.PeriodTag()
 
 	d.text(b.Text, "B", 19)
-	d.at(left, p.GetY(), width, 9, "Relatório diário de backup", "L")
+	d.at(left, p.GetY(), width, 9, dl.Title(), "L")
 	p.Ln(9)
 	d.text(b.Muted, "", 9)
-	d.at(left, p.GetY(), width, 5, fmt.Sprintf("Últimas 24 horas: de %s a %s", dl.From.In(loc).Format("02/01/2006 15:04"), dl.To.In(loc).Format("02/01/2006 15:04")), "L")
+	period := "Últimas 24 horas: de "
+	if dl.Cycle {
+		period = "Ciclo: de "
+	}
+	d.at(left, p.GetY(), width, 5, period+dl.Period()+fmt.Sprintf("  ·  tempo total de processamento: %s", FmtDuration(dl.TotalDuration())), "L")
 	p.Ln(9)
 	d.statusCard(dl)
 
@@ -745,9 +754,9 @@ func (dl Daily) PDF() ([]byte, error) {
 		}
 	}
 	d.kpis([]kpi{
-		{"Taxa de sucesso (24 h)", rate, rateSub, rateDot},
-		{"Execuções (24 h)", strconv.Itoa(fin + c.Running), fmt.Sprintf("%d de %d jobs ativos", enabled, len(dl.Jobs)), ""},
-		{"Volume gerado (24 h)", FmtBytes(sum.Bytes), "soma dos backups concluídos", ""},
+		{"Taxa de sucesso (" + tag + ")", rate, rateSub, rateDot},
+		{"Execuções (" + tag + ")", strconv.Itoa(fin + c.Running), fmt.Sprintf("%d de %d jobs ativos", enabled, len(dl.Jobs)), ""},
+		{"Volume gerado (" + tag + ")", FmtBytes(sum.Bytes), "soma dos backups concluídos", ""},
 		{"Agentes online", fmt.Sprintf("%d de %d", online, active), "conectados ao Server agora", agDot},
 	})
 	d.attention(dl.Attention, dl.overallKind())
@@ -763,8 +772,8 @@ func (dl Daily) PDF() ([]byte, error) {
 	half := (width - 8) / 2
 	y := p.GetY() + 3
 	d.text(b.Text, "B", 9.5)
-	d.at(left, y, half, 5, "Estados nas últimas 24 h", "L")
-	d.at(left+half+8, y, half, 5, "Maior volume por job (24 h)", "L")
+	d.at(left, y, half, 5, "Estados ("+tag+")", "L")
+	d.at(left+half+8, y, half, 5, "Maior volume por job ("+tag+")", "L")
 	y1 := d.splitBar(left, y+7, half, c)
 	y2 := d.volumeBars(left+half+8, y+7, half, VolumeByJob(dl.Runs))
 	p.SetY(math.Max(y1, y2) + 2)
@@ -840,16 +849,25 @@ func (dl Daily) PDF() ([]byte, error) {
 
 	if len(dl.Runs) > 0 {
 		p.AddPage()
-		d.section(fmt.Sprintf("Execuções das últimas 24 horas (%d)", len(dl.Runs)), "mais recentes primeiro", 20)
+		title := fmt.Sprintf("Execuções das últimas 24 horas (%d)", len(dl.Runs))
+		if dl.Cycle {
+			title = fmt.Sprintf("Execuções do ciclo (%d)", len(dl.Runs))
+		}
+		d.section(title, "mais recentes primeiro", 20)
 		var rr [][]string
 		for _, r := range dl.Runs {
 			info := r.Error
 			if info == "" && r.OutputName != "" {
 				info = r.OutputName
 			}
-			rr = append(rr, []string{fmtTime(r.StartedAt, loc), r.Job, "@status:" + r.Status, fmtDur(r.StartedAt, r.FinishedAt), FmtBytes(r.BytesOut), info})
+			start := r.StartedAt
+			if start == nil {
+				start = r.Scheduled
+			}
+			rr = append(rr, []string{fmtTime(start, loc), r.Job + " (" + r.Agent + ")", r.KindLabel(), "@status:" + r.Status, FmtDuration(r.Duration()), FmtBytes(r.BytesOut), info})
 		}
-		d.table([]col{{"Quando", 27, "L"}, {"Job", 36, "L"}, {"Estado", 24, "C"}, {"Duração", 19, "R"}, {"Tamanho", 19, "R"}, {"Detalhe", 55, "L"}}, rr)
+		d.table([]col{{"Quando", 25, "L"}, {"Job", 36, "L"}, {"Tipo", 18, "L"}, {"Estado", 23, "C"}, {"Duração", 17, "R"}, {"Tamanho", 17, "R"}, {"Detalhe", 44, "L"}}, rr)
+		d.details(dl.Runs, loc)
 	}
 	return d.bytes()
 }

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não publicado] - Domínio próprio corujabackup.com.br e página Sistema
+## [0.0.42] - Domínio próprio corujabackup.com.br e página Sistema
 - **Endereço oficial novo:** o site do projeto e o retorno do login das nuvens passam para **https://corujabackup.com.br** (antes, `coruja.henrique.tec.br`). As contas já conectadas continuam funcionando sem reconectar: o retorno só é usado no momento do login.
 - **Página Sistema (Administração):** o endereço de retorno do login das nuvens (Google Drive, OneDrive, Dropbox) deixa de ficar no código e vira configuração, na página nova **Administração › Sistema**: a instalação já vem com `https://corujabackup.com.br`, e trocar vale no próximo login, sem atualizar o Server. O botão **Testar endereço** confere se as três páginas de retorno respondem nele antes de salvar; salvar sem testar (ou deixar vazio, o que desliga o login pelo botão) pede confirmação. O **endereço público do sistema** (links nos e-mails) sai de Notificações e vai para essa mesma página. A variável `CORUJA_OAUTH_BROKER` deixa de existir.
 

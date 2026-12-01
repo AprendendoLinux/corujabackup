@@ -15,8 +15,9 @@ nos servidores de destino e se conectam a ele informando só **IP:porta + token*
 | **Confiança** | Cada arquivo é conferido (SHA-256, gzip, estrutura) e há **teste de restauração real** de bancos num servidor descartável. A retenção só roda depois de verificar. Horários perdidos viram alerta. |
 | **Nuvem** | **Google Drive**, **OneDrive** e **Dropbox**, conectados com um clique (login por popup): o agente envia **direto** (envio retomável), conferência por hash do agente **e** do Server, retenção por quantidade/dias, exclusão definitiva (sem lixeira). |
 | **Restauração** | Restaurar itens escolhidos lendo só os blocos necessários (no agente, na nuvem ou no storage), baixar pelo navegador, extrair no agente (extração segura) e guia manual por tipo de backup. |
-| **Avisos** | E-mail (SMTP) e Telegram; falha, aviso, sucesso, agente offline e **relatório diário consolidado em PDF A4**. |
-| **Interface** | Painel, agentes, jobs, histórico com **log ao vivo**, nuvem, notificações, **white-label** (nome, logo, temas e **pacotes de tema `.zip`** para interface, e-mail e PDF), usuários e perfis, 2FA, auditoria. |
+| **Avisos e relatórios** | Um remetente de **e-mail (SMTP)** e um **bot do Telegram** para o sistema todo, com listas de destinatários. **Estratégia** em três blocos: aviso **a cada job** (falha, aviso e/ou sucesso, com o PDF da execução e o log anexados), **resumo consolidado** em um ou mais horários por dia (resumo executivo, gráficos, a lista das execuções, **PDF completo** e os **logs em `.zip`**) e **agente offline**. Cada job pode seguir a estratégia, ter a sua ou não avisar. No Telegram, mensagens curtas com as falhas em destaque. |
+| **Acesso** | Usuários locais com perfis (Administrador, Operador, Somente leitura), **login pelo Active Directory** (perfil por grupo do AD, grupos aninhados) e **login federado OAuth / OpenID Connect** (**AD FS**, **Microsoft Entra ID**, **Google**, **Keycloak** ou outro provedor), com botão na tela de login e perfil por grupo, usuário ou domínio. **2FA** por aplicativo ou **por e-mail**, política de sessão e auditoria. |
+| **Interface** | Painel, agentes, jobs, histórico com **log ao vivo**, restauração, nuvem, notificações e página **Sistema** (endereço público e retorno do login das nuvens), **white-label** (nome, logo, temas e **pacotes de tema `.zip`** valendo para a interface, os e-mails e o PDF), tudo adaptado ao celular. |
 | **Operação** | Métricas Prometheus, CLI de recuperação de acesso, política de 2FA/sessão, imagens endurecidas e multi-arquitetura. |
 
 ## Como funciona
@@ -52,8 +53,8 @@ O guia completo (HTTPS, proxy reverso, firewall, agentes, nuvem) está em [docs/
 ## Documentação
 
 - [Instalação](docs/INSTALACAO.md) — Server, agentes, HTTPS/proxy, primeiros passos e referência de variáveis.
-- [Operação](docs/OPERACAO.md) — backup do próprio Server, atualização, recuperação de acesso, monitoramento, solução de problemas.
-- [Segurança](docs/SEGURANCA.md) — modelo de ameaças, o que protege, checklist de endurecimento.
+- [Operação](docs/OPERACAO.md) — backup do próprio Server, atualização, recuperação de acesso, remetentes e estratégia de notificação, monitoramento, solução de problemas.
+- [Segurança](docs/SEGURANCA.md) — modelo de ameaças, o que protege, checklist de endurecimento, Active Directory, login federado (OAuth / OpenID Connect) e 2FA por e-mail.
 - [Storages de rede](docs/DESTINOS.md) — SFTP, FTP/FTPS, SMB, NFS e pasta local; gravação direta.
 - [MikroTik](docs/MIKROTIK.md) — backup de roteadores RouterOS e como restaurar.
 - [Temas](docs/TEMAS.md) — pacotes `.zip` de identidade visual (interface, e-mail e PDF).

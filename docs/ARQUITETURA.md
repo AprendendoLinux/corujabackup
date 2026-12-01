@@ -120,3 +120,21 @@
 
 - **Download para o navegador:** o Server pede ao agente (ação `download`) e o agente envia o conteúdo pela chamada gRPC `Download`, um fluxo próprio (cliente → Server) com o controle de fluxo do HTTP/2: um navegador lento segura só aquele download, e o canal principal (`Connect`) segue livre. O Server só repassa: nada é gravado em disco. Em dois passos: `POST /api/runs/{id}/download` espera o primeiro pedaço (erros voltam como mensagem) e devolve um endereço de uso único (`GET /api/downloads/{token}`, 2 minutos, só para quem pediu). Um arquivo vai como está; vários itens, num `.zip` montado no agente com cada item do pacote certo da cadeia.
 - **Restauração de bancos:** a ação `restore_db` separa do backup o dump de cada banco escolhido (numa pasta temporária, apagada no fim) e o restaura no servidor do job com as credenciais do job, pelo mesmo `Runner` do dump (dentro do contêiner ou pelos clientes do agente). MySQL/MariaDB: o nome do banco muda só nas linhas `CREATE DATABASE` e `USE` do dump (charset preservado); PostgreSQL: `CREATE DATABASE` + `pg_restore --no-owner --no-privileges`; MongoDB: `mongorestore --nsFrom/--nsTo`. Destino existente é recusado, a menos que se peça para sobrescrever (só administrador): aí o banco é apagado e recriado. A lista de bancos de cada backup fica no agente (`catalogs/<job>/<arquivo>.dbs.json`) ou é lida do `manifest.json` do próprio arquivo.
+
+## Active Directory (0.0.43)
+- Pacote `internal/directory` (sobre `go-ldap/ldap/v3`): conexão LDAPS, StartTLS ou sem criptografia, teste em etapas (DNS, TCP, TLS, login da conta de consulta, base) com os códigos do AD traduzidos (`data 52e/775/773/532/533`).
+- Login: a conta de consulta acha o usuário por `sAMAccountName` ou UPN (valores escapados no filtro), confere se está ativo e faz o *bind* com a senha dele; senha vazia é recusada antes (evita o *bind* anônimo). Grupos aninhados vêm de uma consulta só, com `LDAP_MATCHING_RULE_IN_CHAIN`.
+- Permissões presas ao `objectGUID` (mover ou renomear no AD não quebra). Usuários criados no primeiro login (`users.source='ad'`, `ad_guid`). A configuração fica cifrada na configuração `ad.config`.
+- Mudanças de permissão ou de conexão encerram as sessões dos outros usuários do AD; o perfil de quem fez a mudança é recalculado na hora, consultando o AD.
+
+## Remetentes, estratégia e relatórios (0.0.43)
+- Remetentes únicos (`notify.mail`, `notify.telegram`, cifrados) e canais como listas de destinatários; os canais antigos são convertidos na subida.
+- Estratégia = três regras gerenciadas (`notification_rules.managed` em `job`, `summary` e `offline`) + ajuste por job (`job_notify`). O resumo roda em horários fixos; o ciclo vai do horário anterior ao atual e pode esperar os jobs ainda rodando.
+- Gráficos do e-mail em PNG (`golang.org/x/image`, fonte Go embutida), embutidos por `cid:` porque os clientes de e-mail não mostram SVG. Anexos: PDF (com o detalhe de cada execução), `.log` e `.zip` de logs (limites de 4 MiB por log e 20 MiB por zip), nomes em RFC 2231.
+- Toda mensagem curta (teste do remetente, código do 2FA) usa o mesmo invólucro do relatório: logo e cores do tema.
+
+## Login federado (0.0.44)
+- Pacote `internal/federation`, **só biblioteca padrão**: descoberta (`/.well-known/openid-configuration`), fluxo de código com PKCE S256, troca do código (client_secret_post, e basic quando o provedor pede) e conferência do ID token (RS/PS/ES, nunca `none` nem HMAC; emissor, público/azp, validade com 2 min de tolerância, `nonce`). Chaves em cache, relidas ao aparecer um `kid` novo (no máximo a cada 30 s).
+- O `state` (com `nonce` e verificador PKCE) fica em memória por 10 minutos, é de uso único e fica preso ao navegador por um cookie `SameSite=Lax` só do caminho `/auth/oidc`. O resultado do "testar login" também fica em memória, de uso único, e só o administrador que o iniciou o lê.
+- Tabelas `fed_providers` (configuração cifrada) e `fed_role_mappings` (grupo, usuário ou domínio → perfil); usuários `source='oidc'` presos a (`fed_provider_id`, `fed_subject`).
+- Os provedores falsos dos testes (`internal/federation/fedtest`) assinam tokens de verdade; o fluxo completo também foi validado contra um Keycloak real.

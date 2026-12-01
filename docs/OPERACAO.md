@@ -6,9 +6,9 @@ O Coruja Backup guarda tudo no MySQL e em **uma pasta** (`/data`, no servidor `/
 | O quê | Por quê | Como |
 | :--- | :--- | :--- |
 | **Banco MySQL** (`corujabackup`) | usuários, jobs, histórico, regras | `docker exec corujabackup-db sh -c 'mysqldump -uroot --single-transaction corujabackup' > coruja.sql` (ou o próprio Coruja Backup, num job de banco!) |
-| **Pasta `/data`** (`/srv/coruja-server/data`) | `secret.key` (chave que cifra os tokens de nuvem, senhas SMTP/Telegram/bancos) e o certificado do canal dos agentes | copie `secrets/secret.key` e `tls/` para um local seguro |
+| **Pasta `/data`** (`/srv/coruja-server/data`) | `secret.key` (chave que cifra os tokens de nuvem, as senhas de SMTP, Telegram, bancos e storages e as configurações do Active Directory e do login federado) e o certificado do canal dos agentes | copie `secrets/secret.key` e `tls/` para um local seguro |
 
-> ⚠️ **Sem o `secret.key` os dados cifrados do banco ficam ilegíveis** (nuvens, senhas de canais e de bancos precisariam ser recadastradas).
+> ⚠️ **Sem o `secret.key` os dados cifrados do banco ficam ilegíveis** (nuvens, remetentes, senhas de bancos e storages, a conexão do AD e os provedores do login federado precisariam ser recadastrados).
 > Sem o certificado em `tls/`, os agentes recusam o Server (a impressão digital muda) e precisam ser matriculados de novo.
 > O Server avisa no log, ao iniciar, se a chave atual não abre o que está guardado.
 
@@ -34,6 +34,7 @@ docker compose -f docker-compose.server.yml pull && docker compose -f docker-com
 ```
 - Faça o backup do banco antes. As migrações são automáticas e **só avançam**: o Server recusa iniciar com um banco migrado por versão **mais nova** (para voltar, restaure o dump).
 - Atualize o Server **antes** dos agentes. Agentes antigos continuam funcionando com Server mais novo dentro da mesma série `0.0.x`; confira o [CHANGELOG](../CHANGELOG.md).
+- Agentes em Docker: troque a tag da imagem na stack (`corujabackup-agent:X.Y.Z`) e recrie o contêiner; a matrícula continua no volume de dados. Agentes do pacote `.deb`/`.rpm`: `sudo apt update && sudo apt install --only-upgrade coruja-agent` ou `sudo yum clean metadata && sudo yum --refresh update coruja-agent`. Se o `yum` continuar oferecendo a versão anterior, é o cache dos metadados: o `clean metadata` com `--refresh` resolve.
 
 ## Recuperação de acesso (perdi a senha ou o autenticador)
 Com acesso ao servidor onde o Server roda:
@@ -90,6 +91,10 @@ Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **
 | E-mail não sai | SMTP/segurança/porta | Notificações › Remetentes › **Enviar e-mail de teste** mostra o erro explicado (DNS, porta, certificado, autenticação); o histórico de envios traz as tentativas |
 | Telegram não chega | token ou chat | Notificações › Remetentes › **Testar o token** / **Testar** em cada destinatário: "chat não encontrado" = a pessoa ainda não falou com o bot (ou o bot não está no grupo) |
 | Log ao vivo não aparece atrás de proxy | buffering do proxy | `proxy_buffering off` (veja a instalação) |
+| Login pelo AD recusado | conta sem permissão, desativada ou bloqueada no AD, ou AD fora do ar | **Usuários › Active Directory › Conferir o acesso de um usuário** mostra o perfil e por quê; **Testar conexão** mostra qual etapa falha (DNS, porta, certificado, conta de consulta) |
+| Botão do login federado volta com erro | endereço de retorno diferente do cadastrado no provedor, segredo errado ou conta sem permissão | confira o endereço público em **Sistema** e o retorno cadastrado no provedor; **Testar conexão** confere o ID e o segredo do cliente; **Testar login** mostra o que o provedor mandou e o perfil que a conta receberia |
+| Os grupos não chegam no login federado | o provedor não está mandando a declaração de grupos | AD FS: regra "Token-Groups" no tipo `group`; Entra ID: "Adicionar declaração de grupos" (grupos chegam pelo ID); Keycloak: mapeador "Group Membership" com o nome `groups`; o Google não manda grupos (use domínio ou e-mail) |
+| Código do 2FA por e-mail não chega | remetente de e-mail com problema ou o código caiu no spam | **Reenviar o código** (uma vez por minuto); teste o remetente em **Notificações › Remetentes**; em último caso, entre com um código de recuperação |
 | Server não inicia: "banco ... MAIS NOVA" | binário mais antigo que o banco | use a versão correta ou restaure o dump |
 
 ## Pastas do agente fora do backup

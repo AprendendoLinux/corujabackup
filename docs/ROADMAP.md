@@ -26,6 +26,9 @@
 - [x] **0.0.25:** instalação do agente guiada (compose ou docker run), cancelamento imediato com estado "Cancelando" e tamanho das pastas no seletor.
 - [x] **Fase 11, parte 2 – Restauração de bancos e downloads (0.0.24):** restaurar bancos pela interface (num banco novo ou sobrescrevendo), "Restaurar esta versão", download de arquivos e pastas (.zip) pelo navegador e tamanho das pastas.
 - [x] **0.0.29:** backup em pasta com os arquivos abertos (pasta do agente e storages de rede), com links físicos nos incrementais.
+- [x] **Domínio próprio (0.0.42):** site e retorno do login das nuvens em `corujabackup.com.br`; página **Sistema** com o endereço de retorno e o endereço público configuráveis.
+- [x] **Acesso e avisos (0.0.43):** login pelo Active Directory (perfis por grupo, grupos aninhados), remetentes centralizados (SMTP e bot do Telegram) com listas de destinatários, 2FA por e-mail, estratégia de notificação (a cada job, resumo consolidado em horários, agente offline, ajuste por job) e relatórios novos (resumo executivo, gráficos, PDF completo e logs anexados), sempre com a identidade visual do tema.
+- [x] **Login federado (0.0.44):** OAuth / OpenID Connect com modelos para AD FS, Microsoft Entra ID, Google e Keycloak; teste de login com os grupos recebidos e permissões por grupo, usuário ou domínio. Validado com um Keycloak real; AD FS, Entra ID e Google aguardam validação com contas reais.
 - [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

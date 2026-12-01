@@ -134,8 +134,10 @@ sudo systemctl restart coruja-agent
 ## 3. Primeiros passos
 1. **Nuvem** (opcional): no **Google Drive** das imagens oficiais não há nada a registrar: escolha o provedor, abra o link e digite o código (o aplicativo padrão do Coruja só acessa os arquivos que ele mesmo cria). Para OneDrive, ou para usar o seu próprio aplicativo do Google, registre um aplicativo no provedor e informe o Client ID (a tela explica o passo a passo).
 2. **Jobs**: pastas/arquivos ou banco de dados; escolha a agenda, as cópias locais e o destino de nuvem.
-3. **Notificações**: crie um canal (e-mail/Telegram), clique em **Enviar teste** e use **Criar regras recomendadas**.
-4. **Aparência**: nome, logo e tema da sua marca.
+3. **Sistema** (Administração): informe o **endereço público** do Coruja (ex.: `https://backup.suaempresa.com.br`). Ele aparece nos links dos e-mails e é de onde sai o endereço de retorno do login federado.
+4. **Notificações**: em **Remetentes**, configure o e-mail (SMTP) e/ou o bot do Telegram e mande um teste; em **Destinatários**, crie as listas; em **Estratégia**, ligue o aviso a cada job, o resumo consolidado e o aviso de agente offline.
+5. **Usuários** (opcional): crie os usuários locais, ou ligue o login pelo **Active Directory** ou por um provedor **OAuth / OpenID Connect** (AD FS, Entra ID, Google, Keycloak) e dê os perfis por grupo. Detalhes em [Segurança](SEGURANCA.md).
+6. **Aparência**: nome, logo e tema da sua marca (vale também para os e-mails e os PDFs).
 
 ## Referência de variáveis
 

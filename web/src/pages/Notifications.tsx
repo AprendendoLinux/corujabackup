@@ -11,7 +11,6 @@ export default function Notifications() {
   const [rules, setRules] = useState<Rule[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [log, setLog] = useState<NotifLog[]>([])
-  const [baseUrl, setBaseUrl] = useState('')
   const [err, setErr] = useState('')
   const [info, setInfo] = useState('')
 
@@ -20,7 +19,6 @@ export default function Notifications() {
     api<{ rules: Rule[] }>('GET', '/api/notifications/rules').then((r) => setRules(r.rules)).catch(() => {})
     api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => setJobs(r.jobs)).catch(() => {})
     api<{ notifications: NotifLog[] }>('GET', '/api/notifications/log?limit=100').then((r) => setLog(r.notifications)).catch(() => {})
-    api<{ base_url: string }>('GET', '/api/notifications/settings').then((r) => setBaseUrl(r.base_url)).catch(() => {})
   }, [])
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t) }, [load])
   async function act(fn: () => Promise<unknown>, ok?: string) {
@@ -43,13 +41,7 @@ export default function Notifications() {
       {tab === 'canais' && <Channels channels={channels} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
       {tab === 'regras' && <Rules rules={rules} channels={channels} jobs={jobs} act={act} reload={load} />}
       {tab === 'historico' && <History log={log} />}
-      <Card>
-        <h2 className="mb-2 font-semibold">Endereço público do sistema (opcional)</h2>
-        <p className="mb-2 text-sm text-muted">Usado para colocar o link “Ver o log completo” nos e-mails e mensagens. Ex.: https://backup.suaempresa.com.br</p>
-        <form className="flex max-w-xl gap-2" onSubmit={(e) => { e.preventDefault(); act(() => api('PUT', '/api/notifications/settings', { base_url: baseUrl }), 'Endereço salvo.') }}>
-          <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://" /><Button>Salvar</Button>
-        </form>
-      </Card>
+      <p className="text-xs text-muted">O endereço usado no link “Ver o log completo” das mensagens fica em <a className="text-primary hover:underline" href="#/sistema">Sistema</a>.</p>
     </div>
   )
 }

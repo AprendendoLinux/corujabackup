@@ -1,7 +1,8 @@
 # Changelog
 
-## [Não publicado] - Domínio próprio: corujabackup.com.br
-- **Endereço oficial novo:** o site do projeto e o retorno do login das nuvens passam para **https://corujabackup.com.br** (antes, `coruja.henrique.tec.br`). Conectar Google Drive, OneDrive e Dropbox pelo navegador usa `https://corujabackup.com.br/oauth/<provedor>/callback`. As contas já conectadas continuam funcionando sem reconectar: o retorno só é usado no momento do login. Quem usa um endereço de retorno próprio continua com `CORUJA_OAUTH_BROKER`.
+## [Não publicado] - Domínio próprio corujabackup.com.br e página Sistema
+- **Endereço oficial novo:** o site do projeto e o retorno do login das nuvens passam para **https://corujabackup.com.br** (antes, `coruja.henrique.tec.br`). As contas já conectadas continuam funcionando sem reconectar: o retorno só é usado no momento do login.
+- **Página Sistema (Administração):** o endereço de retorno do login das nuvens (Google Drive, OneDrive, Dropbox) deixa de ficar no código e vira configuração, na página nova **Administração › Sistema**: a instalação já vem com `https://corujabackup.com.br`, e trocar vale no próximo login, sem atualizar o Server. O botão **Testar endereço** confere se as três páginas de retorno respondem nele antes de salvar; salvar sem testar (ou deixar vazio, o que desliga o login pelo botão) pede confirmação. O **endereço público do sistema** (links nos e-mails) sai de Notificações e vai para essa mesma página. A variável `CORUJA_OAUTH_BROKER` deixa de existir.
 
 ## [0.0.41] - Restaurar com 777; celular com tabelas em cartões; histórico com tipo e storage; seletor de compartilhamentos
 - **Tabelas viram cartões no celular, no sistema todo:** Painel (saúde dos jobs e "Ver em tabela"), Agentes, Jobs, Histórico, Restaurar (arquivos e bancos), Usuários, Notificações (regras e envios) e Auditoria. Cada linha vira um cartão: a primeira coluna é o título, as outras aparecem com o nome da coluna em cima, e os botões ficam no rodapé do cartão. Nenhuma página rola de lado. No computador, nada muda.

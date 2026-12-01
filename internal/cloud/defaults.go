@@ -1,6 +1,9 @@
 package cloud
 
-import "strings"
+import (
+	"strings"
+	"sync/atomic"
+)
 
 // Aplicativo OAuth padrão do Coruja Backup para o Google Drive: o usuário só autoriza a própria conta (código no navegador),
 // sem registrar aplicativo nem colar credenciais. O ID do cliente é público. O segredo NÃO fica no repositório: é injetado na
@@ -16,14 +19,26 @@ func HasDefaultApp(typ string) bool {
 	return typ == TypeGDrive && DefaultGoogleClientID != "" && DefaultGoogleClientSecret != ""
 }
 
-// Aplicativo "Aplicativo da Web" do Google (login por popup, com retorno em OAuthBrokerURL). O ID é público; o segredo é
+// Aplicativo "Aplicativo da Web" do Google (login por popup, com retorno em BrokerURL). O ID é público; o segredo é
 // injetado na compilação (-X ...cloud.DefaultGoogleWebClientSecret=...) e nunca fica no repositório.
 var (
 	DefaultGoogleWebClientID     = "808370832157-vjk5g9bs0b0a3gntcvfsfo0ktsu9km7v.apps.googleusercontent.com"
 	DefaultGoogleWebClientSecret = ""
-	// OAuthBrokerURL é a página pública que recebe a volta do provedor e entrega o código à janela do Coruja (veja site/).
-	OAuthBrokerURL = "https://corujabackup.com.br"
 )
+
+// broker é a página pública que recebe a volta do provedor e entrega o código à janela do Coruja (veja site/). Não fica no
+// código: vem da configuração "oauth.broker_url" (Administração › Sistema; a instalação nasce com o endereço do projeto,
+// pela migração 018) e é lida a cada login, então trocar na tela vale na hora. Vazio = login por popup desligado.
+var broker atomic.Value
+
+// BrokerURL devolve o endereço de retorno em uso (sem "/" no fim), ou "".
+func BrokerURL() string {
+	v, _ := broker.Load().(string)
+	return v
+}
+
+// SetBrokerURL troca o endereço de retorno em uso (na subida do Server e ao salvar na página Sistema).
+func SetBrokerURL(u string) { broker.Store(strings.TrimRight(strings.TrimSpace(u), "/")) }
 
 // Aplicativo da Microsoft (cliente público, sem segredo) para o login por popup do OneDrive. O ID é público.
 var DefaultMicrosoftClientID = "ec0121f5-4ea0-470a-860d-705b6dea180e"
@@ -33,7 +48,7 @@ var DefaultDropboxAppKey = "29ptnyvv0n28wtf"
 
 // HasWebApp informa se o login por popup (aplicativo da Web) está disponível para o tipo de nuvem.
 func HasWebApp(typ string) bool {
-	if OAuthBrokerURL == "" {
+	if BrokerURL() == "" {
 		return false
 	}
 	switch typ {
@@ -64,11 +79,11 @@ func WebAppCreds(typ string) (id, secret string) {
 func BrokerRedirect(typ string) string {
 	switch typ {
 	case TypeGDrive:
-		return strings.TrimRight(OAuthBrokerURL, "/") + "/oauth/google/callback"
+		return BrokerURL() + "/oauth/google/callback"
 	case TypeOneDrive:
-		return strings.TrimRight(OAuthBrokerURL, "/") + "/oauth/microsoft/callback"
+		return BrokerURL() + "/oauth/microsoft/callback"
 	case TypeDropbox:
-		return strings.TrimRight(OAuthBrokerURL, "/") + "/oauth/dropbox/callback"
+		return BrokerURL() + "/oauth/dropbox/callback"
 	}
 	return ""
 }

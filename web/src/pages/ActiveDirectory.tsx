@@ -17,7 +17,6 @@ const ROLE_HINT: Record<Role, string> = {
   viewer: 'Só consulta: painel, jobs, histórico e relatórios, sem executar nada.',
 }
 const SECURITY: [string, string, number][] = [['ldaps', 'LDAPS (TLS, recomendado)', 636], ['starttls', 'StartTLS', 389], ['none', 'Sem criptografia', 389]]
-const domainDN = (d: string) => d.trim().replace(/^\.+|\.+$/g, '').split('.').filter(Boolean).map((p) => `DC=${p}`).join(',')
 
 export default function ActiveDirectory() {
   const [cfg, setCfg] = useState<Cfg | null>(null)
@@ -52,7 +51,7 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
   const [editing, setEditing] = useState(!cfg.configured)
   useEffect(() => { setF({ ...cfg, bind_password: '' }) }, [cfg])
   const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setSteps(null); setTestOK(false); setMsg('') }
-  const body = () => ({ enabled: f.enabled, host: f.host, port: Number(f.port) || 0, security: f.security, domain: f.domain, base_dn: f.base_dn, bind_user: f.bind_user, bind_password: f.bind_password, skip_verify: f.skip_verify })
+  const body = () => ({ enabled: f.enabled, host: f.host, port: Number(f.port) || 0, security: f.security, domain: f.domain, bind_user: f.bind_user, bind_password: f.bind_password, skip_verify: f.skip_verify })
   async function test() {
     setErr(''); setSteps(null); setBusy('test')
     try { const r = await api<{ ok: boolean; steps: Step[] }>('POST', '/api/ad/test', body()); setSteps(r.steps); setTestOK(r.ok) }
@@ -92,7 +91,7 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
             <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cfg.enabled ? 'bg-ok/15 text-ok' : 'bg-border text-muted'}`}>{cfg.enabled ? '● Login pelo AD ligado' : '○ Login pelo AD desligado'}</span>
           </div>
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-            {([['Servidor', `${cfg.host}:${cfg.port}`], ['Segurança', sec + (cfg.security !== 'none' && cfg.skip_verify ? ' · aceita certificado não confiável' : '')], ['Domínio', cfg.domain], ['Base de busca', cfg.base_dn || domainDN(cfg.domain)], ['Usuário de consulta', cfg.bind_user], ['Senha', cfg.has_password ? 'salva (oculta)' : 'não informada']] as const).map(([k, v]) => (
+            {([['Servidor', `${cfg.host}:${cfg.port}`], ['Segurança', sec + (cfg.security !== 'none' && cfg.skip_verify ? ' · aceita certificado não confiável' : '')], ['Domínio', cfg.domain], ['Usuário de consulta', cfg.bind_user], ['Senha', cfg.has_password ? 'salva (oculta)' : 'não informada']] as const).map(([k, v]) => (
               <div key={k} className="flex min-w-0 gap-2"><dt className="w-36 shrink-0 text-muted">{k}</dt><dd className="min-w-0 break-words font-medium">{v}</dd></div>
             ))}
           </dl>
@@ -126,10 +125,9 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
             </select>
           </Field>
           <Field label="Porta" hint={`Padrão: ${portDefault}`}><Input type="number" min={1} max={65535} value={f.port || ''} onChange={(e) => set({ port: Number(e.target.value) })} placeholder={String(portDefault)} /></Field>
-          <div className="sm:col-span-2"><Field label="Domínio" hint="O nome DNS do domínio do AD."><Input value={f.domain} onChange={(e) => set({ domain: e.target.value })} placeholder="empresa.local" required /></Field></div>
-          <div className="sm:col-span-2"><Field label="Base de busca (opcional)" hint="Onde procurar usuários e grupos. Vazio = o domínio inteiro."><Input className="font-mono" value={f.base_dn} onChange={(e) => set({ base_dn: e.target.value })} placeholder={domainDN(f.domain) || 'DC=empresa,DC=local'} /></Field></div>
-          <div className="sm:col-span-2"><Field label="Usuário de consulta" hint="Uma conta comum do AD basta (só lê o diretório). Ex.: svc-coruja"><Input autoComplete="off" value={f.bind_user} onChange={(e) => set({ bind_user: e.target.value })} required /></Field></div>
-          <div className="sm:col-span-2"><Field label="Senha" hint={cfg.has_password ? 'Senha salva. Deixe vazio para manter.' : 'Fica cifrada no banco; nunca é mostrada de novo.'}><Input type="password" autoComplete="new-password" value={f.bind_password} onChange={(e) => set({ bind_password: e.target.value })} placeholder={cfg.has_password ? '••••••••' : ''} /></Field></div>
+          <div className="sm:col-span-2"><Field label="Domínio" hint="O nome DNS do domínio do AD. Usuários e grupos são procurados no domínio inteiro."><Input value={f.domain} onChange={(e) => set({ domain: e.target.value })} placeholder="empresa.local" required /></Field></div>
+          <div><Field label="Usuário de consulta" hint="Uma conta comum do AD basta (só lê o diretório). Ex.: svc-coruja"><Input autoComplete="off" value={f.bind_user} onChange={(e) => set({ bind_user: e.target.value })} required /></Field></div>
+          <div><Field label="Senha" hint={cfg.has_password ? 'Senha salva. Deixe vazio para manter.' : 'Fica cifrada no banco; nunca é mostrada de novo.'}><Input type="password" autoComplete="new-password" value={f.bind_password} onChange={(e) => set({ bind_password: e.target.value })} placeholder={cfg.has_password ? '••••••••' : ''} /></Field></div>
         </div>
         {f.security !== 'none' && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.skip_verify} onChange={(e) => set({ skip_verify: e.target.checked })} /><span>Aceitar certificado não confiável <span className="text-muted">(certificado da própria empresa ou autoassinado; a conexão continua cifrada, mas sem conferir quem é o servidor)</span></span></label>}
         {f.security === 'none' && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">Sem criptografia, a senha da conta de consulta e a de quem faz login trafegam abertas na rede. Use só em testes; muitos ADs nem aceitam login assim.</div>}

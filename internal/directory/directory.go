@@ -316,7 +316,7 @@ func Test(ctx context.Context, cfg Config) ([]Step, error) {
 	res, err := c.l.Search(ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 8, false,
 		"(objectClass=*)", []string{"distinguishedName"}, nil))
 	if err != nil || len(res.Entries) == 0 {
-		e := stepErr("base", fmt.Sprintf("a base %q não foi encontrada no diretório (confira o domínio ou a base DN)", cfg.BaseDN))
+		e := stepErr("base", fmt.Sprintf("a base %q não foi encontrada no diretório (confira o nome do domínio)", cfg.BaseDN))
 		return fail(steps, e), e
 	}
 	n, _ := c.countUsers()

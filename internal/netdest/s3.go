@@ -333,7 +333,7 @@ func s3Explain(e *s3Error) string {
 		return "o Secret Access Key não confere com o Access Key ID (confira o segredo)"
 	case "AccessDenied":
 		if e.Op != "" {
-			return "acesso negado pelo S3: a chave não tem permissão para " + e.Op + " (confira a política do usuário IAM: ela precisa estar anexada ao usuário da chave e citar este bucket)"
+			return "acesso negado pelo S3: a chave não tem permissão para " + e.Op + " (confira a política do usuário IAM: ela precisa estar anexada ao usuário da chave e citar este bucket; e a chave precisa ser da mesma conta AWS do bucket)"
 		}
 		return "acesso negado pelo S3: a chave não tem permissão para esta operação neste bucket (confira a política do usuário IAM)"
 	case "NoSuchBucket":

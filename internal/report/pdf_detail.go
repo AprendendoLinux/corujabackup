@@ -95,9 +95,9 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 		if cy+bh > y+h {
 			bh = y + h - cy - 2
 		}
-		d.fill("#f4f4f5")
+		d.fill(mix(d.b.Bg, "#ffffff", 0.4))
 		p.RoundedRect(left+4, cy, width-8, bh, 1.2, "1234", "F")
-		d.text("#27272a", "", 6.6)
+		d.text(d.b.Text, "", 6.6)
 		p.SetFont("Courier", "", 6.6)
 		for i, l := range logs {
 			ly := cy + 1.2 + float64(i)*2.9
@@ -149,14 +149,14 @@ func (e RunEvent) PDF() ([]byte, error) {
 		}
 		d.section("Log da execução", fmt.Sprintf("%d linha(s)", len(lines)), 20)
 		p.SetFont("Courier", "", 6.8)
-		d.text("#27272a", "", 6.8)
+		d.text(d.b.Text, "", 6.8)
 		p.SetFont("Courier", "", 6.8)
 		for _, l := range lines {
 			for _, w := range d.wrap(d.tr(l), width) {
 				if p.GetY()+3.1 > bottom {
 					p.AddPage()
 					p.SetFont("Courier", "", 6.8)
-					d.text("#27272a", "", 6.8)
+					d.text(d.b.Text, "", 6.8)
 					p.SetFont("Courier", "", 6.8)
 				}
 				p.SetX(left)

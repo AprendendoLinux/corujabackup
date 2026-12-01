@@ -60,17 +60,17 @@ func (s *Server) sendEmailCode(ctx context.Context, u *store.User, purpose, to s
 	if err := s.Store.PutEmailCode(ctx, store.EmailCode{UserID: u.ID, Purpose: purpose, Hash: codeHash(u.ID, purpose, code), Email: to, SentAt: now, ExpiresAt: now.Add(codeTTL)}); err != nil {
 		return err
 	}
-	name := notify.LoadBrand(ctx, s.Store).Name
+	brand := notify.LoadBrand(ctx, s.Store)
+	name := brand.Name
 	what := map[string]string{"login": "entrar no", "enable": "ativar a verificação por e-mail no", "disable": "desativar a verificação em duas etapas no"}[purpose]
 	subject := "[" + name + "] Seu código de verificação"
 	text := fmt.Sprintf("Seu código para %s %s: %s\n\nEle vale por 10 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail e avise o administrador.", what, name, code)
-	body := `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1a1a1a">` +
-		`<p style="font-size:15px">Seu código para ` + html.EscapeString(what) + ` <b>` + html.EscapeString(name) + `</b>:</p>` +
-		`<p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:16px 0;font-family:Consolas,monospace">` + code + `</p>` +
-		`<p style="font-size:13px;color:#555">Ele vale por 10 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail e avise o administrador.</p></div>`
+	body, inl := brandedMail(brand, "Seu código de verificação", `<p style="margin:0 0 6px;font-size:15px">Seu código para `+html.EscapeString(what)+` <b>`+html.EscapeString(name)+`</b>:</p>`+
+		`<p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:14px 0;font-family:Consolas,monospace;color:`+brand.Primary+`">`+code+`</p>`+
+		`<p style="margin:0;font-size:13px;color:`+brand.Muted+`">Ele vale por 10 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail e avise o administrador.</p>`)
 	sctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if err := s.msg().SendMail(sctx, cfg, to, subject, text, body); err != nil {
+	if err := s.msg().SendMail(sctx, cfg, to, subject, text, body, inl); err != nil {
 		_ = s.Store.DeleteEmailCode(ctx, u.ID, purpose)
 		return fmt.Errorf("não foi possível enviar o código: %s", mailErr(err))
 	}

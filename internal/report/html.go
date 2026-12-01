@@ -130,7 +130,7 @@ func (d Daily) HTML() string {
 
 	if len(d.Attention) > 0 {
 		sb.WriteString(h2(b, "Precisa de atenção"))
-		fmt.Fprintf(&sb, `<div style="border:1px solid %s;background:#fdf2f2;border-radius:10px;padding:10px 14px">`, mix(b.Danger, "#ffffff", 0.6))
+		fmt.Fprintf(&sb, `<div style="border:1px solid %s;background:%s;border-radius:10px;padding:10px 14px">`, mix(b.Danger, "#ffffff", 0.6), mix(b.Danger, "#ffffff", 0.94))
 		for _, a := range d.Attention {
 			fmt.Fprintf(&sb, `<div style="margin:4px 0;color:%s">• %s</div>`, b.Danger, esc(a))
 		}
@@ -289,4 +289,11 @@ func creditHTML(b Brand) string {
 		name = fmt.Sprintf(`<a href="%s" style="color:%s">%s</a>`, esc(b.CreditURL), b.Primary, name)
 	}
 	return " - " + strings.TrimSpace(esc(b.CreditLabel)+" "+name)
+}
+
+// Notice monta um e-mail curto (teste do remetente, código de verificação) com a identidade visual do tema: logo
+// ("cid:logo", quando houver), cores e rodapé. body já é HTML.
+func Notice(b Brand, title, body string) string {
+	inner := fmt.Sprintf(`<h2 style="margin:8px 0 12px;font-size:18px;color:%s">%s</h2>%s`, b.Primary, esc(title), body)
+	return shell(b, title, "", "", inner, len(b.LogoPNG) > 0)
 }

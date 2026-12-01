@@ -23,7 +23,7 @@ type fakeMsg struct {
 
 type fakeMail struct{ to, subject, text string }
 
-func (f *fakeMsg) SendMail(_ context.Context, cfg notify.EmailConfig, to, subject, text, _ string) error {
+func (f *fakeMsg) SendMail(_ context.Context, cfg notify.EmailConfig, to, subject, text, _ string, _ []notify.Inline) error {
 	f.lastCfg = cfg
 	if f.mailErr != nil {
 		return f.mailErr

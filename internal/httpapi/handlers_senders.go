@@ -13,19 +13,20 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/notify"
+	"github.com/AprendendoLinux/corujabackup/internal/report"
 )
 
 // Messenger manda e-mail e mensagens do Telegram na hora (testes e códigos do 2FA). nil = os de verdade.
 type Messenger interface {
-	SendMail(ctx context.Context, cfg notify.EmailConfig, to, subject, text, htmlBody string) error
+	SendMail(ctx context.Context, cfg notify.EmailConfig, to, subject, text, htmlBody string, inlines []notify.Inline) error
 	TelegramMe(ctx context.Context, token string) (string, error)
 	TelegramSend(ctx context.Context, token, chat, htmlText string) error
 }
 
 type realMessenger struct{}
 
-func (realMessenger) SendMail(ctx context.Context, cfg notify.EmailConfig, to, subject, text, htmlBody string) error {
-	raw, err := notify.BuildMessage(cfg, []string{to}, subject, text, htmlBody, nil, nil, time.Now())
+func (realMessenger) SendMail(ctx context.Context, cfg notify.EmailConfig, to, subject, text, htmlBody string, inlines []notify.Inline) error {
+	raw, err := notify.BuildMessage(cfg, []string{to}, subject, text, htmlBody, inlines, nil, time.Now())
 	if err != nil {
 		return err
 	}
@@ -147,12 +148,13 @@ func (s *Server) testMailSender(w http.ResponseWriter, r *http.Request, cu *ctxU
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	name := notify.LoadBrand(ctx, s.Store).Name
+	brand := notify.LoadBrand(ctx, s.Store)
+	name := brand.Name
 	subject := "[" + name + "] E-mail de teste"
 	text := "Este é um e-mail de teste do " + name + ". Se ele chegou, o remetente está configurado corretamente.\n\nServidor: " + in.Host
-	body := `<div style="font-family:Arial,sans-serif;font-size:14px;color:#1a1a1a"><h2 style="margin:0 0 8px">E-mail de teste</h2><p>Este é um e-mail de teste do <b>` +
-		html.EscapeString(name) + `</b>. Se ele chegou, o remetente está configurado corretamente.</p><p style="color:#666">Servidor: ` + html.EscapeString(in.Host) + `</p></div>`
-	if err := s.msg().SendMail(ctx, in.EmailConfig, to, subject, text, body); err != nil {
+	body, inl := brandedMail(brand, "E-mail de teste", `<p style="margin:0 0 10px">Este é um e-mail de teste do <b>`+html.EscapeString(name)+
+		`</b>. Se ele chegou, o remetente está configurado corretamente.</p><p style="margin:0;color:`+brand.Muted+`">Servidor: `+html.EscapeString(in.Host)+`</p>`)
+	if err := s.msg().SendMail(ctx, in.EmailConfig, to, subject, text, body, inl); err != nil {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": mailErr(err)})
 		return
 	}
@@ -305,3 +307,12 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 }
 
 var errNoMail = errors.New("o envio de e-mail não está configurado")
+
+// brandedMail devolve o HTML de um e-mail curto com a identidade visual do tema e o logo embutido (quando houver).
+func brandedMail(b report.Brand, title, body string) (string, []notify.Inline) {
+	var inl []notify.Inline
+	if len(b.LogoPNG) > 0 {
+		inl = []notify.Inline{{CID: "logo", MIME: b.LogoMIME, Data: b.LogoPNG}}
+	}
+	return report.Notice(b, title, body), inl
+}

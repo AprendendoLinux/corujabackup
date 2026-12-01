@@ -48,6 +48,8 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
   const [busy, setBusy] = useState<'' | 'test' | 'save'>('')
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
+  // depois de salva, a conexão fica recolhida num resumo (sem campos abertos); "Editar" reabre o formulário
+  const [editing, setEditing] = useState(!cfg.configured)
   useEffect(() => { setF({ ...cfg, bind_password: '' }) }, [cfg])
   const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setSteps(null); setTestOK(false); setMsg('') }
   const body = () => ({ enabled: f.enabled, host: f.host, port: Number(f.port) || 0, security: f.security, domain: f.domain, base_dn: f.base_dn, bind_user: f.bind_user, bind_password: f.bind_password, skip_verify: f.skip_verify })
@@ -61,10 +63,50 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
     if (!testOK && !(await confirmar({ title: 'Salvar sem testar?', message: 'A conexão não foi testada com estes dados (ou o teste falhou). Se estiver errada, ninguém entra pelo AD até ser corrigida; os usuários locais continuam entrando.', confirmLabel: 'Salvar assim mesmo' }))) return
     if (cfg.enabled && !f.enabled && !(await confirmar({ title: 'Desligar o login pelo AD?', message: 'Quem entrou pelo AD é desconectado e não consegue entrar de novo até o login ser religado. As permissões ficam guardadas.', confirmLabel: 'Desligar', danger: true }))) return
     setBusy('save')
-    try { await api('PUT', '/api/ad/config', body()); setMsg('Conexão salva.'); onSaved() }
+    try { await api('PUT', '/api/ad/config', body()); setMsg('Conexão salva.'); setEditing(false); onSaved() }
     catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
   const portDefault = SECURITY.find(([k]) => k === f.security)?.[2] ?? 389
+  const cancel = () => { setF({ ...cfg, bind_password: '' }); setSteps(null); setTestOK(false); setErr(''); setMsg(''); setEditing(false) }
+  const testResult = steps && (
+    <ol className="space-y-1.5 rounded-lg border border-border p-3 text-sm" aria-label="Resultado do teste">
+      {steps.map((s, i) => (
+        <li key={i} className="flex items-start gap-2">
+          <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${s.ok ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-danger'}`}>{s.ok ? '✓' : '✕'}</span>
+          <span className="min-w-0"><b>{s.name}</b>{s.detail && <span className={`block break-words ${s.ok ? 'text-muted' : 'text-danger'}`}>{s.detail}</span>}</span>
+        </li>
+      ))}
+      {testOK && <li className="pt-1 font-medium text-ok">Conexão aprovada.</li>}
+    </ol>
+  )
+  if (!editing) {
+    const sec = SECURITY.find(([k]) => k === cfg.security)?.[1] ?? cfg.security
+    return (
+      <Card>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-semibold">Conexão com o Active Directory</h2>
+              <p className="text-sm text-muted">Configurada. Os dados ficam ocultos; use <b>Editar</b> para mudar.</p>
+            </div>
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${cfg.enabled ? 'bg-ok/15 text-ok' : 'bg-border text-muted'}`}>{cfg.enabled ? '● Login pelo AD ligado' : '○ Login pelo AD desligado'}</span>
+          </div>
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            {([['Servidor', `${cfg.host}:${cfg.port}`], ['Segurança', sec + (cfg.security !== 'none' && cfg.skip_verify ? ' · aceita certificado não confiável' : '')], ['Domínio', cfg.domain], ['Base de busca', cfg.base_dn || domainDN(cfg.domain)], ['Usuário de consulta', cfg.bind_user], ['Senha', cfg.has_password ? 'salva (oculta)' : 'não informada']] as const).map(([k, v]) => (
+              <div key={k} className="flex min-w-0 gap-2"><dt className="w-36 shrink-0 text-muted">{k}</dt><dd className="min-w-0 break-words font-medium">{v}</dd></div>
+            ))}
+          </dl>
+          {testResult}
+          <ErrorBox message={err} />
+          {msg && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{msg}</div>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => { setMsg(''); setSteps(null); setEditing(true) }}>Editar</Button>
+            <Button type="button" variant="ghost" onClick={test} disabled={busy !== ''}>{busy === 'test' ? 'Testando…' : 'Testar conexão'}</Button>
+          </div>
+        </div>
+      </Card>
+    )
+  }
   return (
     <Card>
       <form onSubmit={save} className="space-y-4">
@@ -91,22 +133,13 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
         </div>
         {f.security !== 'none' && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.skip_verify} onChange={(e) => set({ skip_verify: e.target.checked })} /><span>Aceitar certificado não confiável <span className="text-muted">(certificado da própria empresa ou autoassinado; a conexão continua cifrada, mas sem conferir quem é o servidor)</span></span></label>}
         {f.security === 'none' && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">Sem criptografia, a senha da conta de consulta e a de quem faz login trafegam abertas na rede. Use só em testes; muitos ADs nem aceitam login assim.</div>}
-        {steps && (
-          <ol className="space-y-1.5 rounded-lg border border-border p-3 text-sm" aria-label="Resultado do teste">
-            {steps.map((s, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold ${s.ok ? 'bg-ok/15 text-ok' : 'bg-danger/15 text-danger'}`}>{s.ok ? '✓' : '✕'}</span>
-                <span className="min-w-0"><b>{s.name}</b>{s.detail && <span className={`block break-words ${s.ok ? 'text-muted' : 'text-danger'}`}>{s.detail}</span>}</span>
-              </li>
-            ))}
-            {testOK && <li className="pt-1 font-medium text-ok">Conexão aprovada.</li>}
-          </ol>
-        )}
+        {testResult}
         <ErrorBox message={err} />
         {msg && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{msg}</div>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="ghost" onClick={test} disabled={busy !== ''}>{busy === 'test' ? 'Testando…' : 'Testar conexão'}</Button>
           <Button disabled={busy !== ''}>{busy === 'save' ? 'Salvando…' : 'Salvar'}</Button>
+          {cfg.configured && <Button type="button" variant="ghost" onClick={cancel} disabled={busy !== ''}>Cancelar</Button>}
         </div>
       </form>
     </Card>

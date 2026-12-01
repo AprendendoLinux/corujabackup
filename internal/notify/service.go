@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -306,8 +305,8 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 	}
 	switch ch.Type {
 	case "email":
-		var cfg EmailConfig
-		if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
+		cfg, to, err := s.mailFor(ctx, plain)
+		if err != nil {
 			return "", false, err
 		}
 		var atts []Attachment
@@ -319,17 +318,17 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 		if len(brand.LogoPNG) > 0 {
 			inline = &Inline{CID: "logo", MIME: brand.LogoMIME, Data: brand.LogoPNG}
 		}
-		raw, err := BuildMessage(cfg, cfg.To, m.subject, m.text, m.html, inline, atts, s.now())
+		raw, err := BuildMessage(cfg, to, m.subject, m.text, m.html, inline, atts, s.now())
 		if err != nil {
 			return "", false, err
 		}
-		if err := SendMail(ctx, cfg, cfg.To, raw); err != nil {
+		if err := SendMail(ctx, cfg, to, raw); err != nil {
 			return "", true, err
 		}
 		return "", false, nil
 	case "telegram":
-		var cfg TelegramConfig
-		if err := json.Unmarshal([]byte(plain), &cfg); err != nil {
+		cfg, err := s.telegramFor(ctx, plain)
+		if err != nil {
 			return "", false, err
 		}
 		var failed []string

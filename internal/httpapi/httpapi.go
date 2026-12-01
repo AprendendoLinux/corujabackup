@@ -76,6 +76,7 @@ type Server struct {
 	Clouds      CloudAdmin
 	Box         *secrets.Box
 	Dir         Directory // acesso ao Active Directory (nil = LDAP de verdade)
+	Msg         Messenger // envio imediato de e-mail/Telegram (nil = de verdade)
 	Notifier    NotifyAdmin
 	Started     time.Time
 	Web         http.Handler
@@ -116,6 +117,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/setup", s.setup)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/login/2fa", s.login2FA)
+	mux.HandleFunc("POST /api/login/2fa/resend", s.resend2FA)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	// autenticadas
 	mux.HandleFunc("GET /api/me", s.authed(roleAny, s.me))
@@ -127,6 +129,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/me/2fa/begin", s.authed(roleAny, s.twoFABegin))
 	mux.HandleFunc("POST /api/me/2fa/enable", s.authed(roleAny, s.twoFAEnable))
 	mux.HandleFunc("POST /api/me/2fa/disable", s.authed(roleAny, s.twoFADisable))
+	mux.HandleFunc("GET /api/me/2fa/options", s.authed(roleAny, s.mfaOptions))
+	mux.HandleFunc("PUT /api/me/email", s.authed(roleAny, s.setMyEmail))
+	mux.HandleFunc("POST /api/me/2fa/email/code", s.authed(roleAny, s.emailCodeSend))
+	mux.HandleFunc("POST /api/me/2fa/email/enable", s.authed(roleAny, s.emailMFAEnable))
 	mux.HandleFunc("GET /api/system", s.authed(roleAny, s.system))
 	mux.HandleFunc("GET /api/users", s.authed(roleAdmin, s.listUsers))
 	mux.HandleFunc("POST /api/users", s.authed(roleAdmin, s.createUser))
@@ -164,6 +170,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/notifications/rules/{id}", s.authed(roleAdmin, s.deleteRule))
 	mux.HandleFunc("POST /api/notifications/rules/{id}/send-now", s.authed(roleAdmin, s.sendRuleNow))
 	mux.HandleFunc("GET /api/notifications/log", s.authed(roleAdmin, s.notifyLog))
+	mux.HandleFunc("GET /api/notify/senders", s.authed(roleAdmin, s.getSenders))
+	mux.HandleFunc("PUT /api/notify/senders/mail", s.authed(roleAdmin, s.saveMailSender))
+	mux.HandleFunc("POST /api/notify/senders/mail/test", s.authed(roleAdmin, s.testMailSender))
+	mux.HandleFunc("DELETE /api/notify/senders/mail", s.authed(roleAdmin, s.deleteMailSender))
+	mux.HandleFunc("PUT /api/notify/senders/telegram", s.authed(roleAdmin, s.saveBot))
+	mux.HandleFunc("POST /api/notify/senders/telegram/test", s.authed(roleAdmin, s.testBot))
+	mux.HandleFunc("DELETE /api/notify/senders/telegram", s.authed(roleAdmin, s.deleteBot))
 	mux.HandleFunc("GET /api/ad/config", s.authed(roleAdmin, s.getADConfig))
 	mux.HandleFunc("PUT /api/ad/config", s.authed(roleAdmin, s.saveADConfig))
 	mux.HandleFunc("POST /api/ad/test", s.authed(roleAdmin, s.testAD))

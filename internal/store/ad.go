@@ -78,12 +78,12 @@ func (s *Store) UserByADGUID(ctx context.Context, guid string) (*User, error) {
 
 // UpsertADUser cria (no primeiro login) ou atualiza o usuário do AD: login, nome e perfil vêm do AD. Não mexe em
 // "desativado" (um bloqueio feito no Coruja vale mesmo que o AD libere) nem no 2FA.
-func (s *Store) UpsertADUser(ctx context.Context, guid, username, first, last, role string) (*User, error) {
+func (s *Store) UpsertADUser(ctx context.Context, guid, username, first, last, email, role string) (*User, error) {
 	u, err := s.UserByADGUID(ctx, guid)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, password_hash, role, source, ad_guid)
-  VALUES (?,?,?,?, '', ?, 'ad', ?)`, username, FullName(first, last), first, last, role, guid)
+		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, email, password_hash, role, source, ad_guid)
+  VALUES (?,?,?,?,?, '', ?, 'ad', ?)`, username, FullName(first, last), first, last, email, role, guid)
 		if isDup(err) {
 			return nil, ErrDuplicate // já existe um usuário local com esse login
 		}
@@ -93,8 +93,8 @@ func (s *Store) UpsertADUser(ctx context.Context, guid, username, first, last, r
 	case err != nil:
 		return nil, err
 	default:
-		_, err = s.DB.ExecContext(ctx, "UPDATE users SET username=?, display_name=?, first_name=?, last_name=?, role=? WHERE id=?",
-			username, FullName(first, last), first, last, role, u.ID)
+		_, err = s.DB.ExecContext(ctx, "UPDATE users SET username=?, display_name=?, first_name=?, last_name=?, email=?, role=? WHERE id=?",
+			username, FullName(first, last), first, last, email, role, u.ID)
 		if isDup(err) {
 			return nil, ErrDuplicate
 		}

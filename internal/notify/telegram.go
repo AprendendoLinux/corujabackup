@@ -21,6 +21,44 @@ type TelegramConfig struct {
 	ChatIDs []string `json:"chat_ids"`
 }
 
+// GetMe confere o token e devolve o @ do bot.
+func (t Telegram) GetMe(ctx context.Context, token string) (string, error) {
+	if !tokenRE.MatchString(token) {
+		return "", errors.New("token inválido: copie o token completo que o @BotFather mostrou (número:letras)")
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", t.url(token, "getMe"), nil)
+	if err != nil {
+		return "", errors.New(redact(err.Error(), token))
+	}
+	resp, err := t.client().Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return "", fmt.Errorf("não foi possível falar com o Telegram: %s", redact(ue.Err.Error(), token))
+		}
+		return "", errors.New(redact(err.Error(), token))
+	}
+	defer resp.Body.Close()
+	var r struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Username string `json:"username"`
+		} `json:"result"`
+		Description string `json:"description"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r)
+	switch {
+	case resp.StatusCode == 401 || resp.StatusCode == 404:
+		return "", errors.New("o Telegram recusou o token do bot (confira com o @BotFather)")
+	case !r.OK:
+		return "", fmt.Errorf("o Telegram respondeu %d: %s", resp.StatusCode, redact(r.Description, token))
+	}
+	return r.Result.Username, nil
+}
+
+// tokenRE é o formato do token de bot ("123456:ABC-..."): também impede que o token mude o caminho da URL.
+var tokenRE = regexp.MustCompile(`^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}$`)
+
 const telegramAPI = "https://api.telegram.org"
 
 var tagRE = regexp.MustCompile(`<[^>]+>`)

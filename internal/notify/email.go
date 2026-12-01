@@ -30,8 +30,18 @@ type EmailConfig struct {
 	Password   string   `json:"password,omitempty"`
 	From       string   `json:"from"`
 	FromName   string   `json:"from_name"`
-	To         []string `json:"to"`
-	SkipVerify bool     `json:"skip_verify"` // não validar o certificado (autoassinado)
+	To         []string `json:"to,omitempty"`       // só nos canais antigos (antes do remetente central)
+	SkipVerify bool     `json:"skip_verify"`        // não validar o certificado (autoassinado)
+	Auth       string   `json:"auth,omitempty"`     // none | login (vazio = login quando houver usuário)
+	ReplyTo    string   `json:"reply_to,omitempty"` // endereço de resposta (opcional)
+}
+
+// UsesAuth diz se o envio autentica com usuário e senha.
+func (c EmailConfig) UsesAuth() bool {
+	if c.Auth == "none" {
+		return false
+	}
+	return c.User != ""
 }
 
 type Attachment struct {
@@ -76,6 +86,9 @@ func BuildMessage(cfg EmailConfig, to []string, subject, text, html string, inli
 		domain = cfg.From[i+1:]
 	}
 	hdr("From", from.String())
+	if cfg.ReplyTo != "" {
+		hdr("Reply-To", cfg.ReplyTo)
+	}
 	hdr("To", strings.Join(to, ", "))
 	hdr("Subject", mime.QEncoding.Encode("utf-8", subject))
 	hdr("Date", now.Format(time.RFC1123Z))
@@ -203,7 +216,7 @@ func SendMail(ctx context.Context, cfg EmailConfig, rcpts []string, msg []byte) 
 			return fmt.Errorf("falha no STARTTLS: %w", err)
 		}
 	}
-	if cfg.User != "" {
+	if cfg.UsesAuth() {
 		if err := c.Auth(plainAuth{cfg.User, cfg.Password}); err != nil {
 			return fmt.Errorf("autenticação SMTP recusada: %s", cleanErr(err, cfg.Password))
 		}

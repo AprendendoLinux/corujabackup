@@ -116,6 +116,8 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
   const [f, setF] = useState({ username: '', password: '' })
   const [code, setCode] = useState('')
   const [step, setStep] = useState<'pass' | '2fa'>('pass')
+  const [mfa, setMfa] = useState<{ method: string; hint?: string; sendError?: string }>({ method: 'totp' })
+  const [note, setNote] = useState('')
   const [show, setShow] = useState(false)
   const [caps, setCaps] = useState(false)
   const [err, setErr] = useState('')
@@ -124,8 +126,8 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
     e.preventDefault(); setBusy(true); setErr('')
     try {
       if (step === 'pass') {
-        const r = await api<{ needs_2fa: boolean }>('POST', '/api/login', f)
-        if (r.needs_2fa) setStep('2fa'); else onDone()
+        const r = await api<{ needs_2fa: boolean; method?: string; email_hint?: string; send_error?: string }>('POST', '/api/login', f)
+        if (r.needs_2fa) { setMfa({ method: r.method ?? 'totp', hint: r.email_hint, sendError: r.send_error }); setNote(''); setStep('2fa') } else onDone()
       } else {
         await api('POST', '/api/login/2fa', { code }); onDone()
       }
@@ -138,8 +140,12 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
   const capsCheck = (e: React.KeyboardEvent) => setCaps(e.getModifierState?.('CapsLock') ?? false)
   if (step === '2fa') {
     return (
-      <Shell title="Verificação em duas etapas" icon="seguranca" footer={footer} subtitle="Digite o código de 6 dígitos do seu aplicativo autenticador, ou um dos seus códigos de recuperação.">
+      <Shell title="Verificação em duas etapas" icon="seguranca" footer={footer} subtitle={mfa.method === 'email'
+        ? <>Enviamos um código de 6 dígitos para <b>{mfa.hint}</b>. Digite-o abaixo (ou um dos seus códigos de recuperação).</>
+        : 'Digite o código de 6 dígitos do seu aplicativo autenticador, ou um dos seus códigos de recuperação.'}>
         <form onSubmit={submit} className="space-y-4">
+          {mfa.sendError && <ErrorBox message={mfa.sendError} />}
+          {note && <p className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{note}</p>}
           <label className="block">
             <span className="sr-only">Código de verificação</span>
             <Input autoFocus inputMode="text" autoComplete="one-time-code" spellCheck={false} placeholder="000000" value={code} onChange={(e) => setCode(e.target.value)} required
@@ -147,6 +153,8 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
           </label>
           <ErrorBox message={err} />
           <Button className="h-11 w-full text-base" disabled={busy}>{busy ? <><Spinner className="h-4 w-4" />Verificando…</> : 'Verificar'}</Button>
+          {mfa.method === 'email' && <button type="button" className="mx-auto block text-sm text-primary hover:underline" disabled={busy}
+            onClick={async () => { setErr(''); setNote(''); try { const r = await api<{ email_hint: string }>('POST', '/api/login/2fa/resend'); setNote(`Novo código enviado para ${r.email_hint}.`); setMfa({ ...mfa, sendError: '' }) } catch (x) { const ex = x as ApiError; setErr(ex.message); if (ex.status === 401) setStep('pass') } }}>Não chegou? Reenviar o código</button>}
           <button type="button" onClick={() => { setStep('pass'); setCode(''); setErr('') }} className="mx-auto flex items-center gap-1.5 text-sm text-muted hover:text-text">
             <Icon name="voltar" size={16} />Voltar e entrar com outro usuário
           </button>

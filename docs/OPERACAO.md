@@ -43,6 +43,16 @@ docker exec -it corujabackup-server coruja-server admin create-admin -user novo.
 ```
 A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessões do usuário são encerradas e a ação vai para a auditoria.
 
+## Remetentes (e-mail e Telegram)
+
+Em **Notificações › Remetentes** ficam, para o sistema inteiro, **um** servidor de e-mail (SMTP) e **um** bot do Telegram:
+
+- **E-mail:** servidor, porta (587 STARTTLS, 465 SSL/TLS, 25 ou outra), segurança, autenticação (usuário e senha, ou nenhuma para relay interno), remetente, nome de exibição e **Responder para** (Reply-To). **Enviar e-mail de teste** manda uma mensagem ao endereço escolhido antes de salvar.
+- **Telegram:** token do bot (crie com o @BotFather) e os **destinatários**, cada um com nome e ID (pessoa, grupo ou canal), com teste por destinatário ou de todos.
+- Senha e token ficam cifrados no banco e nunca voltam para a tela (campo vazio = manter).
+- Em **Destinatários**, as listas dizem quem recebe: endereços de e-mail ou destinatários do bot. As regras escolhem as listas.
+- Na atualização para a 0.0.43, os canais antigos (cada um com o próprio SMTP ou token) passam sozinhos para esse modelo: o primeiro SMTP vira o remetente e o primeiro token vira o bot, com os chats como destinatários.
+
 ## Monitoramento
 - **Métricas Prometheus**: em **Segurança**, gere o token e use o trecho de `prometheus.yml` mostrado. Principais séries:
   `coruja_agents{state}`, `coruja_job_last_run_ok{job,agent,status}`, `coruja_job_last_run_timestamp_seconds`, `coruja_runs_24h{status}`,
@@ -67,7 +77,8 @@ A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessõe
 | Nuvem em "Erro" | refresh token revogado/expirado | Nuvem > Reautorizar |
 | O agente não sobe: "o agente precisa de acesso ao Docker" | `docker.sock` não montado (obrigatório no contêiner desde a 0.0.33; o agente do pacote `.deb`/`.rpm` sobe sem ele) | acrescente `- /var/run/docker.sock:/var/run/docker.sock` na stack do agente |
 | Dump de banco falha no modo contêiner | contêiner fora da lista permitida | revise `CORUJA_ALLOWED_CONTAINERS` |
-| E-mail não sai | SMTP/segurança/porta | Notificações > Enviar teste mostra o erro exato; histórico de envios traz as tentativas |
+| E-mail não sai | SMTP/segurança/porta | Notificações › Remetentes › **Enviar e-mail de teste** mostra o erro explicado (DNS, porta, certificado, autenticação); o histórico de envios traz as tentativas |
+| Telegram não chega | token ou chat | Notificações › Remetentes › **Testar o token** / **Testar** em cada destinatário: "chat não encontrado" = a pessoa ainda não falou com o bot (ou o bot não está no grupo) |
 | Log ao vivo não aparece atrás de proxy | buffering do proxy | `proxy_buffering off` (veja a instalação) |
 | Server não inicia: "banco ... MAIS NOVA" | binário mais antigo que o banco | use a versão correta ou restaure o dump |
 

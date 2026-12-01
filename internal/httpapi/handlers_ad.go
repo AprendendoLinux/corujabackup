@@ -13,6 +13,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
 	"github.com/AprendendoLinux/corujabackup/internal/directory"
+	"github.com/AprendendoLinux/corujabackup/internal/notify"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
@@ -410,7 +411,7 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 	if first == "" && last == "" {
 		first = id.DisplayName
 	}
-	u, err := s.Store.UpsertADUser(r.Context(), id.GUID, id.Login, clip(first, 60), clip(last, 60), role)
+	u, err := s.Store.UpsertADUser(r.Context(), id.GUID, id.Login, clip(first, 60), clip(last, 60), adMail(id.Mail), role)
 	if errors.Is(err, store.ErrDuplicate) {
 		s.Store.Audit(r.Context(), 0, id.Login, "login.denied", "AD: já existe um usuário local com esse login", ip)
 		writeErr(w, 409, "já existe um usuário local \""+id.Login+"\" no Coruja: entre com ele, ou peça a um administrador para removê-lo e liberar o login pelo AD")
@@ -425,11 +426,7 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 		return
 	}
 	if u.TOTPEnabled {
-		if err := s.startSession(r.Context(), w, r, u.ID, true); err != nil {
-			writeErr(w, 500, "erro interno")
-			return
-		}
-		writeJSON(w, 200, map[string]bool{"ok": true, "needs_2fa": true})
+		s.begin2FA(w, r, u)
 		return
 	}
 	s.finishLogin(w, r, u)
@@ -455,4 +452,12 @@ func clip(s string, n int) string {
 		r = r[:n]
 	}
 	return string(r)
+}
+
+// adMail aceita o e-mail do AD só se for um endereço válido (o 2FA por e-mail manda o código para ele).
+func adMail(m string) string {
+	if a, err := notify.CheckAddress(m); err == nil {
+		return a
+	}
+	return ""
 }

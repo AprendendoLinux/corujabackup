@@ -85,3 +85,13 @@ Em **Usuários › Active Directory**, o administrador liga o login pelo AD, sem
 **Mudanças:** alterar ou remover uma permissão, desligar o login pelo AD ou apontar para outro servidor ou domínio encerra as sessões de quem entrou pelo AD (o novo perfil vale no próximo login). A remoção de alguém de um grupo, feita no próprio AD, vale no próximo login dele.
 
 **Porta de emergência:** os usuários **locais** continuam entrando, mesmo com o AD fora do ar, e um usuário local tem prioridade sobre um do AD com o mesmo login. O Coruja sempre mantém pelo menos um **administrador local** ativo (um administrador do AD não substitui), para não ficar sem acesso se o AD cair.
+
+## Verificação em duas etapas por e-mail
+
+Além do aplicativo autenticador, cada usuário pode receber o código do 2FA **por e-mail** (Minha conta › Verificação em duas etapas). A opção só aparece quando o remetente de e-mail está configurado (Notificações › Remetentes).
+
+- **Ativar:** o código vai ao e-mail informado, e digitar o código confirma que o endereço é da pessoa. Para quem entra pelo AD, o e-mail é o do AD. São gerados códigos de recuperação, como no aplicativo.
+- **Login:** depois da senha, um código de 6 dígitos chega por e-mail. Ele vale **10 minutos**, serve **uma vez** e aceita no máximo 5 tentativas; um novo pedido (**Reenviar**, no máximo um por minuto) invalida o anterior. Só o hash do código fica no banco.
+- Com o 2FA por e-mail ativo, o e-mail da conta não pode ser trocado (o código iria para outro lugar): é preciso desativar antes. Desativar pede a senha e um código novo.
+- Se o e-mail não chegar (SMTP fora do ar, remetente removido), a pessoa entra com um **código de recuperação**, e um administrador pode zerar o 2FA dela em Usuários. Ao remover o remetente, a tela avisa quantos usuários usam o 2FA por e-mail.
+- O aplicativo autenticador continua sendo o método mais seguro (não depende da caixa de e-mail).

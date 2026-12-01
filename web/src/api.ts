@@ -29,6 +29,7 @@ export type User = {
   totp_enabled: boolean; disabled: boolean; created_at: string; last_login_at: string | null; avatar_version?: string
   must_change_password?: boolean // senha padrão (admin/admin): troca obrigatória antes de usar o sistema
   source?: 'local' | 'ad' // ad: login pelo Active Directory (perfil, nome e senha vêm do AD)
+  email?: string; mfa_method?: 'totp' | 'email' // com o 2FA ativo (totp_enabled), qual método vale
 }
 /** Nome completo do usuário ou, sem nome, o login. */
 export const userName = (u: Pick<User, 'username' | 'display_name'>) => u.display_name || u.username
@@ -112,8 +113,8 @@ export type Branding = { name: string; theme: string; mode?: ThemeMode; themes: 
 
 export type Channel = {
   id: number; name: string; type: 'email' | 'telegram'; enabled: boolean; created_at: string
-  email?: { host: string; port: number; security: string; user: string; password_set: boolean; from: string; from_name: string; to: string[]; skip_verify: boolean }
-  telegram?: { token_set: boolean; chat_ids: string[] }
+  email?: { to: string[]; own_server?: string } // own_server: canal antigo, com o próprio SMTP
+  telegram?: { recipients: string[]; own_bot?: boolean; chat_ids?: string[] } // own_bot: canal antigo, com o próprio token
 }
 export type Rule = {
   id: number; name: string; event: string; enabled: boolean; job_ids: number[]; channel_ids: number[]

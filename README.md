@@ -3,7 +3,7 @@
 Sistema de backup **centralizado**, em Docker, gerenciado por **interface web**. Um **Server** orquestra tudo; **Agentes** leves rodam
 nos servidores de destino e se conectam a ele informando só **IP:porta + token**.
 
-> **Versão 0.0.44** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
+> **Versão 0.0.45** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
 
 ## O que faz
 
@@ -29,7 +29,7 @@ nos servidores de destino e se conectam a ele informando só **IP:porta + token*
  └─────┬──────┘                                   └──────────┬────────────┘
        │ envio direto (sessão emitida pelo Server)            │ credenciais da nuvem ficam só aqui (cifradas)
        ▼                                                      ▼
-   Drive · OneDrive · Dropbox                         e-mail · Telegram · Prometheus
+   Drive · OneDrive · Dropbox · S3                    e-mail · Telegram · Prometheus
 ```
 
 - O **Server** guarda configuração, histórico e credenciais (cifradas), expõe só a interface/API (`8080`) e **conecta em cada agente** pelo IP e pela porta cadastrados na interface.
@@ -74,4 +74,4 @@ docker run --rm --network SUA_REDE -e CORUJA_TEST_DSN='usuario:senha@tcp(db:3306
 ```
 
 ---
-Coruja Backup - Versão 0.0.44 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT
+Coruja Backup - Versão 0.0.45 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT

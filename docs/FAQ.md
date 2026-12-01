@@ -8,7 +8,7 @@
 
 **Como sei que o backup realmente restaura?** Em jobs de banco ative o **teste de restauração real**: o backup é restaurado num servidor descartável (sem rede) e o número de tabelas é comparado com a origem. Para arquivos, use **Extrair no agente** no detalhe da execução.
 
-**Quais nuvens funcionam?** Google Drive, OneDrive e Dropbox, conectados por um login em janela (popup); além delas, os storages de rede (SFTP, FTP/FTPS, SMB, NFS e pasta local). A arquitetura é modular (`cloud.Provider`): novos provedores entram sem mexer no núcleo. O endereço de retorno desse login fica em **Administração › Sistema** (padrão `https://corujabackup.com.br`). O acesso pedido ao Google é só `drive.file`: o Coruja enxerga apenas os arquivos que ele mesmo cria.
+**Quais nuvens funcionam?** Google Drive, OneDrive e Dropbox, conectados por um login em janela (popup), e o **Amazon S3** e os compatíveis (Wasabi, Backblaze B2, Cloudflare R2, MinIO), com uma chave de acesso: um storage é a conta, e o bucket é escolhido em cada job (veja [Storages](DESTINOS.md#amazon-s3-e-compatíveis-0045)); além delas, os storages de rede (SFTP, FTP/FTPS, SMB, NFS e pasta local). A arquitetura é modular (`cloud.Provider`): novos provedores entram sem mexer no núcleo. O endereço de retorno desse login fica em **Administração › Sistema** (padrão `https://corujabackup.com.br`). O acesso pedido ao Google é só `drive.file`: o Coruja enxerga apenas os arquivos que ele mesmo cria.
 
 **Dá para entrar com a conta do Windows (Active Directory)?** Sim: em **Usuários › Active Directory**, informe o servidor, o domínio e uma conta de consulta (uma conta comum do AD basta), teste a conexão e dê os perfis a grupos ou usuários. As pessoas entram com `usuario`, `DOMINIO\usuario` ou `usuario@dominio` e a senha do Windows. Os usuários locais continuam entrando mesmo com o AD fora do ar. Prefira uma conta de serviço como conta de consulta: com a sua conta pessoal, o login pelo AD para de funcionar quando você trocar a sua senha.
 
@@ -19,6 +19,8 @@
 **Perdi o `secret.key`.** Os dados cifrados (nuvens, senhas) ficam ilegíveis: reconecte as nuvens e recadastre senhas de canais/bancos. Faça backup do volume `/data`.
 
 **Como mudo o fuso dos horários?** Cada job tem o seu fuso, e o resumo consolidado também (em **Notificações › Estratégia**; padrão `America/Sao_Paulo`).
+
+**O S3 cobra para conferir os backups?** Não por padrão: cada parte é conferida pelo próprio S3 ao chegar (SHA-256 assinado), sem baixar o arquivo de volta. A conferência completa, que relê o arquivo, existe como opção, mas na AWS gera tráfego de saída cobrado.
 
 **Os e-mails e os PDFs seguem a minha marca?** Sim: o nome, o logo e as cores do tema escolhido em **Aparência** valem para os relatórios, os avisos de cada job, o e-mail de teste e o do código do 2FA. Só as cores de estado (verde, amarelo, vermelho) ficam fixas, para não confundir quem lê.
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,50 @@ func TestNormalize(t *testing.T) {
 	p.Domains = p.Domains[:1]
 	if u := AuthURL(e, p, "https://c/cb", flow()); !strings.Contains(u, "hd=empresa.com.br") || !strings.Contains(u, "prompt=select_account") {
 		t.Fatalf("google: %s", u)
+	}
+}
+
+func TestModoSenha(t *testing.T) {
+	base := Provider{Name: "x", Issuer: "https://adfs.empresa.com/adfs", ClientID: "c"}
+	for _, tc := range []struct {
+		kind, login, want string
+		pw                bool
+	}{{KindADFS, "", LoginPassword, true}, {KindKeycloak, "redirect", LoginRedirect, false}, {KindGoogle, "password", LoginRedirect, false}} {
+		p := base
+		p.Kind, p.Login = tc.kind, tc.login
+		n, err := Normalize(p)
+		if err != nil || n.Login != tc.want || n.PasswordMode() != tc.pw {
+			t.Errorf("%s/%s: %v %q %v", tc.kind, tc.login, err, n.Login, n.PasswordMode())
+		}
+	}
+	p := base
+	p.Kind, p.LoginDomain = KindADFS, " @Empresa.COM "
+	n, _ := Normalize(p)
+	if n.LoginDomain != "empresa.com" || LoginName(n, "maria") != "maria@empresa.com" || LoginName(n, `EMP\maria`) != `EMP\maria` || LoginName(n, "a@b.c") != "a@b.c" {
+		t.Fatalf("domínio do login: %q", n.LoginDomain)
+	}
+	p.LoginDomain = "sem-ponto"
+	if _, err := Normalize(p); err == nil {
+		t.Fatal("domínio inválido deveria falhar")
+	}
+	p.LoginDomain, p.Login = "", "outro"
+	if _, err := Normalize(p); err == nil {
+		t.Fatal("modo inválido deveria falhar")
+	}
+	cases := map[string]error{"Invalid user credentials": ErrBadCredentials, "AADSTS50126: Error validating credentials": ErrBadCredentials, "AADSTS50076: MFA": ErrMFARequired}
+	for d, want := range cases {
+		if err := passwordErr(&tokenResp{Error: "invalid_grant", Desc: d}); err != want {
+			t.Errorf("%s: %v", d, err)
+		}
+	}
+	var e *Error
+	if err := passwordErr(&tokenResp{Error: "unauthorized_client"}); !errors.As(err, &e) || e.Step != "config" {
+		t.Errorf("sem password grant: %v", err)
+	}
+	if err := passwordErr(&tokenResp{Error: "unauthorized_client", Desc: "Invalid client or Invalid client credentials"}); !errors.As(err, &e) || !strings.Contains(e.Msg, "segredo") {
+		t.Errorf("segredo errado (Keycloak): %v", err)
+	}
+	if err := passwordErr(&tokenResp{Error: "invalid_grant", Desc: "AADSTS50053: account is locked"}); !errors.As(err, &e) || e.Step != "senha" {
+		t.Errorf("bloqueada: %v", err)
 	}
 }

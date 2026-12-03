@@ -130,6 +130,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/fed/providers/{id}", s.authed(roleAdmin, s.deleteFed))
 	mux.HandleFunc("POST /api/fed/test", s.authed(roleAdmin, s.testFed))
 	mux.HandleFunc("GET /api/fed/test-result/{token}", s.authed(roleAdmin, s.fedTestResult))
+	mux.HandleFunc("POST /api/fed/providers/{id}/test-login", s.authed(roleAdmin, s.testFedPassword))
 	mux.HandleFunc("GET /api/fed/providers/{id}/mappings", s.authed(roleAdmin, s.listFedMappings))
 	mux.HandleFunc("POST /api/fed/providers/{id}/mappings", s.authed(roleAdmin, s.addFedMapping))
 	mux.HandleFunc("PATCH /api/fed/providers/{id}/mappings/{mid}", s.authed(roleAdmin, s.patchFedMapping))

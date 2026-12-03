@@ -3,7 +3,7 @@
 Sistema de backup **centralizado**, em Docker, gerenciado por **interface web**. Um **Server** orquestra tudo; **Agentes** leves rodam
 nos servidores de destino e se conectam a ele informando só **IP:porta + token**.
 
-> **Versão 0.0.45** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
+> **Versão 0.0.46** · [Changelog](CHANGELOG.md) · [Instalação](docs/INSTALACAO.md) · [Operação](docs/OPERACAO.md) · [Segurança](docs/SEGURANCA.md) · [FAQ](docs/FAQ.md)
 
 ## O que faz
 
@@ -16,7 +16,7 @@ nos servidores de destino e se conectam a ele informando só **IP:porta + token*
 | **Nuvem** | **Amazon S3** e compatíveis (Wasabi, Backblaze B2, Cloudflare R2, MinIO), com envio direto do agente em partes conferidas pelo próprio S3; **Google Drive**, **OneDrive** e **Dropbox**, conectados com um clique (login por popup): o agente envia **direto** (envio retomável), conferência por hash do agente **e** do Server, retenção por quantidade/dias, exclusão definitiva (sem lixeira). |
 | **Restauração** | Restaurar itens escolhidos lendo só os blocos necessários (no agente, na nuvem ou no storage), baixar pelo navegador, extrair no agente (extração segura) e guia manual por tipo de backup. |
 | **Avisos e relatórios** | Um remetente de **e-mail (SMTP)** e um **bot do Telegram** para o sistema todo, com listas de destinatários. **Estratégia** em três blocos: aviso **a cada job** (falha, aviso e/ou sucesso, com o PDF da execução e o log anexados), **resumo consolidado** em um ou mais horários por dia (resumo executivo, gráficos, a lista das execuções, **PDF completo** e os **logs em `.zip`**) e **agente offline**. Cada job pode seguir a estratégia, ter a sua ou não avisar. No Telegram, mensagens curtas com as falhas em destaque. |
-| **Acesso** | Usuários locais com perfis (Administrador, Operador, Somente leitura), **login pelo Active Directory** (perfil por grupo do AD, grupos aninhados) e **login federado OAuth / OpenID Connect** (**AD FS**, **Microsoft Entra ID**, **Google**, **Keycloak** ou outro provedor), com botão na tela de login e perfil por grupo, usuário ou domínio. **2FA** por aplicativo ou **por e-mail**, política de sessão e auditoria. |
+| **Acesso** | Usuários locais com perfis (Administrador, Operador, Somente leitura), **login pelo Active Directory** (perfil por grupo do AD, grupos aninhados) e **login federado OAuth / OpenID Connect** (**AD FS**, **Microsoft Entra ID**, **Google**, **Keycloak** ou outro provedor), com usuário e senha na própria tela de login (ou botão pelo site do provedor) e perfil por grupo, usuário ou domínio. **2FA** por aplicativo ou **por e-mail**, política de sessão e auditoria. |
 | **Interface** | Painel, agentes, jobs, histórico com **log ao vivo**, restauração, nuvem, notificações e página **Sistema** (endereço público e retorno do login das nuvens), **white-label** (nome, logo, temas e **pacotes de tema `.zip`** valendo para a interface, os e-mails e o PDF), tudo adaptado ao celular. |
 | **Operação** | Métricas Prometheus, CLI de recuperação de acesso, política de 2FA/sessão, imagens endurecidas e multi-arquitetura. |
 
@@ -74,4 +74,4 @@ docker run --rm --network SUA_REDE -e CORUJA_TEST_DSN='usuario:senha@tcp(db:3306
 ```
 
 ---
-Coruja Backup - Versão 0.0.45 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT
+Coruja Backup - Versão 0.0.46 - Desenvolvido por [Henrique Fagundes](https://henrique.tec.br) · Licença MIT

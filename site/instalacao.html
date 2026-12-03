@@ -182,13 +182,14 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p>Atualizar (o agente continua matriculado), no Debian e no Ubuntu:</p>
 <pre>sudo apt-get update &amp;&amp; sudo apt-get install --only-upgrade -y coruja-agent</pre>
 <p>No Oracle Linux, AlmaLinux, Rocky e CentOS:</p>
-<pre>sudo yum update -y coruja-agent</pre>
+<pre>sudo yum clean expire-cache &amp;&amp; sudo yum update -y coruja-agent</pre>
+<p>O <code>clean expire-cache</code> faz o <code>yum</code> buscar a lista de pacotes de novo, em vez de usar a que guardou (sem ele, a versão nova pode demorar horas para aparecer). Instalou antes de 3/12/2026? Baixe o <code>.repo</code> uma vez de novo (o comando <code>curl</code> do passo 4): o novo renova a lista sozinho a cada 5 minutos.</p>
 <p>Remover o agente (os backups <b>nunca</b> são apagados). No Debian e no Ubuntu, use <code>purge</code> no lugar de <code>remove</code> para apagar também a configuração e a credencial:</p>
 <pre>sudo apt-get remove -y coruja-agent</pre>
 <pre>sudo yum remove -y coruja-agent</pre>
 <p>Prefere baixar o pacote? Os <code>.deb</code> e <code>.rpm</code> estão em cada <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">release</a>. Guia completo, com todas as opções: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.49 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.50 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -184,4 +185,104 @@ func TestAgenteLocalUsaTokenRenovadoPeloServer(t *testing.T) {
 	}
 	waitFor(t, "matrícula com o token novo", func() bool { return agentNamed(st, "coruja-server") != nil })
 	waitFor(t, "credencial do agente", func() bool { _, err := agentcore.LoadCredentials(statePath); return err == nil })
+}
+
+// blackhole é um "cabo" TCP entre o Server e o agente que pode parar de repassar os dados sem fechar as conexões: é o que
+// uma queda de rede (ou um firewall que esquece as conexões) faz. As conexões abertas depois do conserto passam normalmente.
+type blackhole struct {
+	l    net.Listener
+	mu   sync.Mutex
+	gen  int // conexões de uma geração anterior ficam mudas para sempre
+	cuts int
+}
+
+func newBlackhole(t *testing.T, target string) *blackhole {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &blackhole{l: l}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			u, err := net.Dial("tcp", target)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			b.mu.Lock()
+			gen := b.gen
+			b.mu.Unlock()
+			pipe := func(dst, src net.Conn) {
+				buf := make([]byte, 32<<10)
+				for {
+					n, err := src.Read(buf)
+					if err != nil {
+						dst.Close()
+						return
+					}
+					b.mu.Lock()
+					dead := b.cuts > gen
+					b.mu.Unlock()
+					if dead { // engole os dados e não fecha nada
+						continue
+					}
+					if _, err := dst.Write(buf[:n]); err != nil {
+						return
+					}
+				}
+			}
+			go pipe(u, c)
+			go pipe(c, u)
+		}
+	}()
+	return b
+}
+
+// cut deixa mudas as conexões abertas até agora; as próximas funcionam (a rede "voltou").
+func (b *blackhole) cut() {
+	b.mu.Lock()
+	b.cuts++
+	b.gen = b.cuts
+	b.mu.Unlock()
+}
+
+// Depois de uma queda de rede que deixa as conexões mortas sem fechar, o Server encerra o canal por falta de sinal e
+// precisa discar de novo: antes, a conexão morta seguia "aberta" e o agente ficava offline até o TCP desistir.
+func TestReconectaDepoisDeQuedaDeRedeSemFechamento(t *testing.T) {
+	defer agentsrv.SetIdleTimeoutForTest(agentsrv.SetIdleTimeoutForTest(2 * time.Second))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := store.New(testutil.DB(t))
+	srv, _, fp := startServer(t, ctx, st)
+	agentAddr := freeAddr(t)
+	hole := newBlackhole(t, agentAddr)
+	tok, _ := enroll.New(fp)
+	pt, _ := enroll.Parse(tok)
+	if err := st.CreateEnrollTokenAt(ctx, pt.Hash(), "srv-queda", hole.l.Addr().String(), 0, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	local, _ := agentcore.NewState(t.TempDir())
+	core := agentcore.New(agentcore.Config{HostRoot: t.TempDir(), BackupDir: t.TempDir()}, local, quiet())
+	go core.Run(ctx)
+	go agentcore.Listen(ctx, quiet(), agentcore.ListenConfig{Addr: agentAddr, Token: tok, StatePath: filepath.Join(t.TempDir(), "agent.json")}, nil, core)
+	var id int64
+	waitFor(t, "agente online", func() bool {
+		if a := agentNamed(st, "srv-queda"); a != nil {
+			id = a.ID
+			_, ok := srv.Online()[id]
+			return ok
+		}
+		return false
+	})
+	first := srv.Online()[id]
+
+	hole.cut()
+	waitFor(t, "canal encerrado por falta de sinal", func() bool { _, ok := srv.Online()[id]; return !ok })
+	waitFor(t, "reconexão depois da queda", func() bool { since, ok := srv.Online()[id]; return ok && since.After(first) })
 }

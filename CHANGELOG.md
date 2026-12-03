@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.50] - Reconexão dos agentes
+- **Agentes voltam sozinhos depois de uma queda de rede:** quando a rede entre o Server e os agentes caía sem fechar as conexões (queda de link, VPN, firewall que esquece as conexões), o Server encerrava o canal por falta de sinal, mas a conexão TCP morta continuava "aberta" e o discador não tentava de novo. Os agentes ficavam offline até o sistema operacional desistir da conexão (de 15 a 30 minutos) ou até o Server ser reiniciado. Agora, quando a sessão de um agente acaba, o Server fecha a conexão junto e volta a discar em segundos. Além disso, o Server testa as conexões com os agentes a cada 30 s e derruba as mortas em menos de um minuto.
+- **Repositório YUM:** o `.repo` publicado passa a renovar a lista de pacotes a cada 5 minutos (`metadata_expire=300`). Antes, o cache padrão do `yum` (de 6 a 48 horas) fazia o `yum update` dizer que não havia atualização logo depois de uma versão nova. O comando de atualizar no site e na documentação passa a ser `yum clean expire-cache && yum update`, que funciona do CentOS 7 ao 10.
+
 ## [0.0.49] - Retrato compacto
 Medido com 1 milhão de arquivos (caminhos de ~95 caracteres), na mesma máquina:
 

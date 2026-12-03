@@ -169,7 +169,8 @@ func (d *Dialer) dialOne(ctx context.Context, address string) {
 		return
 	}
 	d.mu.Unlock()
-	tc := &trackedConn{Conn: c, remote: &DialedAddr{Target: address, Addr: c.RemoteAddr()}, done: func(ok bool) { d.released(address, ok) }}
+	tc := &trackedConn{Conn: c, done: func(ok bool) { d.released(address, ok) }}
+	tc.remote = &DialedAddr{Target: address, Addr: c.RemoteAddr(), close: func() { _ = tc.Close() }}
 	select {
 	case d.conns <- tc:
 	case <-d.closed:
@@ -225,6 +226,7 @@ func describeDialErr(err error) string {
 type DialedAddr struct {
 	Target string
 	net.Addr
+	close func() // fecha a conexão (quando a sessão do agente acaba)
 }
 
 type trackedConn struct {

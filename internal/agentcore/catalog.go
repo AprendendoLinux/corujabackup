@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
@@ -149,38 +150,52 @@ func CatalogDir(cat *Snapshot, dir string) []CatalogEntry {
 	if dir == "/" {
 		prefix = "/"
 	}
-	here := len(cat.Archives) - 1
+	x := cat.Files
+	here := int32(len(cat.Archives) - 1)
 	children := map[string]*CatalogEntry{}
-	for p, m := range cat.Files {
-		if !strings.HasPrefix(p, prefix) || p == dir {
-			continue
-		}
-		rest := strings.TrimPrefix(p, prefix)
-		name, sub, deeper := strings.Cut(rest, "/")
+	child := func(name string) *CatalogEntry {
 		e := children[name]
 		if e == nil {
 			e = &CatalogEntry{Name: name}
 			children[name] = e
 		}
-		if deeper && sub != "" {
-			e.Dir = true
-			if !fs.FileMode(m.Mode).IsDir() {
-				e.Files++
-				e.Size += m.Size
-				if m.A == here {
-					e.Here = true
+		return e
+	}
+	x.under(dir, func(dp string, items []int32) {
+		if dp == dir { // os itens da própria pasta
+			for _, i := range items {
+				m := &x.ents[i]
+				name := x.name(m)
+				if name == "" {
+					continue
+				}
+				e := child(name)
+				mode := fs.FileMode(m.Mode)
+				e.Dir = e.Dir || mode.IsDir()
+				e.Link = mode&fs.ModeSymlink != 0
+				e.Modified = time.Unix(0, m.MTime).Unix()
+				if !mode.IsDir() {
+					e.Size, e.Here = m.Size, m.A == here
 				}
 			}
-			continue
+			return
 		}
-		mode := fs.FileMode(m.Mode)
-		e.Dir = e.Dir || mode.IsDir()
-		e.Link = mode&fs.ModeSymlink != 0
-		e.Modified = time.Unix(0, m.MTime).Unix()
-		if !mode.IsDir() {
-			e.Size, e.Here = m.Size, m.A == here
+		// uma pasta mais abaixo: soma no item da subpasta direta
+		name, _, _ := strings.Cut(dp[len(prefix):], "/")
+		e := child(name)
+		e.Dir = true
+		for _, i := range items {
+			m := &x.ents[i]
+			if fs.FileMode(m.Mode).IsDir() {
+				continue
+			}
+			e.Files++
+			e.Size += m.Size
+			if m.A == here {
+				e.Here = true
+			}
 		}
-	}
+	})
 	out := make([]CatalogEntry, 0, len(children))
 	for _, e := range children {
 		out = append(out, *e)
@@ -192,6 +207,29 @@ func CatalogDir(cat *Snapshot, dir string) []CatalogEntry {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	return out
+}
+
+// catalogLookup procura um item no catálogo de um backup: no que estiver em memória ou lendo o arquivo em fluxo (sem
+// carregar o catálogo inteiro: as versões de um arquivo passam por até 120 catálogos).
+func (s *State) catalogLookup(jobID int64, archive, file string) (fileMeta, bool, error) {
+	p, err := s.catalogPath(jobID, archive)
+	if err != nil {
+		return fileMeta{}, false, err
+	}
+	if c := catCache.get(p); c != nil {
+		m, ok := c.Files.Get(file)
+		return m, ok, nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return fileMeta{}, false, err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fileMeta{}, false, err
+	}
+	return lookupSnapshot(gz, file)
 }
 
 // Version é uma versão de um arquivo ao longo dos backups do job.
@@ -218,14 +256,33 @@ func (s *State) Versions(jobID int64, file string) ([]Version, error) {
 		}
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	// as buscas correm em paralelo (cada catálogo é lido em fluxo); as versões são montadas depois, em ordem
+	type found struct {
+		m   fileMeta
+		ok  bool
+		err error
+	}
+	res := make([]found, len(names))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(Threads, len(names)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := int(next.Add(1) - 1); i < len(names); i = int(next.Add(1) - 1) {
+				m, ok, err := s.catalogLookup(jobID, names[i], file)
+				res[i] = found{m, ok, err}
+			}
+		}()
+	}
+	wg.Wait()
 	out := []Version{}
 	var last *fileMeta
-	for _, n := range names {
-		cat, err := s.LoadCatalog(jobID, n)
+	for i, n := range names {
+		m, ok, err := res[i].m, res[i].ok, res[i].err
 		if err != nil {
 			continue
 		}
-		m, ok := cat.Files[file]
 		if !ok || fs.FileMode(m.Mode).IsDir() {
 			last = nil
 			continue
@@ -246,9 +303,12 @@ func (s *State) Versions(jobID int64, file string) ([]Version, error) {
 func selectFiles(cat *Snapshot, paths []string) (map[int]map[string]bool, int) {
 	groups := map[int]map[string]bool{}
 	n := 0
-	for p, m := range cat.Files {
-		for _, want := range paths {
-			want = path.Clean("/" + want)
+	wants := make([]string, len(paths))
+	for i, p := range paths {
+		wants[i] = path.Clean("/" + p)
+	}
+	cat.Files.Range(func(p string, m fileMeta) bool {
+		for _, want := range wants {
 			if p == want || want == "/" || strings.HasPrefix(p, want+"/") {
 				if groups[m.A] == nil {
 					groups[m.A] = map[string]bool{}
@@ -258,7 +318,8 @@ func selectFiles(cat *Snapshot, paths []string) (map[int]map[string]bool, int) {
 				break
 			}
 		}
-	}
+		return true
+	})
 	return groups, n
 }
 
@@ -280,7 +341,7 @@ func catalogFromReader(ctx context.Context, r io.Reader, name string) (*Snapshot
 		return nil, err
 	}
 	tr := tar.NewReader(gz)
-	cat := &Snapshot{Version: snapshotVersion, Chain: name, Last: name, Archives: []string{name}, Files: map[string]fileMeta{}}
+	cat := &Snapshot{Version: snapshotVersion, Chain: name, Last: name, Archives: []string{name}, Files: newFileIndex()}
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -296,7 +357,7 @@ func catalogFromReader(ctx context.Context, r io.Reader, name string) (*Snapshot
 		if rel == "" || rel == manifestName {
 			continue
 		}
-		cat.Files["/"+rel] = fileMeta{Size: h.Size, MTime: h.ModTime.UnixNano(), Mode: uint32(h.FileInfo().Mode())}
+		cat.Files.Set("/"+rel, fileMeta{Size: h.Size, MTime: h.ModTime.UnixNano(), Mode: uint32(h.FileInfo().Mode())})
 	}
 }
 
@@ -310,7 +371,7 @@ func writeSnapshotFile(p string, snap *Snapshot) error {
 		return err
 	}
 	gz := gzip.NewWriter(f)
-	err = jsonEncode(gz, snap)
+	err = writeSnapshot(gz, snap)
 	if cerr := gz.Close(); err == nil {
 		err = cerr
 	}
@@ -334,9 +395,5 @@ func readSnapshotFile(p string) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	var snap Snapshot
-	if err := jsonDecode(gz, &snap); err != nil || snap.Version != snapshotVersion || snap.Files == nil {
-		return nil, errors.New("catálogo ilegível ou de formato antigo")
-	}
-	return &snap, nil
+	return readSnapshot(gz)
 }

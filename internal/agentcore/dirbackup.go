@@ -19,7 +19,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -128,7 +127,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			inc.base = nil // sem links, é um full (o dia do full passa a ser hoje)
 		}
 	}
-	next := &Snapshot{Version: snapshotVersion, Files: map[string]fileMeta{}, Chain: name, Last: name, Archives: []string{name}}
+	next := &Snapshot{Version: snapshotVersion, Files: newFileIndex(), Chain: name, Last: name, Archives: []string{name}}
 	if base != nil {
 		next.Chain = base.Chain
 	}
@@ -158,9 +157,10 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		if it.link {
 			err := linker.Link(path.Join(folder, base.Last, it.rel), dst)
 			if err == nil {
-				it.meta.H = base.Files[it.logical].H
+				old, _ := base.Files.Get(it.logical)
+				it.meta.H = old.H
 				mu.Lock()
-				next.Files[it.logical] = it.meta
+				next.Files.Set(it.logical, it.meta)
 				linked++
 				res.Files++
 				mu.Unlock()
@@ -212,7 +212,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			res.Warnings++
 		} else {
 			it.meta.H = sum
-			next.Files[it.logical] = it.meta // só entra no catálogo o que foi lido por inteiro
+			next.Files.Set(it.logical, it.meta) // só entra no catálogo o que foi lido por inteiro
 		}
 		return nil
 	}
@@ -289,7 +289,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		}
 		record := func() {
 			mu.Lock()
-			next.Files[logical] = meta
+			next.Files.Set(logical, meta)
 			mu.Unlock()
 		}
 		switch {
@@ -326,7 +326,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				return err
 			}
 			it := item{cur: cur, logical: logical, rel: rel, meta: meta}
-			if base != nil && inc.unchanged(logical, meta) && base.Files[logical].H != "" {
+			if base != nil && inc.unchanged(logical, meta) && baseHash(base, logical) != "" {
 				it.link = true
 				inc.same++
 			} else if inc != nil {
@@ -378,7 +378,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	// não guarda: dono, permissões, links simbólicos)
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(zw).Encode(next); err != nil {
+	if err := writeSnapshotJSON(zw, next); err != nil { // JSON, como sempre: qualquer agente lê
 		return res, err
 	}
 	if err := zw.Close(); err != nil {
@@ -570,7 +570,7 @@ func (c *Core) eachFromDir(ctx context.Context, act *pb.AgentAction, al *actionL
 	sort.Strings(rels) // as pastas antes do que há dentro delas
 	al.logf("info", "lendo %d item(ns) da pasta %s (%s)", len(rels), name, src.where)
 	for _, rel := range rels {
-		m, ok := cat.Files["/"+rel]
+		m, ok := cat.Files.Get("/" + rel)
 		if !ok {
 			return fmt.Errorf("%s não está no catálogo", rel)
 		}
@@ -622,12 +622,18 @@ func (c *Core) catalogFromDir(ctx context.Context, act *pb.AgentAction) (*Snapsh
 	if err != nil {
 		return nil, fmt.Errorf("catálogo ilegível: %w", err)
 	}
-	var cat Snapshot
-	if err := json.NewDecoder(zr).Decode(&cat); err != nil {
+	cat, err := readSnapshot(zr)
+	if err != nil {
 		return nil, fmt.Errorf("catálogo ilegível: %w", err)
 	}
 	if len(cat.Archives) != 1 || cat.Archives[0] != act.FileName {
 		return nil, errors.New("o catálogo da pasta é de outro backup")
 	}
-	return &cat, nil
+	return cat, nil
+}
+
+// baseHash é o SHA-256 de um item no retrato anterior ("" se não houver).
+func baseHash(base *Snapshot, logical string) string {
+	m, _ := base.Files.Get(logical)
+	return m.H
 }

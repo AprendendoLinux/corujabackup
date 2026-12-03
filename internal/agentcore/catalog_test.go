@@ -180,7 +180,7 @@ func TestCatalogosLimitados(t *testing.T) {
 	st, _ := NewState(t.TempDir())
 	for i := 0; i < maxCatalogs+5; i++ {
 		n := "j-" + time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i)*time.Hour).Format("20060102-150405") + ".tar.gz"
-		if err := st.SaveCatalog(9, n, &Snapshot{Version: snapshotVersion, Archives: []string{n}, Files: map[string]fileMeta{}}); err != nil {
+		if err := st.SaveCatalog(9, n, &Snapshot{Version: snapshotVersion, Archives: []string{n}, Files: indexOf(map[string]fileMeta{})}); err != nil {
 			t.Fatal(err)
 		}
 	}

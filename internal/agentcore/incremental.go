@@ -82,8 +82,8 @@ type Snapshot struct {
 	FullDay string `json:"full_day"` // dia (AAAA-MM-DD, fuso do job) desse full
 	Last    string `json:"last"`     // último arquivo da cadeia
 	// Archives são os .tar.gz da cadeia até este backup, em ordem (o full primeiro): Files[...].A aponta para eles.
-	Archives []string            `json:"archives"`
-	Files    map[string]fileMeta `json:"files"` // caminho lógico → versão
+	Archives []string   `json:"archives"`
+	Files    *fileIndex `json:"-"` // caminho lógico → versão (no disco: formato binário, veja fileindex.go)
 	// Blocks: por arquivo da cadeia, os blocos gzip dele (só os gerados a partir da 0.0.28; os antigos não têm índice).
 	Blocks map[string][]Block `json:"blocks,omitempty"`
 }
@@ -128,7 +128,7 @@ func (p *incPlan) unchanged(logical string, m fileMeta) bool {
 	if p.base == nil {
 		return false
 	}
-	old, ok := p.base.Files[logical]
+	old, ok := p.base.Files.Get(logical)
 	return ok && sameVersion(old, m)
 }
 
@@ -137,7 +137,7 @@ func (p *incPlan) archiveOf(logical string) (int, int) {
 	if p.base == nil {
 		return 0, 0
 	}
-	m := p.base.Files[logical]
+	m, _ := p.base.Files.Get(logical)
 	return m.A, m.B
 }
 
@@ -213,11 +213,12 @@ func deletedSince(base, next *Snapshot) []string {
 		return nil
 	}
 	var out []string
-	for p := range base.Files {
-		if _, ok := next.Files[p]; !ok {
+	base.Files.Range(func(p string, _ fileMeta) bool {
+		if _, ok := next.Files.Get(p); !ok {
 			out = append(out, strings.TrimPrefix(p, "/"))
 		}
-	}
+		return true
+	})
 	sort.Strings(out)
 	return out
 }

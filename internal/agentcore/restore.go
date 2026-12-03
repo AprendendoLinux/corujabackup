@@ -37,7 +37,7 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 		if err := c.st.SaveCatalog(act.JobId, act.FileName, cat); err != nil {
 			al.logf("warn", "não foi possível guardar o catálogo: %v", err)
 		}
-		al.logf("info", "catálogo lido: %d itens", len(cat.Files))
+		al.logf("info", "catálogo lido: %d itens", cat.Files.Len())
 		return cat, nil
 	}
 	al.logf("info", "este backup não tem catálogo neste agente: montando a partir do arquivo")
@@ -63,7 +63,7 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 	if strings.Contains(act.FileName, "-inc.") {
 		al.logf("warn", "incremental sem catálogo: o índice mostra só o que mudou neste backup")
 	}
-	al.logf("info", "catálogo montado: %d itens", len(cat.Files))
+	al.logf("info", "catálogo montado: %d itens", cat.Files.Len())
 	return cat, nil
 }
 
@@ -73,7 +73,7 @@ func (c *Core) index(ctx context.Context, act *pb.AgentAction, al *actionLog) er
 	if err != nil {
 		return err
 	}
-	al.flush("ok", fmt.Sprintf("catálogo com %d itens", len(cat.Files)), nil)
+	al.flush("ok", fmt.Sprintf("catálogo com %d itens", cat.Files.Len()), nil)
 	return nil
 }
 
@@ -218,14 +218,7 @@ func (c *Core) catalogDirRPC(jobID int64, archive, dir string) (map[string]any, 
 	}
 	dir = path.Clean("/" + dir)
 	entries := CatalogDir(cat, dir)
-	files := 0
-	for p, m := range cat.Files {
-		if dir == "/" || strings.HasPrefix(p, dir+"/") {
-			if !os.FileMode(m.Mode).IsDir() {
-				files++
-			}
-		}
-	}
+	files := cat.Files.countFiles(dir)
 	return map[string]any{"dir": dir, "entries": entries, "files": files, "incremental": len(cat.Archives) > 1, "chain": len(cat.Archives)}, nil
 }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.0.49] - Retrato compacto
+Medido com 1 milhão de arquivos (caminhos de ~95 caracteres), na mesma máquina:
+
+| | 0.0.48 | 0.0.49 |
+| :--- | ---: | ---: |
+| Pico de memória do agente (incremental) | 1,7 GiB | 436 MiB |
+| Memória por arquivo no retrato | ~400 bytes | ~110 bytes |
+| Incremental sem mudanças | 44 s | 18 a 26 s |
+| Abrir o catálogo de um backup (restauração) | 9,2 s | 1,5 s |
+| Listar uma pasta na página Restaurar | 0,25 s | 0,002 s |
+| Versões de um arquivo, por catálogo (pior caso) | 9,2 s e o catálogo inteiro na memória | 0,9 s, em fluxo e em paralelo |
+
+- **Retrato e catálogo agrupados por pasta:** o retrato do incremental e o catálogo de cada backup guardavam cada item com o caminho completo, num mapa. Agora o caminho de cada pasta é guardado uma vez, os nomes ficam lado a lado num único bloco de memória e os dados de cada item numa estrutura enxuta, com busca binária dentro da pasta. No incremental, o espaço do retrato novo é reservado de uma vez, pelo tamanho do anterior.
+- **Formato binário em fluxo:** o retrato e os catálogos do agente são gravados e lidos pasta a pasta, sem montar o JSON inteiro na memória. Os retratos e catálogos gravados pelas versões anteriores continuam legíveis, também em fluxo: **a atualização não força um backup full** e os backups antigos continuam navegáveis e restauráveis.
+- **Listar uma pasta na página Restaurar** passou a olhar só a pasta pedida e as que estão dentro dela, em vez de percorrer o catálogo inteiro.
+- **Versões de um arquivo:** cada catálogo é lido em fluxo até passar da pasta do arquivo, sem ser carregado inteiro, e os catálogos são lidos em paralelo.
+- **O catálogo que vai dentro dos backups em pasta** (no storage) continua em JSON, para qualquer agente restaurar. Ele agora é gravado item a item, sem montar o JSON inteiro na memória.
+- Voltar o agente para uma versão anterior faz o próximo backup de cada job incremental ser full: o agente antigo não lê o formato novo do retrato.
+
 ## [0.0.48] - Desempenho em volumes grandes
 Medido numa massa de 2,5 GiB com 200 mil arquivos (1 GiB de logs, 1 GiB de vídeo e 200 mil documentos pequenos), na mesma máquina:
 

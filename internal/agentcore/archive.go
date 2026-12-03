@@ -154,7 +154,11 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 	if cat == nil {
 		cat = &incPlan{}
 	}
-	cat.next = &Snapshot{Version: snapshotVersion, Files: map[string]fileMeta{}}
+	var baseFiles *fileIndex
+	if inc != nil && inc.base != nil {
+		baseFiles = inc.base.Files
+	}
+	cat.next = &Snapshot{Version: snapshotVersion, Files: newFileIndexLike(baseFiles)}
 	kind := bkname.KindFull
 	switch {
 	case inc != nil && inc.base != nil:
@@ -194,7 +198,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		mode := info.Mode()
 		meta := metaOf(info)
 		meta.A = cat.current()
-		record := func() { cat.next.Files[logical] = meta }
+		record := func() { cat.next.Files.Set(logical, meta) }
 		// incremental: o que não mudou desde o backup anterior fica de fora (mas continua no retrato, apontando
 		// para o arquivo da cadeia que guarda o conteúdo)
 		if inc != nil && !mode.IsDir() && inc.unchanged(logical, meta) {

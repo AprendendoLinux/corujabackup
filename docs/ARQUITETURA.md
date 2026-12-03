@@ -163,3 +163,18 @@
 - **Envio às nuvens:** `uploader.streamHash` soma cada pedaço numa goroutine enquanto ele sobe, sem somar de novo o que for reenviado. Depois de uma falha, o próximo pedaço vai num buffer novo. `cloud.Sums.Write` roda os cinco hashes em paralelo nos trechos grandes; o QuickXor soma por XOR os bytes de cada posição do ciclo de 160 bytes e só espalha os bits no `Sum`; o hash do Dropbox resume os blocos de 4 MiB em paralelo.
 - **Medição:** `TestDesempenhoVolume` (em `internal/agentcore`) roda um full e dois incrementais sobre `CORUJA_PERF_SRC` e mostra tempos, CPU e pico de memória. Ele fica fora da suíte normal e só roda com a variável definida.
 
+## Retrato compacto (0.0.49)
+
+- **`Snapshot.Files` é um `*fileIndex`** (`fileindex.go`):
+  - um mapa pasta → número, com o caminho de cada pasta guardado uma vez;
+  - por pasta, a lista dos itens em ordem de nome, com busca binária;
+  - os nomes de todos os itens lado a lado num único `[]byte`;
+  - os dados em `idxEnt` (64 bytes). Os campos só dos backups em pasta (SHA-256, dono, destino do link) ficam numa fatia à parte, criada só quando usada.
+  - `Set` mantém a ordem com inserção pela busca binária, porque nos backups em pasta os workers gravam quase em ordem.
+- **Formato no disco:** gzip de `CORUJA-SNAP-3\n`, seguido de:
+  - o cabeçalho JSON (`Snapshot` sem os itens);
+  - os totais de itens e de bytes de nomes (para reservar a memória);
+  - as pastas em ordem, cada uma com o caminho e os itens: nome e campos em varint, e um byte que diz se vêm os campos dos backups em pasta.
+- **Leitura dos formatos:** `readSnapshot` lê os dois formatos; o JSON antigo é lido em fluxo, com `json.Decoder.Token`. `lookupSnapshot` procura um item lendo em fluxo e para depois da pasta dele; é usado por `Versions`, em paralelo.
+- **Catálogo nos backups em pasta:** o que vai no storage continua em JSON (`writeSnapshotJSON`, gravado em fluxo), legível por qualquer agente.
+

@@ -126,7 +126,7 @@ func rangesFor(cat *Snapshot, i int, want map[string]bool) (rs []blockRange, ok 
 	}
 	need := map[int]bool{}
 	for rel := range want {
-		m, found := cat.Files["/"+rel]
+		m, found := cat.Files.Get("/" + rel)
 		if !found || m.A != i || m.B < 1 || m.B > len(bl) {
 			return nil, false
 		}

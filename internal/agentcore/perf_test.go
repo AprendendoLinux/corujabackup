@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,13 @@ func TestDesempenhoVolume(t *testing.T) {
 			}
 			runtime.ReadMemStats(&m)
 			if m.HeapInuse > peak.Load() {
+				// CORUJA_PERF_HEAP: grava o perfil de memória a cada novo pico (10% acima do anterior)
+				if hp := os.Getenv("CORUJA_PERF_HEAP"); hp != "" && float64(m.HeapInuse) > 1.1*float64(peak.Load()) {
+					if f, err := os.Create(hp); err == nil {
+						_ = pprof.Lookup("heap").WriteTo(f, 0)
+						f.Close()
+					}
+				}
 				peak.Store(m.HeapInuse)
 			}
 		}
@@ -78,10 +86,30 @@ func TestDesempenhoVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Printf("\ncatálogo: %d itens, carregado em %.2fs\n", len(cat.Files), time.Since(t0).Seconds())
+	fmt.Printf("\ncatálogo: %d itens, carregado em %.2fs\n", cat.Files.Len(), time.Since(t0).Seconds())
 	t0 = time.Now()
-	n := len(CatalogDir(cat, "/docs/setor3/pasta70"))
-	fmt.Printf("listar uma pasta (%d itens): %.3fs\n", n, time.Since(t0).Seconds())
+	dir := ""
+	cat.Files.Range(func(p string, m fileMeta) bool { // a pasta de um arquivo qualquer
+		if os.FileMode(m.Mode).IsRegular() {
+			dir = filepath.Dir(p)
+			return false
+		}
+		return true
+	})
+	file := ""
+	cat.Files.Range(func(p string, m fileMeta) bool {
+		if os.FileMode(m.Mode).IsRegular() && p > file { // o último em ordem: o pior caso da busca em fluxo
+			file = p
+		}
+		return true
+	})
+	catCache = &catalogCache{items: map[string]*Snapshot{}}
+	tv := time.Now()
+	vs, _ := st.Versions(1, file)
+	fmt.Printf("versões de um arquivo (%d catálogos, %d versões): %.2fs\n", len(names), len(vs), time.Since(tv).Seconds())
+	t0 = time.Now()
+	n := len(CatalogDir(cat, dir))
+	fmt.Printf("listar uma pasta (%d itens): %.3fs; raiz: %d itens\n", n, time.Since(t0).Seconds(), len(CatalogDir(cat, "/")))
 }
 
 func cpuTimes() (float64, float64) {

@@ -169,7 +169,7 @@ func TestArquivoIlegivelVoltaNoProximoIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := res.Snapshot.Files["/d/fechado.txt"]; ok {
+	if _, ok := filesMap(res.Snapshot.Files)["/d/fechado.txt"]; ok {
 		t.Fatal("arquivo que não foi lido não pode entrar no retrato")
 	}
 	os.Chmod(filepath.Join(root, "d/fechado.txt"), 0o600)
@@ -178,7 +178,7 @@ func TestArquivoIlegivelVoltaNoProximoIncremental(t *testing.T) {
 	if err != nil || res2.Files == 0 {
 		t.Fatal(res2, err)
 	}
-	if _, ok := res2.Snapshot.Files["/d/fechado.txt"]; !ok {
+	if _, ok := filesMap(res2.Snapshot.Files)["/d/fechado.txt"]; !ok {
 		t.Fatal("agora lido, deve entrar")
 	}
 }
@@ -226,12 +226,12 @@ func TestRetratoGravaELe(t *testing.T) {
 	if st.LoadSnapshot(7) != nil {
 		t.Fatal("sem retrato")
 	}
-	in := &Snapshot{Version: snapshotVersion, Sig: "s", Chain: "c", FullDay: "2026-11-22", Last: "l", Files: map[string]fileMeta{"/a": {Size: 1, MTime: 2, Ino: 3}}}
+	in := &Snapshot{Version: snapshotVersion, Sig: "s", Chain: "c", FullDay: "2026-11-22", Last: "l", Files: indexOf(map[string]fileMeta{"/a": {Size: 1, MTime: 2, Ino: 3}})}
 	if err := st.SaveSnapshot(7, in); err != nil {
 		t.Fatal(err)
 	}
 	got := st.LoadSnapshot(7)
-	if got == nil || got.Files["/a"] != in.Files["/a"] || got.Last != "l" {
+	if got == nil || filesMap(got.Files)["/a"] != filesMap(in.Files)["/a"] || got.Last != "l" {
 		t.Fatalf("%+v", got)
 	}
 	if fi, _ := os.Stat(st.snapshotPath(7)); fi.Mode().Perm() != 0o600 {

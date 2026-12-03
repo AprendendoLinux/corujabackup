@@ -85,10 +85,10 @@ func TestBackupEmPasta(t *testing.T) {
 	if s := sha256.Sum256(b); hex.EncodeToString(s[:]) != r1.SHA256 {
 		t.Fatal("o SHA-256 da execução é o do catálogo da pasta")
 	}
-	if m := r1.Snapshot.Files["/srv/grande.bin"]; len(m.H) != 64 || m.Size != 300<<10 {
+	if m := filesMap(r1.Snapshot.Files)["/srv/grande.bin"]; len(m.H) != 64 || m.Size != 300<<10 {
 		t.Fatalf("catálogo do arquivo: %+v", m)
 	}
-	if m := r1.Snapshot.Files["/srv/atalho"]; m.L != "a.txt" {
+	if m := filesMap(r1.Snapshot.Files)["/srv/atalho"]; m.L != "a.txt" {
 		t.Fatalf("link no catálogo: %+v", m)
 	}
 
@@ -213,7 +213,7 @@ func TestBackupEmPastaNaoSalvaASiMesmo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for p := range res.Snapshot.Files {
+		for p := range filesMap(res.Snapshot.Files) {
 			if strings.Contains(p, "eu-2026") {
 				t.Fatalf("a pasta de backup entrou no backup: %s", p)
 			}

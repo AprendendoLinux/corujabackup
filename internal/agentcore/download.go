@@ -109,7 +109,7 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	single := ""
 	if !act.Zip {
 		p := path.Clean("/" + act.Paths[0])
-		if m, ok := cat.Files[p]; !ok || len(act.Paths) != 1 || !os.FileMode(m.Mode).IsRegular() {
+		if m, ok := cat.Files.Get(p); !ok || len(act.Paths) != 1 || !os.FileMode(m.Mode).IsRegular() {
 			return fail(errors.New("para baixar sem compactar, escolha um único arquivo"))
 		}
 		single = strings.TrimPrefix(p, "/")

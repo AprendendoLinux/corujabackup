@@ -91,7 +91,7 @@ func TestBackupEmBlocosERestauracaoSeletiva(t *testing.T) {
 	if bl[len(bl)-1].E != int64(len(raw)) || res.SHA256 == "" {
 		t.Fatalf("o último bloco termina no fim do arquivo: %d x %d", bl[len(bl)-1].E, len(raw))
 	}
-	for p, m := range res.Snapshot.Files {
+	for p, m := range filesMap(res.Snapshot.Files) {
 		if m.B < 1 || m.B > len(bl) {
 			t.Fatalf("%s sem bloco válido: %+v", p, m)
 		}
@@ -135,7 +135,7 @@ func TestBackupEmBlocosERestauracaoSeletiva(t *testing.T) {
 	}
 
 	// bloco adulterado: recusa, e a pasta de restauração some
-	blk := bl[res.Snapshot.Files["/"+one].B-1]
+	blk := bl[filesMap(res.Snapshot.Files)["/"+one].B-1]
 	bad := bytes.Clone(raw)
 	bad[blk.O+(blk.E-blk.O)/2] ^= 0xff
 	os.WriteFile(archive, bad, 0o600)
@@ -153,7 +153,7 @@ func TestBackupEmBlocosERestauracaoSeletiva(t *testing.T) {
 	st.SaveCatalog(1, name, &noIdx)
 	catCache = &catalogCache{items: map[string]*Snapshot{}}
 	first := ""
-	for p, m := range res.Snapshot.Files { // um item do primeiro bloco: a leitura para logo
+	for p, m := range filesMap(res.Snapshot.Files) { // um item do primeiro bloco: a leitura para logo
 		if m.B == 1 && !os.FileMode(m.Mode).IsDir() {
 			first = p
 		}
@@ -180,8 +180,8 @@ func TestBackupEmBlocosERestauracaoSeletiva(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.SaveCatalog(1, res2.OutputName, res2.Snapshot)
-	if len(res2.Snapshot.Blocks) != 2 || res2.Snapshot.Files["/"+one].A != 0 || res2.Snapshot.Files["/"+one].B != res.Snapshot.Files["/"+one].B {
-		t.Fatalf("incremental: blocos %d, item %+v", len(res2.Snapshot.Blocks), res2.Snapshot.Files["/"+one])
+	if len(res2.Snapshot.Blocks) != 2 || filesMap(res2.Snapshot.Files)["/"+one].A != 0 || filesMap(res2.Snapshot.Files)["/"+one].B != filesMap(res.Snapshot.Files)["/"+one].B {
+		t.Fatalf("incremental: blocos %d, item %+v", len(res2.Snapshot.Blocks), filesMap(res2.Snapshot.Files)["/"+one])
 	}
 	act := &pb.AgentAction{Kind: "restore_files", JobId: 1, FileName: res2.OutputName, Subdir: "blk", Paths: []string{"/" + one, "/" + changed}, Target: "inc"}
 	if err := c.restoreFiles(ctx, act, &actionLog{c: c, act: act}); err != nil {

@@ -138,3 +138,10 @@
 - O `state` (com `nonce` e verificador PKCE) fica em memória por 10 minutos, é de uso único e fica preso ao navegador por um cookie `SameSite=Lax` só do caminho `/auth/oidc`. O resultado do "testar login" também fica em memória, de uso único, e só o administrador que o iniciou o lê.
 - Tabelas `fed_providers` (configuração cifrada) e `fed_role_mappings` (grupo, usuário ou domínio → perfil); usuários `source='oidc'` presos a (`fed_provider_id`, `fed_subject`).
 - Os provedores falsos dos testes (`internal/federation/fedtest`) assinam tokens de verdade; o fluxo completo também foi validado contra um Keycloak real.
+
+## Login federado pela tela de login (0.0.46)
+- `Provider.Login` (`password` ou `redirect`) e `Provider.LoginDomain` vão dentro da configuração cifrada (sem migração; vazio = `password`, menos no Google, que é sempre `redirect`).
+- `POST /api/login`: usuário local → AD (se ligado; `ErrNoUser` passa adiante) → provedores no modo senha. `federation.PasswordLogin` chama o endpoint de token com `grant_type=password`, `username` (completado com o domínio do login), `password`, `scope` e as credenciais do cliente, e confere o ID token como no outro fluxo, só que **sem `nonce`** (não há navegador; o token vem direto da conexão TLS aberta pelo Server). O userinfo completa grupos e e-mail quando faltam.
+- `fedForLogin`: um login com `@domínio` só vai aos provedores cujo domínio do login ou domínios permitidos batem; quem já é usuário de um provedor vai direto a ele.
+- Erros do provedor viram três classes: senha recusada (`ErrBadCredentials`, conta no limite de tentativas), MFA exigido (`ErrMFARequired`, `AADSTS50076` e parecidos) e configuração/indisponível (`unauthorized_client`, `unsupported_grant_type`, rede: **não** contam como tentativa errada). `fedAdmit` é comum aos dois fluxos (domínio, permissões, criação do usuário).
+- `POST /api/fed/providers/{id}/test-login` é o "Testar login" do modo senha (só administradores, com limite de tentativas próprio).

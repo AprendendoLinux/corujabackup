@@ -23,7 +23,7 @@
 - O agente roda como **root** (precisa ler arquivos de outros donos). O compose reduz as capacidades a `DAC_READ_SEARCH` e `DAC_OVERRIDE`.
 - As credenciais de banco ficam em texto no disco do **agente** (`/var/lib/coruja-agent/jobs.json`, permissão 600): quem controla o agente já alcança o banco.
 - Os backups em `/backups` e na nuvem **não são cifrados por este sistema** (a segurança vale a da pasta e da conta). Se precisar de criptografia do arquivo, cifre a pasta/volume ou use a criptografia do provedor.
-- Não há "login por SSO". O Server não faz limitação de taxa geral na API (só no login/matrícula): coloque-o atrás de um proxy se for exposto à internet.
+- O Server não faz limitação de taxa geral na API (só no login/matrícula): coloque-o atrás de um proxy se for exposto à internet.
 
 ## Checklist de endurecimento
 - [ ] HTTPS na interface (proxy reverso com `CORUJA_TRUST_PROXY=true`, ou `CORUJA_TLS_CERT/KEY`).

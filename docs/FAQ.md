@@ -20,6 +20,10 @@
 
 **Como mudo o fuso dos horários?** Cada job tem o seu fuso, e o resumo consolidado também (em **Notificações › Estratégia**; padrão `America/Sao_Paulo`).
 
+**Dá para mandar o mesmo backup para mais de um lugar?** Sim (0.0.47): na etapa **Storage** do job, em **Cópias em outros storages**, acrescente até 3 storages além do principal (outra nuvem, outro storage de rede, um bucket S3). O backup é gerado uma vez no agente e vai ao principal e a cada cópia, conferido em cada um e com a retenção de cada um. Vale no formato `.tar.gz` gerado no agente (o backup em pasta e a gravação direta vão só para o principal) e exige agente 0.0.47.
+
+**E se uma das cópias falhar?** O backup termina **com aviso** (o principal está bom), o motivo aparece no log e no detalhe da execução, e o arquivo continua no agente mesmo com "não guardar no agente". Resolvido o problema, use **Reenviar à cópia** no detalhe da execução: com todas as cópias conferidas, a execução volta a **Sucesso**. Se o principal perder o arquivo, a restauração e o download buscam nas cópias.
+
 **O S3 cobra para conferir os backups?** Não por padrão: cada parte é conferida pelo próprio S3 ao chegar (SHA-256 assinado), sem baixar o arquivo de volta. A conferência completa, que relê o arquivo, existe como opção, mas na AWS gera tráfego de saída cobrado.
 
 **Os e-mails e os PDFs seguem a minha marca?** Sim: o nome, o logo e as cores do tema escolhido em **Aparência** valem para os relatórios, os avisos de cada job, o e-mail de teste e o do código do 2FA. Só as cores de estado (verde, amarelo, vermelho) ficam fixas, para não confundir quem lê.

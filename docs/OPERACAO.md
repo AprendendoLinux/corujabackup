@@ -85,6 +85,8 @@ Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **
 | "o certificado do Server não confere" | a pasta `/data` do Server foi recriada | restaure `tls/` ou matricule os agentes de novo |
 | Backup "Perdido" | agente parado/offline no horário | veja o log do agente; o agente recupera horários perdidos em até 6 h |
 | "o envio para a nuvem falhou" | token revogado, cota cheia, rede | página Nuvem (Testar conexão); depois **Reenviar** no detalhe da execução |
+| Backup **com aviso** "falhou a cópia em …" | o storage da cópia está fora do ar, sem espaço ou sem permissão (o principal está bom) | corrija o storage (Storages › Testar) e use **Reenviar à cópia** no detalhe da execução; o arquivo ficou no agente para isso |
+| "o agente … não envia cópias para outros storages" | as cópias exigem agente 0.0.47 | atualize o agente (imagem ou pacote) |
 | Nuvem em "Erro" | refresh token revogado/expirado | Nuvem > Reautorizar |
 | O agente não sobe: "o agente precisa de acesso ao Docker" | `docker.sock` não montado (obrigatório no contêiner desde a 0.0.33; o agente do pacote `.deb`/`.rpm` sobe sem ele) | acrescente `- /var/run/docker.sock:/var/run/docker.sock` na stack do agente |
 | Dump de banco falha no modo contêiner | contêiner fora da lista permitida | revise `CORUJA_ALLOWED_CONTAINERS` |

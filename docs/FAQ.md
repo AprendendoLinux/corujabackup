@@ -33,3 +33,7 @@
 **Quanto espaço o histórico ocupa?** Pouco: ~1 KB por linha de log; execuções são mantidas por 400 dias.
 
 **Como atualizo?** Veja [Operação](OPERACAO.md#atualização). Sempre faça backup do banco antes.
+
+**O Coruja aguenta pastas com milhões de arquivos?** Sim. Desde a 0.0.49, o agente guarda a lista dos arquivos de forma compacta (agrupada por pasta): no pico de um incremental, são cerca de 0,4 KB de memória por arquivo, ou seja, ~450 MB para 1 milhão de arquivos. Com esse volume, um incremental sem mudanças leva uns 20 segundos e a página **Restaurar** abre as pastas na hora. Os números de dimensionamento estão em [Operação](OPERACAO.md#dimensionamento).
+
+**Atualizar o agente faz o próximo backup ser full?** Não. Os retratos e os catálogos gravados pelas versões anteriores continuam valendo, e o incremental segue normalmente. Só a volta para uma versão anterior à 0.0.49 força um full, porque o agente antigo não lê o formato novo.

@@ -98,6 +98,8 @@ enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$REPO_URL/coruja-backup.asc
+# a lista de pacotes é renovada a cada 5 minutos (o padrão do yum, de 6 a 48 horas, escondia as versões novas)
+metadata_expire=300
 EOF
 
 # ---- página de entrada do repositório

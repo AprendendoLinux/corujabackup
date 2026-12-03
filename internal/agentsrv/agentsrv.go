@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -36,10 +37,17 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
-const (
-	HeartbeatSeconds = 15
-	idleTimeout      = 60 * time.Second // sem mensagem do agente por tanto tempo => canal encerrado
-)
+const HeartbeatSeconds = 15
+
+// idleNanos: sem mensagem do agente por tanto tempo (60 s), o canal é encerrado. Atômico só para os testes poderem mudar.
+var idleNanos = func() *atomic.Int64 { var v atomic.Int64; v.Store(int64(60 * time.Second)); return &v }()
+
+func idleTimeout() time.Duration { return time.Duration(idleNanos.Load()) }
+
+// SetIdleTimeoutForTest muda o tempo sem sinal que encerra o canal (só para testes de outros pacotes) e devolve o anterior.
+func SetIdleTimeoutForTest(d time.Duration) time.Duration {
+	return time.Duration(idleNanos.Swap(int64(d)))
+}
 
 type conn struct {
 	cancel context.CancelFunc
@@ -301,6 +309,9 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener, cert tls.Certifica
 		grpc.MaxRecvMsgSize(1<<20),
 		grpc.ConnectionTimeout(20*time.Second), // o handshake TLS de uma conexão discada não pode ficar pendurado
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
+		// o Server também testa a conexão: se o outro lado sumir sem fechar (queda de rede, firewall que esqueceu a
+		// conexão), o transporte cai em menos de um minuto em vez de esperar o TCP desistir (de 15 a 30 minutos)
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 20 * time.Second}),
 	)
 	pb.RegisterAgentServiceServer(gs, s)
 	go func() {
@@ -314,6 +325,15 @@ func (s *Server) Serve(ctx context.Context, lis net.Listener, cert tls.Certifica
 		}
 	}()
 	return gs.Serve(lis)
+}
+
+// closeDialed fecha a conexão discada pelo Server por onde chegou este contexto (nada nas conexões recebidas).
+func closeDialed(ctx context.Context) {
+	if p, ok := peer.FromContext(ctx); ok {
+		if da, ok := p.Addr.(*DialedAddr); ok && da.close != nil {
+			da.close()
+		}
+	}
 }
 
 // markConnected avisa o discador que a conexão deste contexto virou uma sessão autenticada.
@@ -413,6 +433,10 @@ func (s *Server) authenticate(ctx context.Context) (*store.Agent, error) {
 func (s *Server) Connect(stream pb.AgentService_ConnectServer) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
+	// numa conexão discada pelo Server, a sessão é a razão de ela existir: quando a sessão acaba (sem sinal, substituída,
+	// recusada), a conexão é fechada junto, e o discador volta a discar. Sem isso, depois de uma queda de rede, a conexão
+	// morta continuava "aberta" até o TCP desistir, e o agente ficava offline esse tempo todo.
+	defer closeDialed(ctx)
 	a, err := s.authenticate(ctx)
 	if err != nil {
 		return err
@@ -484,7 +508,7 @@ func (s *Server) Connect(stream pb.AgentService_ConnectServer) error {
 			}
 		}
 	}()
-	idle := time.NewTimer(idleTimeout)
+	idle := time.NewTimer(idleTimeout())
 	defer idle.Stop()
 	for {
 		select {
@@ -495,7 +519,7 @@ func (s *Server) Connect(stream pb.AgentService_ConnectServer) error {
 				default:
 				}
 			}
-			idle.Reset(idleTimeout)
+			idle.Reset(idleTimeout())
 			if rr := m.GetRunReport(); rr != nil {
 				finished, runID, err := s.Store.ApplyReportX(ctx, reportFrom(a.ID, rr))
 				if err == nil && finished && s.Notify != nil && rr.GroupUid == "" { // etapas: quem avisa é a execução do job principal

@@ -15,7 +15,7 @@ import (
 
 const (
 	graphBase        = "https://graph.microsoft.com/v1.0"
-	oneDriveChunk    = 32 * 327680 // 10 MiB: múltiplo de 320 KiB, como exige a Graph API
+	oneDriveChunk    = 180 * 327680 // 56,25 MiB: múltiplo de 320 KiB e abaixo dos 60 MiB da Graph API (0.0.48: 10 MiB era 2,2× mais lento)
 	oneDriveScope    = "Files.ReadWrite offline_access User.Read"
 	msLoginBase      = "https://login.microsoftonline.com"
 	defaultMSTenant  = "common"

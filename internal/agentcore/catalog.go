@@ -8,7 +8,6 @@ package agentcore
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
+	"github.com/klauspost/compress/gzip"
 )
 
 // maxCatalogs é quantos catálogos o agente guarda por job (os mais novos).

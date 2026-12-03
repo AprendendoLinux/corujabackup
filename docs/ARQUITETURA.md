@@ -153,3 +153,13 @@
 - Sem cópias no backup em pasta e na gravação direta (não há arquivo no agente para copiar). Validação em `buildCopies` (mesmas regras do principal, sem repetir o lugar do principal nem de outra cópia, até `store.MaxCopies` = 3, agente 0.0.47+).
 - Reenvio a uma cópia: `AgentAction.copy_id` e `remove_local` (o Server decide se o arquivo do agente pode sair: job sem cópia local e, com este envio, o principal e todas as cópias conferidos); `ActionLog.copy_id` grava o resultado em `run_copies`. Uma execução cujo único aviso é a cópia leva no erro o prefixo `CopyWarnPrefix`, e o reenvio que deixa todas as cópias conferidas a devolve a `ok`.
 - Presença (página Restaurar): o agente lista também as cópias de rede (`BackupFilesResult.copies`) e o Server lista as cópias nas nuvens; o backup conta como presente se estiver em qualquer lugar. O download pelo navegador tenta o principal e depois as cópias na nuvem (`?copy=` escolhe uma).
+
+## Desempenho em volumes grandes (0.0.48)
+
+- **Compressão:** `blockGz` usa o `klauspost/pgzip`. Cada bloco de ~64 MiB continua sendo um membro gzip independente, comprimido em pedaços de 1 MiB por `Threads` goroutines (cada pedaço usa os últimos 32 KiB do anterior como dicionário). O formato e o índice de blocos não mudaram.
+- **Hashes da geração:** o SHA-256 do arquivo e o de cada bloco são `asyncHash`, uma goroutine por hash, alimentada com cópias dos bytes gravados. O hash do bloco é trocado a cada corte.
+- **Leitura à frente:** `prefetchWalk` roda `walkSources` numa goroutine e entrega os itens na ordem. Os arquivos de até 1 MiB, que não estejam inalterados no incremental, são lidos antes por até 16 leituras simultâneas, com até 64 arquivos esperando a vez. Os maiores continuam lidos em fluxo, na hora de entrar no tar. Os avisos da varredura vão para um `Result` próprio e são somados no fim.
+- **Conferência local:** `verifyBlocks` exige blocos contíguos cobrindo o arquivo inteiro e confere cada bloco em paralelo (SHA-256 dos bytes comprimidos, membro gzip completo e itens do tar). Sem índice de blocos, vale o `VerifyArchive` sequencial de antes.
+- **Envio às nuvens:** `uploader.streamHash` soma cada pedaço numa goroutine enquanto ele sobe, sem somar de novo o que for reenviado. Depois de uma falha, o próximo pedaço vai num buffer novo. `cloud.Sums.Write` roda os cinco hashes em paralelo nos trechos grandes; o QuickXor soma por XOR os bytes de cada posição do ciclo de 160 bytes e só espalha os bits no `Sum`; o hash do Dropbox resume os blocos de 4 MiB em paralelo.
+- **Medição:** `TestDesempenhoVolume` (em `internal/agentcore`) roda um full e dois incrementais sobre `CORUJA_PERF_SRC` e mostra tempos, CPU e pico de memória. Ele fica fora da suíte normal e só roda com a variável definida.
+

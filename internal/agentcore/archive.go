@@ -3,7 +3,6 @@ package agentcore
 import (
 	"archive/tar"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -167,7 +166,8 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 	if err != nil {
 		return res, err
 	}
-	hash := sha256.New()
+	hash := newAsyncHash()
+	defer hash.Sum() // encerra a goroutine do hash também nos caminhos de erro
 	cw := &countingWriter{w: io.MultiWriter(w, hash)}
 	bg := newBlockGz(cw, blockTarget)
 	tw := tar.NewWriter(bg)
@@ -188,7 +188,9 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 
 	fail := func(err error) (Result, error) { tw.Close(); bg.Close(); out.abort(); return res, err }
 
-	walkErr := walkSources(ctx, job, hostRoot, backupDir, dest, prefix, "compactando", h, &res, func(cur, logical string, info fs.FileInfo, link string) error {
+	// a varredura das pastas e a leitura dos arquivos pequenos correm à frente, em paralelo; o tar é escrito aqui, na ordem
+	walkErr := prefetchWalk(ctx, job, hostRoot, backupDir, dest, prefix, h, &res, inc, func(it *walkItem) error {
+		cur, logical, info, link := it.cur, it.logical, it.info, it.link
 		mode := info.Mode()
 		meta := metaOf(info)
 		meta.A = cat.current()
@@ -215,20 +217,39 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		}
 		hdr.Uname, hdr.Gname = "", ""
 		if mode.IsRegular() {
-			src, err := os.Open(cur)
-			if err != nil {
-				h.log("warn", "sem permissão para ler %s: %v", logical, err)
-				res.Warnings++
-				return nil
-			}
-			defer src.Close()
-			if err := writeHeader(hdr); err != nil {
-				return err
-			}
-			meta.B = bg.current()
-			n, err := io.Copy(tw, io.LimitReader(ctxRd(ctx, src), hdr.Size))
-			if err != nil {
-				return err
+			var n int64
+			if pre := it.pre; pre != nil { // lido à frente
+				if pre.openErr != nil {
+					h.log("warn", "sem permissão para ler %s: %v", logical, pre.openErr)
+					res.Warnings++
+					return nil
+				}
+				if pre.err != nil {
+					return pre.err
+				}
+				if err := writeHeader(hdr); err != nil {
+					return err
+				}
+				meta.B = bg.current()
+				if _, err := tw.Write(pre.data); err != nil {
+					return err
+				}
+				n = int64(len(pre.data))
+			} else {
+				src, err := os.Open(cur)
+				if err != nil {
+					h.log("warn", "sem permissão para ler %s: %v", logical, err)
+					res.Warnings++
+					return nil
+				}
+				defer src.Close()
+				if err := writeHeader(hdr); err != nil {
+					return err
+				}
+				meta.B = bg.current()
+				if n, err = io.Copy(tw, io.LimitReader(ctxRd(ctx, src), hdr.Size)); err != nil {
+					return err
+				}
 			}
 			if n < hdr.Size { // o arquivo encolheu durante a leitura: completa com zeros para manter o tar válido
 				if _, err := io.CopyN(tw, zeroReader{}, hdr.Size-n); err != nil {
@@ -310,7 +331,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 	}
 	cat.next.Blocks[name] = bg.blocks
 	res.BytesOutput = cw.n
-	res.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	res.SHA256 = hex.EncodeToString(hash.Sum())
 	res.OutputName, res.Prefix = name, prefix
 	h.log("info", "arquivo gerado: %s (%s, %d itens)", name, HumanBytes(res.BytesOutput), entries)
 	if d, ok := out.(*directOut); ok {
@@ -325,6 +346,9 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 			h.log("info", "conferido no storage pelo tamanho (conferência rápida)")
 		}
 		return res, nil
+	}
+	if lo, ok := out.(*localOut); ok {
+		lo.blocks = bg.blocks
 	}
 	if err := out.commit(ctx, res.SHA256, entries); err != nil {
 		return res, err

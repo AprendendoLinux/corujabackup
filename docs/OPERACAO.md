@@ -74,7 +74,10 @@ Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **
 
 ## Dimensionamento
 - Server: ~100 MB de RAM; o MySQL é leve (centenas de jobs). O envio à nuvem **não** passa pelo Server.
-- Agente: ~30 MB de RAM; um backup por vez por agente. Espaço local: o tamanho de uma cópia + o que for mantido (`cópias locais`); use `0` com nuvem para apagar após o envio.
+- Agente: ~30 MB de RAM parado; um backup por vez por agente. Espaço local: o tamanho de uma cópia + o que for mantido (`cópias locais`); use `0` com nuvem para apagar após o envio.
+- Durante um backup de arquivos, o agente usa:
+  - **CPU:** metade dos núcleos (de 1 a 8), ajustável com `CORUJA_THREADS`.
+  - **Memória:** ~100 MB, mais ~1,2 KB por arquivo da origem (o retrato do incremental e o catálogo da restauração). 200 mil arquivos ≈ 250 MB e 1 milhão ≈ 1,2 GB. No envio, conte também até 64 MiB por pedaço para as nuvens ou 128 MiB de partes para o S3.
 
 ## Solução de problemas
 | Sintoma | Causa provável | O que fazer |

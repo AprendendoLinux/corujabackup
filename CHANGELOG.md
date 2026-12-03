@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.0.48] - Desempenho em volumes grandes
+Medido numa massa de 2,5 GiB com 200 mil arquivos (1 GiB de logs, 1 GiB de vídeo e 200 mil documentos pequenos), na mesma máquina:
+
+| Fase | 0.0.47 | 0.0.48 |
+| :--- | ---: | ---: |
+| 1 GiB de logs | 71 s | 7 s |
+| 1 GiB de vídeo (não comprime) | 61 s | 8 s, já com a conferência |
+| 200 mil arquivos pequenos | 116 s | 7 a 11 s |
+| Conferência do arquivo gerado | 45 s | 5 s |
+| **Backup completo da massa** | **295 s** | **40 a 74 s** (nesta VM, o resto é espera de disco) |
+| Hashes do envio às nuvens | 41 MB/s, antes do envio | 161 MB/s, durante o envio |
+| 400 MiB para o Google Drive | 26,5 s | 17 s |
+| 400 MiB para o OneDrive | 48,8 s | 22 s |
+
+- **Compressão em paralelo:** cada bloco de 64 MiB do `.tar.gz` é comprimido em pedaços de 1 MiB por vários núcleos ao mesmo tempo. O arquivo continua sendo um `.tar.gz` comum, com os mesmos blocos: `tar -xzf`, `gzip -t`, `pigz`, os agentes antigos e as restaurações leem igual, e o tamanho final é praticamente o mesmo.
+- **O backup não toma a máquina:** a compressão e a conferência usam **metade dos núcleos (de 1 a 8)**, para não disputar a CPU com os serviços do servidor. `CORUJA_THREADS` (no ambiente ou no `coruja-agent.conf`) muda o número.
+- **Arquivos pequenos lidos à frente:** a varredura das pastas e a leitura dos arquivos de até 1 MiB correm à frente, vários ao mesmo tempo (no máximo 64 MiB em memória), em vez de um arquivo por vez esperando o disco. O tar continua sendo escrito na mesma ordem.
+- **Hashes em paralelo:** o SHA-256 do arquivo e o de cada bloco são calculados em goroutines à parte, sem segurar a gravação. Isso dobrou a velocidade com dados que não comprimem (vídeos, arquivos já compactados).
+- **Conferência em paralelo:** o arquivo gerado é relido bloco a bloco por vários núcleos, cada bloco conferido pelo SHA-256 gravado na geração e com todos os itens do tar lidos. Os blocos cobrem o arquivo inteiro, então isso equivale a conferir o SHA-256 do arquivo.
+- **Envio às nuvens sem releitura prévia:** os hashes que as nuvens conferem (MD5, SHA-1, QuickXor, o do Dropbox e o SHA-256) agora são calculados **durante o envio**, pedaço a pedaço, enquanto o pedaço sobe. Antes, o arquivo inteiro era relido só para isso antes do primeiro byte subir (num backup de 100 GB, uns 40 minutos). O QuickXor do OneDrive ficou 38 vezes mais rápido (mesmo resultado, conferido com os vetores do rclone).
+- **Pedaços maiores para as nuvens:** Google Drive de 8 para 64 MiB, OneDrive de 10 para 56,25 MiB e Dropbox de 8 para 64 MiB por requisição; medidos com contas reais. O tamanho vem do Server, então os agentes antigos também ganham.
+- **S3 com mais partes em voo:** até 128 MiB em partes sendo enviadas ao mesmo tempo (eram 64 MiB). Nos arquivos acima de 16 GB, que usam partes de 64 MiB, antes subia uma parte por vez, agora sobem duas. Não deu para medir o ganho aqui, porque o link deste servidor satura antes.
+- **Correções encontradas no caminho:**
+  - O backup em pasta podia travar para sempre, raramente: um worker que começasse depois do fim da varredura lia um canal nulo.
+  - Depois de uma falha de rede no envio às nuvens, a nova tentativa podia mandar bytes trocados, porque o cliente HTTP ainda lia o pedaço anterior do mesmo buffer. A conferência pegaria o erro, mas o envio falharia à toa.
+- **Memória:** o retrato do incremental e o catálogo ocupam ~1,2 KB por arquivo no pico (1 milhão de arquivos ≈ 1,2 GB). Reduzir isso exige mudar o formato do retrato e fica para uma próxima versão.
+
 ## [0.0.47] - Vários storages por job
 - **Cópias em outros storages:** além do storage principal, o job pode mandar o mesmo backup para até **3 outros storages** (outra nuvem, outro storage de rede, S3...), na etapa **Storage** do editor, em **Cópias em outros storages**. Cada cópia tem o storage, o acesso e o compartilhamento ou bucket (nos de rede e no S3), a pasta e a **retenção dela**. Depois do principal, o arquivo vai a cada cópia e é conferido lá como no principal (quickXor no OneDrive, MD5 no Google Drive, SHA-256 no S3...), e a retenção de cada uma roda só depois do envio conferido. Validado com Google Drive, OneDrive e Amazon S3 reais no mesmo job.
 - **Uma cópia que falha não derruba o backup:** a execução termina **com aviso**, o motivo aparece no log e no detalhe da execução (cada cópia com o caminho e como foi conferida, ou o erro), e o arquivo do agente **não é apagado** (mesmo com "não guardar no agente") enquanto o principal e todas as cópias não o tiverem conferido.

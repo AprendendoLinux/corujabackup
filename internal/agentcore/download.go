@@ -3,7 +3,6 @@ package agentcore
 import (
 	"archive/tar"
 	"archive/zip"
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"google.golang.org/grpc"
-
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
+	"github.com/klauspost/compress/gzip"
+	"google.golang.org/grpc"
 )
 
 // DownloadStream abre o fluxo de download com o Server (nil = sem conexão).

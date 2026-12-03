@@ -19,7 +19,7 @@ import (
 // uploadDropbox envia em partes por uma sessão de upload do Dropbox (start, append_v2, finish). Retoma pelo
 // "correct_offset" quando o Dropbox diz ter recebido outra quantidade. O token é de curta duração: se vencer, devolve
 // ErrSessionExpired para o agente pedir um novo.
-func uploadDropbox(ctx context.Context, s Session, f *os.File, res Result, total int64, opt Options) (Result, error) {
+func uploadDropbox(ctx context.Context, s Session, f *os.File, sh *streamHash, res Result, total int64, opt Options) (Result, error) {
 	chunk := s.ChunkSize
 	if chunk <= 0 {
 		chunk = 8 << 20
@@ -57,7 +57,9 @@ func uploadDropbox(ctx context.Context, s Session, f *os.File, res Result, total
 			arg = map[string]any{"cursor": map[string]any{"session_id": id, "offset": offset},
 				"commit": map[string]any{"path": s.Path, "mode": "overwrite", "autorename": false, "mute": true}}
 		}
+		sh.feed(data, offset)
 		body, correct, err := dbxPost(ctx, opt.client(), url, s.Token, arg, data)
+		sh.wait()
 		if err == nil {
 			attempt = 0
 			if id == "" {
@@ -72,6 +74,9 @@ func uploadDropbox(ctx context.Context, s Session, f *os.File, res Result, total
 			} else if !last {
 				offset += int64(len(data))
 			} else {
+				if res.Digest, err = sh.digest(ctx, total); err != nil {
+					return res, err
+				}
 				return finishDropbox(body, res, total)
 			}
 			if opt.Progress != nil {
@@ -79,6 +84,7 @@ func uploadDropbox(ctx context.Context, s Session, f *os.File, res Result, total
 			}
 			continue
 		}
+		buf = make([]byte, chunk)             // depois de uma falha, o cliente HTTP ainda pode estar lendo o pedaço
 		if correct >= 0 && correct <= total { // o Dropbox sabe até onde recebeu: continua dali
 			offset = correct
 			attempt++

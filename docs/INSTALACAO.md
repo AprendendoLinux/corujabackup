@@ -166,4 +166,5 @@ sudo systemctl restart coruja-agent
 | `CORUJA_BACKUP_ROOTS` | vazio (tudo) | Onde o backup local pode ser gravado quando escolhido no painel |
 | `CORUJA_HOST_WRITE` | `/host-rw` | Raiz gravável do servidor, como o agente a enxerga (fora de contêiner: `/`) |
 | `CORUJA_ALLOWED_CONTAINERS` | vazio (todos) | Contêineres de banco permitidos (padrões `*` e `?`) |
+| `CORUJA_THREADS` | metade dos núcleos (de 1 a 8) | Núcleos usados na compressão e na conferência dos backups (0.0.48); aumente numa máquina dedicada, diminua num servidor apertado |
 | `CORUJA_DOCKER_SOCKET` | `/var/run/docker.sock` | Caminho do socket do Docker |

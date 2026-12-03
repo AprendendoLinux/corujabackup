@@ -2,7 +2,6 @@ package dbdump
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -11,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/klauspost/compress/gzip"
 )
 
 // wrapper escolhe a ferramenta de cliente disponível ("a|b" = tenta a, depois b) e troca os marcadores @@USER@@ e

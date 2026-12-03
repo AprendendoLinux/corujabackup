@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
+	"github.com/AprendendoLinux/corujabackup/internal/federation"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 	"github.com/AprendendoLinux/corujabackup/internal/version"
 )
@@ -96,10 +97,36 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.Store.UserByUsername(r.Context(), name)
-	// sem usuário local com esse login (ou é um usuário do AD): com o AD ligado, quem confere é o AD
+	// usuário que já entrou por um provedor OIDC no modo senha: quem confere é esse provedor
+	if err == nil && u.Source == "oidc" {
+		provs := s.fedPasswordProviders(r.Context())
+		for _, p := range provs {
+			if p.ID == u.FedProviderID {
+				s.fedPasswordLogin(w, r, []federation.Provider{p}, in.Username, in.Password, name)
+				return
+			}
+		}
+		// o provedor dele foi removido ou está no modo botão: os outros conferem (e explicam se o login colidir)
+		if provs = fedForLogin(provs, in.Username); len(provs) > 0 {
+			s.fedPasswordLogin(w, r, provs, in.Username, in.Password, name)
+			return
+		}
+	}
+	// sem usuário local com esse login (ou é um usuário do AD): com o AD ligado, quem confere é o AD; depois (ou sem
+	// AD), os provedores OIDC no modo senha
 	if err != nil || u.Source == "ad" {
+		var fed func()
+		if err != nil {
+			if provs := fedForLogin(s.fedPasswordProviders(r.Context()), in.Username); len(provs) > 0 {
+				fed = func() { s.fedPasswordLogin(w, r, provs, in.Username, in.Password, name) }
+			}
+		}
 		if cfg, ok, cerr := s.adConfig(r.Context()); cerr == nil && ok && cfg.Enabled {
-			s.adLogin(w, r, cfg, in.Username, in.Password, name)
+			s.adLogin(w, r, cfg, in.Username, in.Password, name, fed)
+			return
+		}
+		if fed != nil {
+			fed()
 			return
 		}
 	}

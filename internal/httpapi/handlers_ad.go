@@ -367,7 +367,8 @@ func (s *Server) checkADUser(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 // ------------------------------------------------------------------ login
 
 // adLogin autentica pelo AD e cria/atualiza o usuário no Coruja com o perfil das permissões.
-func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.Config, login, password, key string) {
+// next (opcional) é chamado quando o AD não conhece o usuário: os provedores OIDC no modo senha tentam em seguida.
+func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.Config, login, password, key string, next func()) {
 	ip := s.clientIP(r)
 	failed := func(detail, msg string, code int) {
 		s.LoginLimiter.Fail("ip:" + ip)
@@ -379,6 +380,8 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 	if err != nil {
 		var de *directory.Error
 		switch {
+		case errors.Is(err, directory.ErrNoUser) && next != nil:
+			next()
 		case errors.Is(err, directory.ErrNoUser):
 			failed("usuário não encontrado", loginFailMsg, 401)
 		case errors.As(err, &de) && de.Step == "bind":

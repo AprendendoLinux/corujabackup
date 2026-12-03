@@ -186,6 +186,12 @@ const skew = 2 * time.Minute
 // Verify confere o ID token: assinatura (chave do provedor), emissor, público (o client ID), validade e nonce.
 // Devolve as declarações.
 func (c *Client) Verify(ctx context.Context, e *Endpoints, p Provider, token, nonce string) (map[string]any, error) {
+	return c.verify(ctx, e, p, token, nonce, true)
+}
+
+// verify é o Verify com o nonce opcional: o login com senha (sem navegador) não tem nonce; o token vem direto do
+// endpoint de token, pela conexão TLS que o próprio Coruja abriu.
+func (c *Client) verify(ctx context.Context, e *Endpoints, p Provider, token, nonce string, checkNonce bool) (map[string]any, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, stepErr("token", "o ID token não é um JWT válido")
@@ -261,7 +267,7 @@ func (c *Client) Verify(ctx context.Context, e *Endpoints, p Provider, token, no
 	if iat, ok := claims["iat"].(float64); ok && now.Add(skew).Before(time.Unix(int64(iat), 0)) {
 		return nil, stepErr("token", "o ID token foi emitido no futuro (confira o relógio do servidor)")
 	}
-	if n := str(claims["nonce"]); subtle.ConstantTimeCompare([]byte(n), []byte(nonce)) != 1 || nonce == "" {
+	if n := str(claims["nonce"]); checkNonce && (subtle.ConstantTimeCompare([]byte(n), []byte(nonce)) != 1 || nonce == "") {
 		return nil, stepErr("token", "o nonce do ID token não confere (tentativa repetida ou login de outra janela)")
 	}
 	if str(claims["sub"]) == "" {

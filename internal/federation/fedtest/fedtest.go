@@ -35,6 +35,12 @@ type IdP struct {
 	ClientID string
 	Secret   string
 	Basic    bool // exige client_secret_basic
+	// login com senha (grant_type=password): Users = login → senha; NoPassword = cliente sem o fluxo liberado;
+	// MFA = exige MFA (como o Entra ID); LastLogin = o último login recebido
+	Users      map[string]string
+	NoPassword bool
+	MFA        bool
+	LastLogin  string
 
 	codes map[string]code
 }
@@ -83,6 +89,31 @@ func New(t testing.TB) *IdP {
 		if id != f.ClientID || sec != f.Secret || (f.Basic && !isBasic) {
 			w.WriteHeader(401)
 			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client", "error_description": "Invalid client credentials"})
+			return
+		}
+		if r.Form.Get("grant_type") == "password" {
+			u := strings.ToLower(r.Form.Get("username")) // AD FS, Entra e Keycloak não diferenciam maiúsculas
+			f.LastLogin = u
+			switch {
+			case f.NoPassword:
+				w.WriteHeader(400)
+				json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized_client", "error_description": "Client not allowed for direct access grants"})
+			case f.Users[u] == "" || f.Users[u] != r.Form.Get("password"):
+				w.WriteHeader(400)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "Invalid user credentials"})
+			case f.MFA:
+				w.WriteHeader(400)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": "AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication"})
+			case !strings.Contains(r.Form.Get("scope"), "openid"):
+				json.NewEncoder(w).Encode(map[string]string{"access_token": "acesso", "token_type": "Bearer"})
+			default:
+				c := map[string]any{"iss": iss, "aud": f.ClientID, "sub": "u-" + u, "exp": time.Now().Add(5 * time.Minute).Unix(), "iat": time.Now().Unix(),
+					"preferred_username": u, "given_name": "Maria", "family_name": "Silva"}
+				for k, v := range f.Claims {
+					c[k] = v
+				}
+				json.NewEncoder(w).Encode(map[string]string{"id_token": f.sign(c), "access_token": "acesso", "token_type": "Bearer"})
+			}
 			return
 		}
 		ci, ok := f.codes[r.Form.Get("code")]

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,8 @@ type fedView struct {
 	UsernameClaim string   `json:"username_claim"`
 	GroupsClaim   string   `json:"groups_claim"`
 	Domains       []string `json:"domains"`
+	Login         string   `json:"login"`
+	LoginDomain   string   `json:"login_domain"`
 	Mappings      int      `json:"mappings"`
 	Users         int      `json:"users"`
 }
@@ -115,7 +118,8 @@ func viewOf(p federation.Provider) fedView {
 		d = []string{}
 	}
 	return fedView{ID: p.ID, Name: p.Name, Kind: p.Kind, Enabled: p.Enabled, Issuer: p.Issuer, ClientID: p.ClientID, HasSecret: p.ClientSecret != "",
-		Scopes: strings.Join(p.Scopes, " "), UsernameClaim: p.UsernameClaim, GroupsClaim: p.GroupsClaim, Domains: d}
+		Scopes: strings.Join(p.Scopes, " "), UsernameClaim: p.UsernameClaim, GroupsClaim: p.GroupsClaim, Domains: d,
+		Login: map[bool]string{true: federation.LoginPassword, false: federation.LoginRedirect}[p.PasswordMode()], LoginDomain: p.LoginDomain}
 }
 
 func (s *Server) getFed(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
@@ -164,12 +168,15 @@ type fedInput struct {
 	UsernameClaim string   `json:"username_claim"`
 	GroupsClaim   string   `json:"groups_claim"`
 	Domains       []string `json:"domains"`
+	Login         string   `json:"login"`
+	LoginDomain   string   `json:"login_domain"`
 }
 
 // fedFromInput monta e confere a configuração. Segredo vazio = mantém o gravado (a não ser com clear_secret).
 func (s *Server) fedFromInput(ctx context.Context, in fedInput) (federation.Provider, *federation.Provider, error) {
 	p := federation.Provider{ID: in.ID, Name: in.Name, Kind: in.Kind, Enabled: in.Enabled, Issuer: in.Issuer, ClientID: in.ClientID,
-		ClientSecret: strings.TrimSpace(in.ClientSecret), Scopes: []string{in.Scopes}, UsernameClaim: in.UsernameClaim, GroupsClaim: in.GroupsClaim, Domains: in.Domains}
+		ClientSecret: strings.TrimSpace(in.ClientSecret), Scopes: []string{in.Scopes}, UsernameClaim: in.UsernameClaim, GroupsClaim: in.GroupsClaim, Domains: in.Domains,
+		Login: in.Login, LoginDomain: in.LoginDomain}
 	var saved *federation.Provider
 	if in.ID != 0 {
 		sp, _, err := s.fedProvider(ctx, in.ID)
@@ -209,7 +216,7 @@ func (s *Server) saveFed(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if p.Enabled && s.fedBase(r.Context()) == "" {
+	if p.Enabled && !p.PasswordMode() && s.fedBase(r.Context()) == "" {
 		writeErr(w, 409, "informe antes o endereço público do sistema (Administração › Sistema): dele sai o endereço de retorno que você cadastra no provedor")
 		return
 	}
@@ -236,7 +243,7 @@ func (s *Server) saveFed(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		action = "fed.provider_updated"
 		s.fedc().Forget(saved.Issuer)
 		// trocou de provedor/cliente ou desligou: quem entrou por ele sai
-		if saved.Issuer != p.Issuer || saved.ClientID != p.ClientID || (saved.Enabled && !p.Enabled) || saved.UsernameClaim != p.UsernameClaim {
+		if saved.Issuer != p.Issuer || saved.ClientID != p.ClientID || (saved.Enabled && !p.Enabled) || saved.UsernameClaim != p.UsernameClaim || saved.LoginDomain != p.LoginDomain {
 			s.fedChanged(r.Context(), id, cu)
 		}
 	}
@@ -283,7 +290,7 @@ func (s *Server) testFed(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	defer cancel()
 	base := s.fedBase(r.Context())
 	steps, ok := s.fedc().Test(ctx, p, base+fedCallbackPath)
-	if base == "" {
+	if base == "" && !p.PasswordMode() {
 		steps = append(steps, federation.TestStep{Name: "Endereço de retorno", OK: false, Detail: "falta o endereço público do sistema (Administração › Sistema)"})
 		ok = false
 	}
@@ -473,20 +480,180 @@ func fedDomainOK(p federation.Provider, id *federation.Identity) bool {
 
 // ------------------------------------------------------------------ tela de login
 
-// loginProviders lista os botões da tela de login (só provedores ligados, com o endereço público configurado).
+// loginProviders lista os botões da tela de login: só os provedores ligados no modo "botão" (com o endereço público
+// configurado). Os do modo senha não aparecem: a pessoa digita usuário e senha no formulário de sempre.
 func (s *Server) loginProviders(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	if s.fedBase(r.Context()) != "" {
-		rows, err := s.Store.ListFedProviders(r.Context())
-		if err == nil {
-			for _, p := range rows {
-				if p.Enabled {
-					out = append(out, map[string]any{"id": p.ID, "name": p.Name, "kind": p.Kind})
-				}
+		for _, p := range s.fedEnabled(r.Context()) {
+			if !p.PasswordMode() {
+				out = append(out, map[string]any{"id": p.ID, "name": p.Name, "kind": p.Kind})
 			}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"providers": out})
+}
+
+// fedEnabled lê os provedores ligados (com o segredo aberto, só em memória), na ordem em que foram criados.
+func (s *Server) fedEnabled(ctx context.Context) []federation.Provider {
+	rows, err := s.Store.ListFedProviders(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []federation.Provider
+	for _, row := range rows {
+		if !row.Enabled {
+			continue
+		}
+		if p, ok, err := s.fedProvider(ctx, row.ID); err == nil && ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fedPasswordProviders são os provedores ligados que conferem a senha digitada na tela de login.
+func (s *Server) fedPasswordProviders(ctx context.Context) []federation.Provider {
+	var out []federation.Provider
+	for _, p := range s.fedEnabled(ctx) {
+		if p.PasswordMode() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fedForLogin filtra os provedores que podem receber este login: quem digita usuario@dominio só vai aos provedores
+// daquele domínio (domínio do login ou domínios permitidos), para a senha de uma empresa não ser mandada ao provedor de
+// outra. Provedor sem domínio configurado recebe qualquer login; login sem domínio vai a todos.
+func fedForLogin(provs []federation.Provider, login string) []federation.Provider {
+	login = strings.ToLower(strings.TrimSpace(login))
+	at := strings.LastIndex(login, "@")
+	if at < 0 {
+		return provs
+	}
+	d := login[at+1:]
+	var out []federation.Provider
+	for _, p := range provs {
+		doms := p.Domains
+		if p.LoginDomain != "" {
+			doms = append([]string{p.LoginDomain}, doms...)
+		}
+		if len(doms) == 0 || slices.Contains(doms, d) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fedPasswordLogin confere usuário e senha nos provedores (na ordem; o primeiro que aceitar vale) e conclui o login
+// como no botão: domínio, permissões, usuário, 2FA do Coruja e sessão. Responde em JSON (é o POST /api/login).
+func (s *Server) fedPasswordLogin(w http.ResponseWriter, r *http.Request, provs []federation.Provider, login, password, key string) {
+	ip := s.clientIP(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var down, mfa []string
+	var cfgErr string
+	for _, p := range provs {
+		id, err := s.fedc().PasswordLogin(ctx, p, login, password)
+		if err == nil {
+			u, code, msg := s.fedAdmit(r, p, id)
+			if u == nil {
+				if code == 401 {
+					s.LoginLimiter.Fail("ip:" + ip)
+					s.LoginLimiter.Fail("u:" + key)
+				}
+				writeErr(w, code, msg)
+				return
+			}
+			if u.TOTPEnabled {
+				s.begin2FA(w, r, u)
+				return
+			}
+			s.Store.Audit(r.Context(), u.ID, u.Username, "login", "OIDC "+p.Name+" (senha)", ip)
+			s.LoginLimiter.Reset("u:" + u.Username)
+			_ = s.Store.TouchLogin(r.Context(), u.ID)
+			if err := s.startSession(r.Context(), w, r, u.ID, false); err != nil {
+				writeErr(w, 500, "erro interno")
+				return
+			}
+			writeJSON(w, 200, map[string]bool{"ok": true, "needs_2fa": false})
+			return
+		}
+		var fe *federation.Error
+		switch {
+		case errors.Is(err, federation.ErrBadCredentials):
+		case errors.Is(err, federation.ErrMFARequired):
+			mfa = append(mfa, p.Name)
+		case errors.As(err, &fe) && fe.Step == "senha": // conta bloqueada, desativada, senha vencida: o motivo ajuda
+			s.LoginLimiter.Fail("ip:" + ip)
+			s.LoginLimiter.Fail("u:" + key)
+			s.Store.Audit(r.Context(), 0, key, "login.failed", "OIDC "+p.Name+": "+fe.Msg, ip)
+			writeErr(w, 401, "Login recusado por "+p.Name+": "+fe.Msg)
+			return
+		case errors.As(err, &fe) && fe.Step == "config":
+			cfgErr = p.Name + ": " + fe.Msg
+			s.Store.Audit(r.Context(), 0, key, "login.failed", "OIDC "+p.Name+" (configuração): "+fe.Msg, ip)
+		default:
+			down = append(down, p.Name)
+			s.Store.Audit(r.Context(), 0, key, "login.failed", "OIDC "+p.Name+" indisponível: "+err.Error(), ip)
+		}
+	}
+	switch {
+	case len(mfa) > 0:
+		s.Store.Audit(r.Context(), 0, key, "login.failed", "OIDC "+strings.Join(mfa, ", ")+": a conta exige MFA", ip)
+		writeErr(w, 401, "sua conta exige a verificação em duas etapas de "+mfa[0]+", que não dá para fazer por esta tela; peça a um administrador para mudar o login deste provedor para \"pelo site do provedor\"")
+	case len(down) > 0:
+		writeErr(w, 503, "não foi possível falar com "+strings.Join(down, ", ")+" agora; tente de novo ou entre com um usuário local")
+	case cfgErr != "":
+		writeErr(w, 503, "o login corporativo está com a configuração incompleta ("+cfgErr+"); avise um administrador")
+	default:
+		s.LoginLimiter.Fail("ip:" + ip)
+		s.LoginLimiter.Fail("u:" + key)
+		s.Store.Audit(r.Context(), 0, key, "login.failed", "OIDC: usuário ou senha recusados", ip)
+		writeErr(w, 401, loginFailMsg)
+	}
+}
+
+// testFedPassword é o "Testar login" do modo senha: confere usuário e senha no provedor gravado e mostra o que ele
+// mandou (grupos inclusive), sem abrir sessão.
+func (s *Server) testFedPassword(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	pid, ok := pathID(r)
+	if !ok {
+		writeErr(w, 400, "id inválido")
+		return
+	}
+	var in struct{ Username, Password string }
+	if !decode(w, r, &in) {
+		return
+	}
+	if !s.LoginLimiter.Allow("u:fedtest:" + strconv.FormatInt(cu.User.ID, 10)) {
+		writeErr(w, 429, "muitas tentativas; aguarde alguns minutos")
+		return
+	}
+	p, ok, err := s.fedProvider(r.Context(), pid)
+	if err != nil || !ok {
+		writeErr(w, 404, "provedor não encontrado")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	id, err := s.fedc().PasswordLogin(ctx, p, in.Username, in.Password)
+	if err != nil {
+		s.LoginLimiter.Fail("u:fedtest:" + strconv.FormatInt(cu.User.ID, 10))
+		msg := federationMsg(err)
+		switch {
+		case errors.Is(err, federation.ErrBadCredentials):
+			msg = p.Name + " recusou o usuário ou a senha (login enviado: " + federation.LoginName(p, in.Username) + ")"
+		case errors.Is(err, federation.ErrMFARequired):
+			msg = "a conta exige a verificação em duas etapas do provedor: use o modo \"pelo site do provedor\" (botão) ou libere o login com senha para este aplicativo"
+		}
+		writeJSON(w, 200, map[string]any{"ok": false, "error": msg, "provider_id": p.ID})
+		return
+	}
+	data := s.fedTestData(r.Context(), p, id)
+	data["provider_id"] = p.ID
+	writeJSON(w, 200, data)
 }
 
 func randState() string {
@@ -707,25 +874,23 @@ func (s *Server) fedTestResult(w http.ResponseWriter, r *http.Request, cu *ctxUs
 	writeJSON(w, 200, res.data)
 }
 
-// fedLogin conclui o login: confere domínio e permissões, cria/atualiza o usuário e abre a sessão (ou pede o 2FA).
-func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.Provider, id *federation.Identity) {
+// fedAdmit confere domínio e permissões de quem o provedor confirmou e cria/atualiza o usuário. Sem usuário: devolve
+// o código HTTP e a mensagem para a pessoa (já auditado).
+func (s *Server) fedAdmit(r *http.Request, p federation.Provider, id *federation.Identity) (*store.User, int, string) {
 	who := firstNonEmpty(id.Username, id.Email, id.Subject)
 	ip := s.clientIP(r)
 	if !fedDomainOK(p, id) {
 		s.Store.Audit(r.Context(), 0, who, "login.denied", "OIDC "+p.Name+": e-mail fora dos domínios permitidos", ip)
-		s.fedFail(w, r, "sua conta ("+firstNonEmpty(id.Email, who)+") não é de um domínio liberado para entrar no Coruja")
-		return
+		return nil, 403, "sua conta (" + firstNonEmpty(id.Email, who) + ") não é de um domínio liberado para entrar no Coruja"
 	}
 	ms, err := s.Store.ListFedMappings(r.Context(), p.ID)
 	if err != nil {
-		s.fedFail(w, r, "erro interno; tente de novo")
-		return
+		return nil, 500, "erro interno; tente de novo"
 	}
 	role, _ := fedRole(ms, id)
 	if role == "" {
 		s.Store.Audit(r.Context(), 0, who, "login.denied", "OIDC "+p.Name+": sem permissão no Coruja", ip)
-		s.fedFail(w, r, "sua conta ("+who+") não tem acesso ao Coruja Backup; peça a um administrador")
-		return
+		return nil, 403, "sua conta (" + who + ") não tem acesso ao Coruja Backup; peça a um administrador"
 	}
 	username := strings.ToLower(clip(id.Username, 64))
 	if username == "" {
@@ -744,16 +909,23 @@ func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.P
 	u, err := s.Store.UpsertFedUser(r.Context(), p.ID, clip(id.Subject, 255), username, clip(first, 60), clip(last, 60), mail, role)
 	if errors.Is(err, store.ErrDuplicate) {
 		s.Store.Audit(r.Context(), 0, username, "login.denied", "OIDC "+p.Name+": o login já é de outro usuário do Coruja", ip)
-		s.fedFail(w, r, "já existe outro usuário \""+username+"\" no Coruja (local, do AD ou de outro provedor); peça a um administrador")
-		return
+		return nil, 409, "já existe outro usuário \"" + username + "\" no Coruja (local, do AD ou de outro provedor); peça a um administrador"
 	}
 	if err != nil {
-		s.fedFail(w, r, "erro interno; tente de novo")
-		return
+		return nil, 500, "erro interno; tente de novo"
 	}
 	if u.Disabled {
 		s.Store.Audit(r.Context(), u.ID, u.Username, "login.failed", "OIDC "+p.Name+": usuário desativado no Coruja", ip)
-		s.fedFail(w, r, "seu usuário está desativado no Coruja Backup; fale com um administrador")
+		return nil, 401, "seu usuário está desativado no Coruja Backup; fale com um administrador"
+	}
+	return u, 200, ""
+}
+
+// fedLogin conclui o login pelo botão (volta do site do provedor): abre a sessão (ou pede o 2FA) e redireciona.
+func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.Provider, id *federation.Identity) {
+	u, _, msg := s.fedAdmit(r, p, id)
+	if u == nil {
+		s.fedFail(w, r, msg)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -775,7 +947,7 @@ func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.P
 	}
 	s.LoginLimiter.Reset("u:" + u.Username)
 	_ = s.Store.TouchLogin(r.Context(), u.ID)
-	s.Store.Audit(r.Context(), u.ID, u.Username, "login", "OIDC "+p.Name, ip)
+	s.Store.Audit(r.Context(), u.ID, u.Username, "login", "OIDC "+p.Name, s.clientIP(r))
 	if err := s.startSession(r.Context(), w, r, u.ID, false); err != nil {
 		s.fedFail(w, r, "erro interno; tente de novo")
 		return

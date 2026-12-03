@@ -2,7 +2,9 @@
 // provedor OIDC): descoberta, fluxo de código de autorização com PKCE, troca do código e conferência do ID token
 // (assinatura pelas chaves públicas do provedor, emissor, público, validade e nonce). Só biblioteca padrão.
 //
-// A pessoa digita a senha no site do provedor, nunca no Coruja: o Coruja só recebe quem ela é e a quais grupos pertence.
+// Dois jeitos de entrar: pela própria tela de login do Coruja (o usuário e a senha digitados vão ao endpoint de token do
+// provedor, o "password grant", e o provedor confere) ou pelo site do provedor (botão; permite MFA do provedor e é o
+// único jeito com o Google).
 package federation
 
 import (
@@ -44,7 +46,20 @@ type Provider struct {
 	GroupsClaim   string   `json:"groups_claim"`
 	// Domains limita quem pode entrar aos e-mails desses domínios (vazio = qualquer um com permissão).
 	Domains []string `json:"domains"`
+	// Login: "password" = a tela de login do Coruja manda usuário e senha ao provedor; "redirect" = botão que leva ao
+	// site do provedor. Vazio (configurações antigas) = "password", menos no Google (só "redirect").
+	Login string `json:"login,omitempty"`
+	// LoginDomain completa o login digitado sem domínio (henrique → henrique@empresa.com.br), como o AD FS espera.
+	LoginDomain string `json:"login_domain,omitempty"`
 }
+
+const (
+	LoginPassword = "password"
+	LoginRedirect = "redirect"
+)
+
+// PasswordMode diz se o provedor confere usuário e senha digitados na tela de login do Coruja.
+func (p Provider) PasswordMode() bool { return p.Kind != KindGoogle && p.Login != LoginRedirect }
 
 // Endpoints vêm da descoberta (/.well-known/openid-configuration).
 type Endpoints struct {
@@ -133,6 +148,18 @@ func Normalize(p Provider) (Provider, error) {
 		}
 	}
 	p.Domains = doms
+	switch {
+	case p.Kind == KindGoogle:
+		p.Login = LoginRedirect // o Google não aceita senha fora do site dele
+	case p.Login == "" || p.Login == LoginPassword:
+		p.Login = LoginPassword
+	case p.Login != LoginRedirect:
+		return p, errors.New("modo de login inválido")
+	}
+	p.LoginDomain = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.LoginDomain), "@"))
+	if p.LoginDomain != "" && (!strings.Contains(p.LoginDomain, ".") || strings.ContainsAny(p.LoginDomain, " @/\\")) {
+		return p, fmt.Errorf("domínio do login inválido: %q (ex.: empresa.com.br)", p.LoginDomain)
+	}
 	return p, nil
 }
 
@@ -383,10 +410,15 @@ func (c *Client) Exchange(ctx context.Context, p Provider, redirect, code string
 	if t.Error != "" {
 		return nil, stepErr("token", "%s", clientErrMsg(t))
 	}
+	return c.finish(ctx, e, p, t, status, f.Nonce)
+}
+
+// finish confere o ID token devolvido e completa as declarações pelo userinfo.
+func (c *Client) finish(ctx context.Context, e *Endpoints, p Provider, t *tokenResp, status int, nonce string) (*Identity, error) {
 	if status != 200 || t.IDToken == "" {
 		return nil, stepErr("token", "o provedor não devolveu o ID token (HTTP %d; o escopo \"openid\" está liberado para o cliente?)", status)
 	}
-	claims, err := c.Verify(ctx, e, p, t.IDToken, f.Nonce)
+	claims, err := c.verify(ctx, e, p, t.IDToken, nonce, nonce != "")
 	if err != nil {
 		return nil, err
 	}
@@ -402,6 +434,96 @@ func (c *Client) Exchange(ctx context.Context, p Provider, redirect, code string
 		}
 	}
 	return identity(p, claims), nil
+}
+
+// Erros do login com senha que não são de configuração.
+var (
+	ErrBadCredentials = errors.New("usuário ou senha inválidos")
+	ErrMFARequired    = errors.New("a conta exige a verificação em duas etapas do provedor")
+)
+
+// LoginName completa o login digitado com o domínio configurado (AD FS e Entra ID esperam o UPN).
+func LoginName(p Provider, login string) string {
+	login = strings.TrimSpace(login)
+	if p.LoginDomain != "" && login != "" && !strings.ContainsAny(login, "@\\") {
+		return login + "@" + p.LoginDomain
+	}
+	return login
+}
+
+// PasswordLogin confere usuário e senha no provedor (grant_type=password) e devolve quem entrou, pelo ID token.
+// ErrBadCredentials: o provedor recusou a senha (ou não conhece o usuário). ErrMFARequired: a conta precisa do MFA do
+// provedor (só pelo botão). *Error: configuração ou provedor fora do ar.
+func (c *Client) PasswordLogin(ctx context.Context, p Provider, login, password string) (*Identity, error) {
+	if login == "" || password == "" {
+		return nil, ErrBadCredentials
+	}
+	e, err := c.Discover(ctx, p.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	t, status, err := c.postToken(ctx, e, p, url.Values{"grant_type": {"password"}, "username": {LoginName(p, login)}, "password": {password},
+		"scope": {strings.Join(p.Scopes, " ")}})
+	if err != nil {
+		return nil, err
+	}
+	if t.Error != "" {
+		return nil, passwordErr(t)
+	}
+	return c.finish(ctx, e, p, t, status, "")
+}
+
+// passwordErr separa senha errada / MFA / provedor sem o login por senha liberado.
+func passwordErr(t *tokenResp) error {
+	d := t.Desc
+	switch t.Error {
+	case "invalid_grant":
+		// Entra ID: AADSTS50076/50079 (MFA), 50158 (acesso condicional), 50072 (cadastrar MFA)
+		for _, code := range []string{"AADSTS50076", "AADSTS50079", "AADSTS50158", "AADSTS50072", "AADSTS50074"} {
+			if strings.Contains(d, code) {
+				return ErrMFARequired
+			}
+		}
+		for _, code := range []string{"AADSTS50055", "AADSTS50173"} { // senha vencida
+			if strings.Contains(d, code) {
+				return stepErr("senha", "a senha da conta expirou; troque-a no portal da empresa e tente de novo")
+			}
+		}
+		if strings.Contains(d, "AADSTS50053") || strings.Contains(strings.ToLower(d), "locked") {
+			return stepErr("senha", "a conta está bloqueada no provedor (tentativas demais); aguarde ou fale com o suporte")
+		}
+		if strings.Contains(d, "AADSTS50057") || strings.Contains(strings.ToLower(d), "disabled") {
+			return stepErr("senha", "a conta está desativada no provedor")
+		}
+		if strings.Contains(d, "AADSTS7000218") || strings.Contains(d, "AADSTS700016") {
+			return stepErr("config", "%s", clientErrMsg(t))
+		}
+		if strings.Contains(strings.ToLower(d), "account is not fully set up") || strings.Contains(strings.ToLower(d), "required action") {
+			return stepErr("senha", "a conta tem uma pendência no provedor (trocar a senha, confirmar o e-mail…); entre uma vez no portal da empresa")
+		}
+		return ErrBadCredentials
+	case "unauthorized_client", "unsupported_grant_type", "invalid_scope":
+		if l := strings.ToLower(d); strings.Contains(l, "invalid client") || strings.Contains(l, "client credentials") { // Keycloak: segredo errado
+			return stepErr("config", "%s", clientErrMsg(&tokenResp{Error: "invalid_client", Desc: d}))
+		}
+		return stepErr("config", "o provedor não liberou o login com senha para este cliente (%s); veja a ajuda da tela de configuração%s", t.Error, paren(clip1(d)))
+	case "invalid_client":
+		return stepErr("config", "%s", clientErrMsg(t))
+	case "interaction_required":
+		return ErrMFARequired
+	}
+	return stepErr("config", "%s", t.Error+paren(clip1(d)))
+}
+
+func clip1(d string) string {
+	d = strings.TrimSpace(d)
+	if i := strings.IndexAny(d, "\r\n"); i > 0 {
+		d = d[:i]
+	}
+	if len(d) > 300 {
+		d = d[:300] + "…"
+	}
+	return d
 }
 
 func (c *Client) userInfo(ctx context.Context, u, access string) (map[string]any, error) {

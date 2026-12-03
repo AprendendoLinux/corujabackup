@@ -8,7 +8,8 @@ import { confirmar } from '../Dialogs'
 
 type Role = 'admin' | 'operator' | 'viewer'
 type Kind = 'adfs' | 'entra' | 'google' | 'keycloak' | 'generic'
-export type FedProvider = { id: number; name: string; kind: Kind; enabled: boolean; issuer: string; client_id: string; has_secret: boolean; scopes: string; username_claim: string; groups_claim: string; domains: string[]; mappings: number; users: number }
+type Mode = 'password' | 'redirect'
+export type FedProvider = { id: number; name: string; kind: Kind; enabled: boolean; issuer: string; client_id: string; has_secret: boolean; scopes: string; username_claim: string; groups_claim: string; domains: string[]; login: Mode; login_domain: string; mappings: number; users: number }
 type FedInfo = { base_url: string; callback: string; providers: FedProvider[] }
 type Step = { name: string; ok: boolean; detail?: string }
 type Mapping = { id: number; kind: 'group' | 'user' | 'domain'; value: string; role: Role }
@@ -22,7 +23,7 @@ const MAP_KIND: Record<Mapping['kind'], string> = { group: 'Grupo', user: 'Usuá
 
 // Form é o que a tela edita: os campos de ajuda (servidor, locatário, realm) montam o emissor.
 type Form = {
-  id: number; name: string; kind: Kind; enabled: boolean; client_id: string; client_secret: string; scopes: string; username_claim: string; groups_claim: string; domains: string
+  id: number; name: string; kind: Kind; enabled: boolean; client_id: string; client_secret: string; scopes: string; username_claim: string; groups_claim: string; domains: string; login: Mode; login_domain: string
   host: string; tenant: string; realm: string; issuer: string; manual: boolean
 }
 
@@ -51,7 +52,7 @@ function issuerOf(f: Form): string {
 
 // formOf volta da configuração gravada para os campos de ajuda (se o emissor tiver o formato do modelo).
 function formOf(p: FedProvider): Form {
-  const f: Form = { id: p.id, name: p.name, kind: p.kind, enabled: p.enabled, client_id: p.client_id, client_secret: '', scopes: p.scopes, username_claim: p.username_claim, groups_claim: p.groups_claim, domains: p.domains.join(', '), host: '', tenant: '', realm: '', issuer: p.issuer, manual: false }
+  const f: Form = { id: p.id, name: p.name, kind: p.kind, enabled: p.enabled, client_id: p.client_id, client_secret: '', scopes: p.scopes, username_claim: p.username_claim, groups_claim: p.groups_claim, domains: p.domains.join(', '), login: p.login, login_domain: p.login_domain, host: '', tenant: '', realm: '', issuer: p.issuer, manual: false }
   let m: RegExpMatchArray | null
   if (p.kind === 'adfs' && (m = p.issuer.match(/^https:\/\/([^/]+)\/adfs$/i))) f.host = m[1]
   else if (p.kind === 'entra' && (m = p.issuer.match(/^https:\/\/login\.microsoftonline\.com\/([^/]+)\/v2\.0$/))) f.tenant = m[1]
@@ -62,13 +63,13 @@ function formOf(p: FedProvider): Form {
 }
 
 function newForm(kind: Kind): Form {
-  return { id: 0, name: '', kind, enabled: true, client_id: '', client_secret: '', scopes: '', username_claim: '', groups_claim: '', domains: '', host: '', tenant: '', realm: '', issuer: '', manual: kind === 'generic', ...TEMPLATE[kind] } as Form
+  return { id: 0, name: '', kind, enabled: true, client_id: '', client_secret: '', scopes: '', username_claim: '', groups_claim: '', domains: '', login: kind === 'google' ? 'redirect' : 'password', login_domain: '', host: '', tenant: '', realm: '', issuer: '', manual: kind === 'generic', ...TEMPLATE[kind] } as Form
 }
 
 function bodyOf(f: Form) {
   return {
     id: f.id, name: f.name, kind: f.kind, enabled: f.enabled, issuer: issuerOf(f), client_id: f.client_id, client_secret: f.client_secret,
-    scopes: f.scopes, username_claim: f.username_claim, groups_claim: f.groups_claim, domains: f.domains.split(/[,;\s]+/).filter(Boolean),
+    scopes: f.scopes, username_claim: f.username_claim, groups_claim: f.groups_claim, domains: f.domains.split(/[,;\s]+/).filter(Boolean), login: f.login, login_domain: f.login_domain,
   }
 }
 
@@ -81,7 +82,7 @@ function Steps({ steps, ok }: { steps: Step[]; ok: boolean }) {
           <span className="min-w-0"><b>{s.name}</b>{s.detail && <span className={`block break-words ${s.ok ? 'text-muted' : 'text-danger'}`}>{s.detail}</span>}</span>
         </li>
       ))}
-      {ok && <li className="pt-1 font-medium text-ok">Configuração aprovada. Use <b>Testar login</b> para ver os grupos que chegam.</li>}
+      {ok && <li className="pt-1 font-medium text-ok">Configuração aprovada. Depois de salvar, use <b>Testar login</b> para ver os grupos que chegam.</li>}
     </ol>
   )
 }
@@ -110,17 +111,17 @@ export default function Federation() {
         <div className="space-y-3">
           <div>
             <h2 className="font-semibold">Login corporativo (OAuth / OpenID Connect)</h2>
-            <p className="max-w-3xl text-sm text-muted">As pessoas entram pelo serviço de login da empresa (AD FS, Microsoft Entra ID, Keycloak…) ou pelo Google. A senha é digitada no site do provedor, nunca aqui: o Coruja só recebe quem a pessoa é e a quais grupos pertence. Cada provedor ligado ganha um botão na tela de login, e o perfil vem das permissões, como no AD. Os usuários locais continuam entrando normalmente.</p>
+            <p className="max-w-3xl text-sm text-muted">As pessoas entram com a conta da empresa (AD FS, Microsoft Entra ID, Keycloak…) ou do Google. No modo <b>usuário e senha</b>, a pessoa digita o login e a senha na própria tela do Coruja, que os manda ao provedor para conferir (nada fica gravado). No modo <b>botão</b>, ela entra pelo site do provedor (é o jeito do Google e de quem usa o MFA do provedor). O perfil vem das permissões, como no AD, e os usuários locais continuam entrando normalmente.</p>
           </div>
           {info.base_url ? (
             <div>
-              <span className="mb-1 block text-sm font-medium">Endereço de retorno (cadastre no provedor)</span>
+              <span className="mb-1 block text-sm font-medium">Endereço de retorno (cadastre no provedor; usado no modo botão)</span>
               <CopyBox text={info.callback} />
               <p className="mt-1 text-xs text-muted">Também chamado de <i>redirect URI</i> ou <i>URI de redirecionamento</i>. Sai do endereço público do sistema, em <a className="text-primary hover:underline" href="#/sistema">Administração › Sistema</a>.</p>
             </div>
           ) : (
             <div className="rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm">
-              <b>Falta o endereço público do sistema.</b> O provedor devolve a pessoa para o Coruja por ele: configure-o em <a className="font-medium text-primary hover:underline" href="#/sistema">Administração › Sistema</a> (ex.: https://backup.suaempresa.com.br) antes de ligar um provedor.
+              <b>Falta o endereço público do sistema.</b> No modo botão, o provedor devolve a pessoa para o Coruja por ele: configure-o em <a className="font-medium text-primary hover:underline" href="#/sistema">Administração › Sistema</a> (ex.: https://backup.suaempresa.com.br). O modo usuário e senha funciona sem ele.
             </div>
           )}
         </div>
@@ -128,7 +129,7 @@ export default function Federation() {
 
       {result && <TestPanel r={result} providers={info.providers} onClose={() => setResult(null)} onChanged={load} />}
 
-      {info.providers.map((p) => <ProviderCard key={p.id} p={p} info={info} reload={load} />)}
+      {info.providers.map((p) => <ProviderCard key={p.id} p={p} info={info} reload={load} onResult={setResult} />)}
 
       {adding ? (
         <Editor form={newForm(adding)} info={info} onCancel={() => setAdding(null)} onSaved={() => { setAdding(null); load() }} />
@@ -156,8 +157,9 @@ export default function Federation() {
 
 // ------------------------------------------------------------------ provedor (resumo recolhido)
 
-function ProviderCard({ p, info, reload }: { p: FedProvider; info: FedInfo; reload: () => void }) {
+function ProviderCard({ p, info, reload, onResult }: { p: FedProvider; info: FedInfo; reload: () => void; onResult: (r: TestResult) => void }) {
   const [editing, setEditing] = useState(false)
+  const [trying, setTrying] = useState(false)
   const [steps, setSteps] = useState<{ steps: Step[]; ok: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -174,8 +176,10 @@ function ProviderCard({ p, info, reload }: { p: FedProvider; info: FedInfo; relo
   }
   const rows: [string, string][] = [
     ['Tipo', KIND_LABEL[p.kind]], ['Emissor', p.issuer], ['ID do cliente', p.client_id], ['Segredo', p.has_secret ? 'salvo (oculto)' : 'nenhum (cliente público)'],
-    ['Grupos', p.groups_claim ? `declaração "${p.groups_claim}"` : 'não usa (permissões por usuário ou domínio)'], ['Login', `declaração "${p.username_claim}"`],
+    ['Como entra', p.login === 'password' ? 'usuário e senha na tela do Coruja' : 'botão (site do provedor)'],
+    ['Grupos', p.groups_claim ? `declaração "${p.groups_claim}"` : 'não usa (permissões por usuário ou domínio)'], ['Usuário', `declaração "${p.username_claim}"`],
   ]
+  if (p.login === 'password' && p.login_domain) rows.push(['Domínio', `quem digitar só o usuário vira usuario@${p.login_domain}`])
   if (p.domains.length) rows.push(['Domínios', p.domains.join(', ')])
   return (
     <Card>
@@ -185,23 +189,54 @@ function ProviderCard({ p, info, reload }: { p: FedProvider; info: FedInfo; relo
             <h2 className="font-semibold">{p.name}</h2>
             <p className="text-sm text-muted">{KIND_LABEL[p.kind]} · {p.users} usuário(s) · configurado; use <b>Editar</b> para mudar.</p>
           </div>
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${p.enabled ? 'bg-ok/15 text-ok' : 'bg-border text-muted'}`}>{p.enabled ? '● Ligado na tela de login' : '○ Desligado'}</span>
+          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${p.enabled ? 'bg-ok/15 text-ok' : 'bg-border text-muted'}`}>{!p.enabled ? '○ Desligado' : p.login === 'password' ? '● Ligado · aceita login pela tela' : '● Ligado · botão na tela de login'}</span>
         </div>
         <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           {rows.map(([k, v]) => <div key={k} className="flex min-w-0 gap-2"><dt className="w-28 shrink-0 text-muted">{k}</dt><dd className="min-w-0 break-words font-medium">{v}</dd></div>)}
         </dl>
         {steps && <Steps steps={steps.steps} ok={steps.ok} />}
         <ErrorBox message={err} />
+        {trying && <TryLogin p={p} onResult={(r) => { setTrying(false); onResult(r) }} onCancel={() => setTrying(false)} />}
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => { setSteps(null); setEditing(true) }}>Editar</Button>
           <Button type="button" variant="ghost" onClick={test} disabled={busy}>{busy ? 'Testando…' : 'Testar conexão'}</Button>
-          <Button type="button" variant="ghost" disabled={!info.base_url} title={info.base_url ? 'Faz um login de verdade no provedor e mostra o que ele mandou (sem abrir sessão)' : 'Configure antes o endereço público do sistema'}
-            onClick={() => { window.location.href = `/auth/oidc/${p.id}/start?test=1` }}>Testar login</Button>
+          {p.login === 'password'
+            ? <Button type="button" variant="ghost" onClick={() => setTrying(!trying)} title="Confere um usuário e senha no provedor e mostra o que ele mandou (sem abrir sessão)">Testar login</Button>
+            : <Button type="button" variant="ghost" disabled={!info.base_url} title={info.base_url ? 'Faz um login de verdade no provedor e mostra o que ele mandou (sem abrir sessão)' : 'Configure antes o endereço público do sistema'}
+              onClick={() => { window.location.href = `/auth/oidc/${p.id}/start?test=1` }}>Testar login</Button>}
           <Button type="button" variant="ghost" onClick={remove}>Remover</Button>
         </div>
         <Permissions p={p} onChanged={reload} />
       </div>
     </Card>
+  )
+}
+
+// TryLogin é o "Testar login" do modo usuário e senha: a senha vai ao provedor e não é gravada.
+function TryLogin({ p, onResult, onCancel }: { p: FedProvider; onResult: (r: TestResult) => void; onCancel: () => void }) {
+  const [f, setF] = useState({ username: '', password: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  async function go(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setErr('')
+    try {
+      const r = await api<TestResult>('POST', `/api/fed/providers/${p.id}/test-login`, f)
+      if (r.ok) onResult(r); else setErr(r.error ?? 'o teste falhou')
+    } catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
+  }
+  return (
+    <form onSubmit={go} className="space-y-3 rounded-lg border border-border p-3">
+      <p className="text-sm text-muted">Digite uma conta da empresa para ver o que {p.name} manda (grupos inclusive). Nenhuma sessão é aberta e a senha não é gravada.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Usuário" hint={p.login_domain ? `Sem domínio, vira usuario@${p.login_domain}.` : 'Como a pessoa digita na tela de login.'}><Input autoComplete="off" autoCapitalize="none" spellCheck={false} value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} required /></Field>
+        <Field label="Senha"><Input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
+      </div>
+      <ErrorBox message={err} />
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy}>{busy ? 'Testando…' : 'Testar'}</Button>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancelar</Button>
+      </div>
+    </form>
   )
 }
 
@@ -222,7 +257,7 @@ function Editor({ form, info, hasSecret, onCancel, onSaved }: { form: Form; info
   }
   async function save(e: FormEvent) {
     e.preventDefault(); setErr('')
-    if (!steps?.ok && !(await confirmar({ title: 'Salvar sem testar?', message: 'A configuração não foi testada (ou o teste falhou). Se estiver errada, o botão aparece na tela de login mas o login não funciona; os usuários locais continuam entrando.', confirmLabel: 'Salvar assim mesmo' }))) return
+    if (!steps?.ok && !(await confirmar({ title: 'Salvar sem testar?', message: 'A configuração não foi testada (ou o teste falhou). Se estiver errada, o login pela empresa não funciona; os usuários locais continuam entrando.', confirmLabel: 'Salvar assim mesmo' }))) return
     setBusy('save')
     try {
       if (f.id) await api('PUT', `/api/fed/providers/${f.id}`, bodyOf(f))
@@ -237,12 +272,21 @@ function Editor({ form, info, hasSecret, onCancel, onSaved }: { form: Form; info
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-semibold">{f.id ? `Editar "${form.name}"` : `Novo provedor · ${KIND_LABEL[k]}`}</h2>
-            <Guide kind={k} callback={info.callback} />
+            <Guide kind={k} mode={f.login} callback={info.callback} />
           </div>
-          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Mostrar na tela de login</label>
+          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Ligado</label>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Texto do botão" hint='Aparece na tela de login, ex.: "Entrar com a conta da empresa".'><Input value={f.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} required /></Field>
+          {k !== 'google' && (
+            <Field label="Como as pessoas entram">
+              <select className={sel} value={f.login} onChange={(e) => set({ login: e.target.value as Mode })}>
+                <option value="password">Usuário e senha na tela do Coruja</option>
+                <option value="redirect">Botão (pelo site do provedor, com MFA)</option>
+              </select>
+            </Field>
+          )}
+          <Field label={f.login === 'password' ? 'Nome do provedor' : 'Texto do botão'} hint={f.login === 'password' ? 'Aparece nas mensagens e na auditoria, ex.: "Clube Naval".' : 'Aparece na tela de login, ex.: "Entrar com a conta da empresa".'}><Input value={f.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} required /></Field>
+          {f.login === 'password' && <Field label="Domínio do login (opcional)" hint={`Completa quem digita só o usuário: maria → maria@${f.login_domain.replace(/^@/, '') || 'empresa.com.br'}. O AD FS e o Entra ID esperam o login completo.`}><Input value={f.login_domain} onChange={(e) => set({ login_domain: e.target.value })} placeholder="empresa.com.br" /></Field>}
           {!f.manual && k === 'adfs' && <Field label="Servidor do AD FS" hint="O nome público do serviço de federação, ex.: adfs.empresa.com.br"><Input value={f.host} onChange={(e) => set({ host: e.target.value })} placeholder="adfs.empresa.com.br" required /></Field>}
           {!f.manual && k === 'entra' && <Field label="ID do locatário (tenant)" hint="Em Entra ID › Visão geral. Pode ser o ID ou o domínio (empresa.onmicrosoft.com)."><Input value={f.tenant} onChange={(e) => set({ tenant: e.target.value })} placeholder="00000000-0000-0000-0000-000000000000" required /></Field>}
           {!f.manual && k === 'keycloak' && (
@@ -283,8 +327,17 @@ function Editor({ form, info, hasSecret, onCancel, onSaved }: { form: Form; info
 }
 
 // Guide resume o que cadastrar no provedor.
-function Guide({ kind, callback }: { kind: Kind; callback: string }) {
+function Guide({ kind, mode, callback }: { kind: Kind; mode: Mode; callback: string }) {
   const cb = <b className="break-all font-mono">{callback || '(configure o endereço público)'}</b>
+  if (mode === 'password' && kind !== 'google') {
+    const pw: Record<Exclude<Kind, 'google'>, ReactNode> = {
+      adfs: <>No AD FS: <b>Grupos de aplicativos › Adicionar › Aplicativo de servidor</b>. Copie o identificador do cliente, informe um endereço de retorno (o assistente exige; pode ser {cb}) e gere um segredo. O login com senha já vem liberado. Para mandar os grupos, adicione ao aplicativo a regra de declaração <b>Enviar atributos LDAP como declarações</b> com <i>Token-Groups - Nomes não qualificados</i> no tipo de saída <b>group</b>. Contas com MFA do AD FS só entram pelo modo botão.</>,
+      entra: <>No Entra ID: <b>Registros de aplicativo › Novo registro</b>, crie um segredo em <b>Certificados e segredos</b> e conceda <b>openid, profile e email</b> com consentimento do administrador. O login com senha só funciona para contas sem MFA nem acesso condicional; para as outras, use o modo botão.</>,
+      keycloak: <>No Keycloak: <b>Clients › Create client</b> (OpenID Connect), <b>Client authentication</b> ligado e <b>Direct access grants</b> marcado. Para mandar os grupos: em <b>Client scopes › (cliente)-dedicated › Add mapper › Group Membership</b>, nome da declaração <b>groups</b>.</>,
+      generic: <>Cadastre um cliente OpenID Connect com o fluxo de senha (<i>password grant</i> / <i>direct access</i>) liberado e informe abaixo o emissor, o ID e o segredo.</>,
+    }
+    return <p className="mt-1 max-w-3xl text-sm text-muted">{pw[kind]}</p>
+  }
   const text: Record<Kind, ReactNode> = {
     adfs: <>No AD FS: <b>Grupos de aplicativos › Adicionar › Aplicativo de servidor</b>. Copie o identificador do cliente, cadastre o endereço de retorno {cb} e gere um segredo. Para mandar os grupos, adicione ao aplicativo a regra de declaração <b>Enviar atributos LDAP como declarações</b> com <i>Token-Groups - Nomes não qualificados</i> no tipo de saída <b>group</b>.</>,
     entra: <>No Entra ID: <b>Registros de aplicativo › Novo registro</b>, plataforma <b>Web</b>, URI de redirecionamento {cb}. Em <b>Certificados e segredos</b>, crie um segredo. Para mandar os grupos: <b>Configuração de token › Adicionar declaração de grupos</b> (os grupos chegam pelo ID do objeto: use <b>Testar login</b> para vê-los).</>,

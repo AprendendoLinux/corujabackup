@@ -70,7 +70,7 @@ func TestLoginFederado(t *testing.T) {
 	adm := setupAdmin(e)
 	ctx := context.Background()
 	prov := map[string]any{"name": "Keycloak da empresa", "kind": "keycloak", "enabled": true, "issuer": idp.Issuer(), "client_id": "coruja",
-		"client_secret": "segredo", "scopes": "profile email", "groups_claim": "groups"}
+		"client_secret": "segredo", "scopes": "profile email", "groups_claim": "groups", "login": "redirect"}
 
 	// sem o endereço público, não liga (o endereço de retorno sai dele)
 	if code, m := adm.do("POST", "/api/fed/providers", prov); code != 409 || !strings.Contains(m["error"].(string), "Sistema") {
@@ -269,5 +269,89 @@ func TestLoginFederado(t *testing.T) {
 	// o administrador local não é afetado por nada disso
 	if code, _ := adm.do("GET", "/api/me", nil); code != 200 {
 		t.Fatalf("administrador local: %d", code)
+	}
+}
+
+// Modo senha: a tela de login do Coruja manda usuário e senha ao provedor (sem botão, sem endereço público).
+func TestLoginFederadoComSenha(t *testing.T) {
+	e := newEnv(t)
+	idp := fedtest.New(t)
+	idp.Users = map[string]string{"maria@empresa.com": "Senha-da-Maria1"}
+	idp.Claims = map[string]any{"groups": []any{"TI"}, "email": "maria@empresa.com", "upn": "maria@empresa.com"}
+	adm := setupAdmin(e)
+	prov := map[string]any{"name": "Clube", "kind": "adfs", "enabled": true, "issuer": idp.Issuer(), "client_id": "coruja", "client_secret": "segredo",
+		"scopes": "profile email", "username_claim": "upn", "groups_claim": "groups", "login_domain": "@Empresa.com"}
+	// sem endereço público: liga mesmo assim (não há retorno de navegador)
+	p := adm.mustOK("POST", "/api/fed/providers", prov)["provider"].(map[string]any)
+	if p["login"] != "password" || p["login_domain"] != "empresa.com" {
+		t.Fatalf("provedor: %v", p)
+	}
+	pid := jsonNum(p["id"].(float64))
+	// nenhum botão na tela de login
+	if l := e.client().mustOK("GET", "/api/login/providers", nil)["providers"].([]any); len(l) != 0 {
+		t.Fatalf("não deveria haver botão: %v", l)
+	}
+	// testar login (administrador): login completado com o domínio, grupos visíveis
+	r := adm.mustOK("POST", "/api/fed/providers/"+pid+"/test-login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"})
+	if r["ok"] != true || r["username"] != "maria@empresa.com" || idp.LastLogin != "maria@empresa.com" || len(r["groups"].([]any)) != 1 {
+		t.Fatalf("teste de login: %v (%s)", r, idp.LastLogin)
+	}
+	if r := adm.mustOK("POST", "/api/fed/providers/"+pid+"/test-login", map[string]any{"username": "maria", "password": "errada"}); r["ok"] != false || !strings.Contains(r["error"].(string), "recusou") {
+		t.Fatalf("teste com senha errada: %v", r)
+	}
+	// sem permissão: 403 com o motivo
+	if code, m := e.client().do("POST", "/api/login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"}); code != 403 || !strings.Contains(m["error"].(string), "não tem acesso") {
+		t.Fatalf("sem permissão: %d %v", code, m)
+	}
+	adm.mustOK("POST", "/api/fed/providers/"+pid+"/mappings", map[string]any{"kind": "group", "value": "ti", "role": "operator"})
+	// senha errada: a mensagem de sempre
+	if code, m := e.client().do("POST", "/api/login", map[string]any{"username": "maria", "password": "errada"}); code != 401 || m["error"] != loginFailMsg {
+		t.Fatalf("senha errada: %d %v", code, m)
+	}
+	// login pela tela: entra com o perfil das permissões
+	c := e.client()
+	if m := c.mustOK("POST", "/api/login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"}); m["needs_2fa"] != false {
+		t.Fatalf("login: %v", m)
+	}
+	me := c.mustOK("GET", "/api/me", nil)["user"].(map[string]any)
+	if me["username"] != "maria@empresa.com" || me["role"] != "operator" || me["source"] != "oidc" {
+		t.Fatalf("usuário: %v", me)
+	}
+	// da segunda vez, pelo login completo (já é um usuário do provedor)
+	c2 := e.client()
+	c2.mustOK("POST", "/api/login", map[string]any{"username": "Maria@empresa.com", "password": "Senha-da-Maria1"})
+	// a conta exige MFA: explica que precisa do modo botão
+	idp.MFA = true
+	if code, m := e.client().do("POST", "/api/login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"}); code != 401 || !strings.Contains(m["error"].(string), "duas etapas") {
+		t.Fatalf("MFA: %d %v", code, m)
+	}
+	idp.MFA = false
+	// cliente sem o login por senha liberado: erro de configuração (não conta como senha errada)
+	idp.NoPassword = true
+	if code, m := e.client().do("POST", "/api/login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"}); code != 503 || !strings.Contains(m["error"].(string), "configuração") {
+		t.Fatalf("sem password grant: %d %v", code, m)
+	}
+	idp.NoPassword = false
+	// login de outro domínio não vai a este provedor (a senha de uma empresa não vaza para o provedor de outra)
+	idp.LastLogin = ""
+	if code, _ := e.client().do("POST", "/api/login", map[string]any{"username": "joao@outra.com", "password": "x"}); code != 401 || idp.LastLogin != "" {
+		t.Fatalf("outro domínio não deveria ir ao provedor: %d %q", code, idp.LastLogin)
+	}
+	// usuário local continua entrando pelo hash, sem passar pelo provedor
+	idp.LastLogin = ""
+	if code, _ := e.client().do("POST", "/api/login", map[string]any{"username": "admin", "password": "errada"}); code != 401 || idp.LastLogin != "" {
+		t.Fatalf("usuário local não deveria ir ao provedor: %d %q", code, idp.LastLogin)
+	}
+	// modo botão: volta o botão e o formulário não consulta mais o provedor
+	prov["login"] = "redirect"
+	if err := e.api.Store.SetSetting(context.Background(), keyBaseURL, e.srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	adm.mustOK("PUT", "/api/fed/providers/"+pid, prov)
+	if l := e.client().mustOK("GET", "/api/login/providers", nil)["providers"].([]any); len(l) != 1 {
+		t.Fatalf("botão: %v", l)
+	}
+	if code, _ := e.client().do("POST", "/api/login", map[string]any{"username": "maria", "password": "Senha-da-Maria1"}); code != 401 {
+		t.Fatalf("modo botão não aceita senha pela tela: %d", code)
 	}
 }

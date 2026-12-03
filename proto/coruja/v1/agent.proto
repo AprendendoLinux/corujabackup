@@ -21,6 +21,7 @@ message FetchRequest {
   string file_name = 2;
   int64 offset = 3;                // início do trecho (0 = do começo)
   int64 length = 4;                // tamanho do trecho (0 = até o fim)
+  int64 copy_id = 5;               // 0 = storage principal; senão, a cópia em outro storage (0.0.47)
 }
 // FetchChunk: o primeiro traz o tamanho do que será entregue (o arquivo ou o trecho); os seguintes, só dados.
 message FetchChunk {
@@ -129,6 +130,29 @@ message JobSpec {
   // Prefixo dos arquivos de backup (0.0.36): <agente>_<job> (bkname.Prefix), calculado pelo Server com o nome do agente no
   // painel. Vazio (Server antigo) = o agente usa o formato antigo, <job>-AAAAMMDD-HHMMSS.
   string file_prefix = 22;
+  // Cópias em outros storages (0.0.47): depois do storage principal, o mesmo arquivo vai a cada cópia, conferido e com a
+  // retenção dela. Só no formato .tar.gz e sem a gravação direta (a cópia sai do arquivo do agente).
+  repeated CopySpec copies = 23;
+  int64 copy_id = 24;              // só dentro do agente: a definição "virtual" de uma cópia (envio, leitura e conferência)
+}
+// CopySpec: um storage extra do job. Nuvens: cloud_account_id e cloud_folder (o Server envia e confere, como no principal);
+// storages de rede e S3: dest (o agente grava, confere e aplica a retenção).
+message CopySpec {
+  int64 copy_id = 1;
+  int64 cloud_account_id = 2;
+  string cloud_folder = 3;
+  DestSpec dest = 4;
+  string label = 5;                // nome do storage (para o log)
+}
+// CopyResult: o resultado de uma cópia na execução.
+message CopyResult {
+  int64 copy_id = 1;
+  string status = 2;               // ok | failed | skipped
+  string path = 3;
+  string hash = 4;
+  string verified_by = 5;
+  string error = 6;
+  string label = 7;
 }
 
 // MikrotikSpec: roteador MikroTik acessado pelo agente via SSH (credenciais só pelo canal TLS; no agente, arquivo 600).
@@ -194,6 +218,7 @@ message RunReport {
   string cloud_verified_by = 22;
   string backup_kind = 23;         // "full" | "incremental"
   string group_uid = 24;           // etapa de um job com várias etapas: run_uid da execução do principal
+  repeated CopyResult copies = 25; // FINISHED: o resultado de cada cópia em outro storage (0.0.47)
 }
 
 // ---- Fase 3: envio para a nuvem ------------------------------------------------------------------------------------
@@ -206,6 +231,7 @@ message UploadRequest {
   int64 job_id = 3;
   string file_name = 4;
   int64 size = 5;
+  int64 copy_id = 6;               // 0 = storage principal; senão, a cópia em outro storage (0.0.47)
 }
 
 message UploadSession {
@@ -235,6 +261,7 @@ message UploadDone {
   bool ok = 11;
   string error = 12;
   string dropbox_hash = 13;        // content_hash do Dropbox
+  int64 copy_id = 14;              // 0 = storage principal; senão, a cópia em outro storage (0.0.47)
 }
 
 message UploadVerdict {
@@ -291,6 +318,8 @@ message AgentAction {
   repeated string targets = 15;    // restore_db: nome de destino de cada banco de paths (mesma ordem); original = sobrescrever
   string dest_dir = 16;            // restore_files: pasta absoluta do servidor que recebe os itens (a partir da pasta-mãe comum deles)
   bool open_perms = 17;            // extract/restore_files: o que for restaurado sai com permissão 777 (leitura, gravação e execução para todos)
+  int64 copy_id = 18;              // reupload: 0 = storage principal; senão, a cópia em outro storage (0.0.47)
+  bool remove_local = 19;          // reupload: o job não guarda no agente e, com este envio, o principal e as cópias têm o arquivo
 }
 
 message ActionLog {
@@ -304,4 +333,5 @@ message ActionLog {
   string cloud_hash = 8;
   string cloud_verified_by = 9;
   string path = 10;                // extract: onde ficou (caminho dentro do agente)
+  int64 copy_id = 11;              // reupload de uma cópia em outro storage (0.0.47)
 }

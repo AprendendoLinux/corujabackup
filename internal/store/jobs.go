@@ -149,9 +149,9 @@ func (s *Store) SetJobEnabled(ctx context.Context, id int64, enabled bool) error
 	return err
 }
 
-// JobsUsingCloud conta os jobs que usam a conta de nuvem (impede excluí-la).
+// JobsUsingCloud conta os jobs que usam a conta de nuvem, como storage principal ou numa cópia (impede excluí-la).
 func (s *Store) JobsUsingCloud(ctx context.Context, accountID int64) (n int, err error) {
-	err = s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM jobs WHERE cloud_account_id=?", accountID).Scan(&n)
+	err = s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM jobs WHERE cloud_account_id=? OR id IN (SELECT job_id FROM job_copies WHERE cloud_account_id=?)", accountID, accountID).Scan(&n)
 	return
 }
 

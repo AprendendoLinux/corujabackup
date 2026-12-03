@@ -61,7 +61,7 @@ func (c *Core) checkChain(ctx context.Context, spec *pb.JobSpec, snap *Snapshot)
 	case spec.Dest != nil && spec.CloudAccountId != 0:
 		return c.checkChainDest(ctx, spec.Dest, names)
 	case spec.CloudAccountId != 0:
-		return c.checkChainCloud(ctx, spec.JobId, names)
+		return c.checkChainCloud(ctx, spec.JobId, spec.CopyId, names)
 	}
 	return c.checkChainLocal(spec.DestSubdir, names)
 }
@@ -117,7 +117,7 @@ func (c *Core) checkChainDest(ctx context.Context, d *pb.DestSpec, names []strin
 
 // checkChainCloud pergunta ao Server (que tem as credenciais da nuvem) pelo primeiro byte de cada arquivo: NotFound é
 // ausência; qualquer outro erro é "não deu para conferir".
-func (c *Core) checkChainCloud(ctx context.Context, jobID int64, names []string) (chainCheck, error) {
+func (c *Core) checkChainCloud(ctx context.Context, jobID, copyID int64, names []string) (chainCheck, error) {
 	cc := chainCheck{where: "nuvem"}
 	fn := c.fetcherFn()
 	if fn == nil {
@@ -127,7 +127,7 @@ func (c *Core) checkChainCloud(ctx context.Context, jobID int64, names []string)
 		err := func() error {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			st, err := fn(ctx, &pb.FetchRequest{JobId: jobID, FileName: n, Offset: 0, Length: 1})
+			st, err := fn(ctx, &pb.FetchRequest{JobId: jobID, FileName: n, Offset: 0, Length: 1, CopyId: copyID})
 			if err == nil {
 				_, err = st.Recv()
 			}

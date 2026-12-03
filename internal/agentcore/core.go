@@ -447,6 +447,8 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		} else if cc, cerr := c.checkChainIfArchive(ctx, r.spec, prevSnap); cerr == nil && len(cc.missing) > 0 {
 			logf("warn", "backup full: %s", cc.brokenReason())
 			chainBroken = true
+		} else if why, missing := c.checkCopiesChain(ctx, r.spec, prevSnap, logf); missing {
+			logf("warn", "backup full: %s", why)
 		} else {
 			if cerr != nil {
 				logf("warn", "não foi possível conferir se a cadeia ainda está no destino (%v): segue o incremental", cerr)
@@ -521,14 +523,28 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 			logf("error", "envio para %s falhou: %v", where.long, cloudErr)
 		}
 	}
+	var copies []*pb.CopyResult
+	copyWarn := false
+	if err == nil && ctx.Err() == nil && res.Stored == nil && res.OutputPath != "" && len(r.spec.Copies) > 0 {
+		copies = c.sendCopies(ctx, r.spec, r.uid, res, logf, phase)
+		if !copiesOK(copies) && ctx.Err() == nil {
+			copyWarn = res.Warnings == 0 // o aviso é só das cópias (um reenvio bem-sucedido o desfaz)
+			res.Warnings++               // o backup está no storage principal, mas falta em alguma cópia
+		}
+		if ctx.Err() != nil && cloudErr == nil {
+			cloudErr = ctx.Err() // cancelado durante as cópias
+		}
+	}
 	if err == nil && ctx.Err() == nil {
-		c.localRetention(res, int(r.spec.Keep), cloudStatus == "ok", logf)
+		// o arquivo do agente só sai quando o storage principal e todas as cópias o têm conferido
+		c.localRetention(res, int(r.spec.Keep), cloudStatus == "ok" && copiesOK(copies), logf)
 	}
 
 	fin := proto.Clone(base).(*pb.RunReport)
 	fin.State, fin.FinishedMs = pb.RunReport_FINISHED, ms(c.now())
 	fin.BytesSource, fin.BytesOutput, fin.Files, fin.Sha256, fin.OutputName = res.BytesSource, res.BytesOutput, res.Files, res.SHA256, res.OutputName
 	fin.CloudStatus, fin.CloudPath, fin.CloudHash, fin.CloudVerifiedBy = cloudStatus, cinfo.Path, cinfo.Hash, cinfo.VerifiedBy
+	fin.Copies = copies
 	fin.BackupKind = ModeFull
 	if res.Kind != "" {
 		fin.BackupKind = res.Kind
@@ -547,6 +563,9 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		logf("error", "o arquivo local foi preservado em %s", c.shownPath(res.OutputPath))
 	case res.Warnings > 0:
 		fin.Status = "warning"
+		if copyWarn && cloudStatus == "ok" {
+			fin.Error = CopyWarnPrefix + failedCopies(copies)
+		}
 		logf("warn", "concluído com %d aviso(s)", res.Warnings)
 	default:
 		fin.Status = "ok"
@@ -712,7 +731,7 @@ func (c *Core) uploadToCloud(ctx context.Context, spec *pb.JobSpec, runUID strin
 	var sess *pb.UploadSession
 	for attempt := 0; attempt < 2; attempt++ { // a segunda tentativa só acontece se a sessão expirar
 		m, err := c.ask(ctx, 15*time.Minute, func(id string) *pb.AgentMessage {
-			return &pb.AgentMessage{Body: &pb.AgentMessage_UploadRequest{UploadRequest: &pb.UploadRequest{RequestId: id, RunUid: runUID, JobId: spec.JobId, FileName: res.OutputName, Size: res.BytesOutput}}}
+			return &pb.AgentMessage{Body: &pb.AgentMessage_UploadRequest{UploadRequest: &pb.UploadRequest{RequestId: id, RunUid: runUID, JobId: spec.JobId, FileName: res.OutputName, Size: res.BytesOutput, CopyId: spec.CopyId}}}
 		})
 		if err != nil {
 			return info, err
@@ -745,7 +764,7 @@ func (c *Core) uploadToCloud(ctx context.Context, spec *pb.JobSpec, runUID strin
 	h.log("info", "envio concluído; aguardando a conferência do Server")
 	m, err := c.ask(ctx, 10*time.Minute, func(id string) *pb.AgentMessage {
 		return &pb.AgentMessage{Body: &pb.AgentMessage_UploadDone{UploadDone: &pb.UploadDone{RequestId: id, RunUid: runUID, JobId: spec.JobId, FileName: res.OutputName,
-			Size: up.Digest.Size, Md5: up.Digest.MD5, Sha1: up.Digest.SHA1, Quickxor: up.Digest.QuickXor, Sha256: up.Digest.SHA256, DropboxHash: up.Digest.Dropbox, RemoteId: up.RemoteID, Ok: true}}}
+			Size: up.Digest.Size, Md5: up.Digest.MD5, Sha1: up.Digest.SHA1, Quickxor: up.Digest.QuickXor, Sha256: up.Digest.SHA256, DropboxHash: up.Digest.Dropbox, RemoteId: up.RemoteID, Ok: true, CopyId: spec.CopyId}}}
 	})
 	if err != nil {
 		return info, err

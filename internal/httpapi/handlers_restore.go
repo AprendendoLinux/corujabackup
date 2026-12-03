@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,16 +34,47 @@ func (s *Server) downloadRun(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		return
 	}
 	job, err := s.Store.GetJob(r.Context(), run.JobID)
-	if err != nil || job.CloudAccountID == nil || run.CloudStatus != "ok" || run.CloudPath == "" {
+	if err != nil || job.CloudAccountID == nil {
 		writeErr(w, 409, "esta execução não tem cópia conferida na nuvem")
 		return
 	}
-	if d, err := s.Clouds.DestConfig(r.Context(), *job.CloudAccountID); err == nil && d != nil {
-		writeErr(w, 409, "este backup está num destino de rede, que o Server não acessa: use \"Trazer do destino\" para o agente buscar o arquivo")
+	// de onde baixar: o storage principal e, depois, as cópias na nuvem (0.0.47); ?copy=ID escolhe uma cópia
+	type source struct {
+		acc  int64
+		path string
+	}
+	var srcs []source
+	copyID, _ := strconv.ParseInt(r.URL.Query().Get("copy"), 10, 64)
+	isCloud := func(acc int64) bool { d, err := s.Clouds.DestConfig(r.Context(), acc); return err == nil && d == nil }
+	if copyID == 0 && run.CloudStatus == "ok" && run.CloudPath != "" && isCloud(*job.CloudAccountID) {
+		srcs = append(srcs, source{*job.CloudAccountID, run.CloudPath})
+	}
+	if cs, err := s.Store.RunCopies(r.Context(), run.ID); err == nil {
+		for _, c := range cs {
+			if c.Status == "ok" && c.Path != "" && c.AccountID != 0 && (copyID == 0 || c.CopyID == copyID) && isCloud(c.AccountID) {
+				srcs = append(srcs, source{c.AccountID, c.Path})
+			}
+		}
+	}
+	if len(srcs) == 0 {
+		if run.CloudStatus == "ok" && copyID == 0 {
+			writeErr(w, 409, "este backup está num destino de rede, que o Server não acessa: use \"Trazer do destino\" para o agente buscar o arquivo")
+			return
+		}
+		writeErr(w, 409, "esta execução não tem cópia conferida na nuvem")
 		return
 	}
-	folder, name := path.Split(run.CloudPath)
-	body, size, err := s.Clouds.Open(r.Context(), *job.CloudAccountID, strings.TrimSuffix(folder, "/"), name)
+	var body io.ReadCloser
+	var size int64
+	var name string
+	for _, src := range srcs {
+		var folder string
+		folder, name = path.Split(src.path)
+		body, size, err = s.Clouds.Open(r.Context(), src.acc, strings.TrimSuffix(folder, "/"), name)
+		if err == nil {
+			break
+		}
+	}
 	if errors.Is(err, cloud.ErrNotFound) {
 		writeErr(w, 404, "o arquivo não existe mais na nuvem (a retenção pode tê-lo removido)")
 		return
@@ -96,15 +128,47 @@ func (s *Server) reuploadRun(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		writeErr(w, 409, "o job não tem destino de nuvem")
 		return
 	}
-	if run.CloudStatus == "ok" {
+	if run.OutputName == "" || job.Format == "dir" {
+		writeErr(w, 409, "esta execução não tem arquivo para reenviar")
+		return
+	}
+	// ?copy=ID: reenvia a uma cópia em outro storage (a que falhou, ou uma cópia nova que ainda não tem este backup)
+	copyID, _ := strconv.ParseInt(r.URL.Query().Get("copy"), 10, 64)
+	copies, err := s.Store.RunCopies(r.Context(), run.ID)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	what := ""
+	if copyID != 0 {
+		c, err := s.Store.CopyOf(r.Context(), job, copyID)
+		if err != nil {
+			writeErr(w, 404, "esta cópia não existe mais no job")
+			return
+		}
+		for _, x := range copies {
+			if x.CopyID == c.ID && x.Status == "ok" {
+				writeErr(w, 409, "esta cópia já tem o arquivo conferido")
+				return
+			}
+		}
+		what = " (cópia " + strconv.FormatInt(c.ID, 10) + ")"
+	} else if run.CloudStatus == "ok" {
 		writeErr(w, 409, "esta execução já está na nuvem")
 		return
 	}
-	err := s.Agents.Action(run.AgentID, &pb.AgentAction{Kind: "reupload", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir})
+	// o arquivo do agente sai (job sem cópia local) só quando, com este envio, o principal e todas as cópias o têm
+	remove := job.Keep <= 0 && (copyID != 0 && run.CloudStatus == "ok" || copyID == 0)
+	for _, x := range copies {
+		if x.CopyID != copyID && x.Status != "ok" {
+			remove = false
+		}
+	}
+	err = s.Agents.Action(run.AgentID, &pb.AgentAction{Kind: "reupload", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, CopyId: copyID, RemoveLocal: remove})
 	if s.actionErr(w, err) {
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.reupload", run.JobName+" / "+run.OutputName, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.reupload", run.JobName+" / "+run.OutputName+what, s.clientIP(r))
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 

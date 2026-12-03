@@ -13,6 +13,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+	"github.com/AprendendoLinux/corujabackup/internal/pb"
 )
 
 // BackupFilesResult diz o que existe em cada lugar (só nomes de backup: .tar.gz e pastas do backup em pasta).
@@ -22,6 +23,51 @@ type BackupFilesResult struct {
 	HasDest    bool     `json:"has_dest"`
 	Dest       []string `json:"dest"`
 	DestError  string   `json:"dest_error,omitempty"`
+	// Copies: o que há em cada cópia de rede ou S3 do job (0.0.47)
+	Copies []CopyFiles `json:"copies,omitempty"`
+}
+
+// CopyFiles: os backups de uma cópia em outro storage.
+type CopyFiles struct {
+	CopyID int64    `json:"copy_id"`
+	Label  string   `json:"label"`
+	Files  []string `json:"files"`
+	Error  string   `json:"error,omitempty"`
+}
+
+// destBackups lista os backups (arquivos .tar.gz e pastas) da pasta do job num storage de rede.
+func (c *Core) destBackups(ctx context.Context, d *pb.DestSpec) ([]string, error) {
+	cfg, err := destConfig(d)
+	if err != nil {
+		return nil, err
+	}
+	tctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+	defer cancel()
+	t, err := netdest.OpenTarget(tctx, cfg, c.destEnv(), d.Folder)
+	if err != nil {
+		return nil, err
+	}
+	defer t.Close()
+	files, err := t.Conn().List(t.Folder())
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := t.Conn().Dirs(t.Folder())
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, f := range files {
+		if bkname.Any.MatchString(f.Name) {
+			out = append(out, f.Name)
+		}
+	}
+	for _, dn := range dirs {
+		if bkname.IsDir(dn) {
+			out = append(out, dn)
+		}
+	}
+	return out, nil
 }
 
 func (c *Core) backupFiles(ctx context.Context, payload []byte) ([]byte, error) {
@@ -51,40 +97,23 @@ func (c *Core) backupFiles(ctx context.Context, payload []byte) ([]byte, error) 
 	}
 	if spec.Dest != nil && spec.CloudAccountId != 0 {
 		out.HasDest = true
-		if err := func() error {
-			cfg, err := destConfig(spec.Dest)
-			if err != nil {
-				return err
-			}
-			tctx, cancel := context.WithTimeout(ctx, 50*time.Second)
-			defer cancel()
-			t, err := netdest.OpenTarget(tctx, cfg, c.destEnv(), spec.Dest.Folder)
-			if err != nil {
-				return err
-			}
-			defer t.Close()
-			files, err := t.Conn().List(t.Folder())
-			if err != nil {
-				return err
-			}
-			dirs, err := t.Conn().Dirs(t.Folder())
-			if err != nil {
-				return err
-			}
-			for _, f := range files {
-				if bkname.Any.MatchString(f.Name) {
-					out.Dest = append(out.Dest, f.Name)
-				}
-			}
-			for _, d := range dirs {
-				if bkname.IsDir(d) {
-					out.Dest = append(out.Dest, d)
-				}
-			}
-			return nil
-		}(); err != nil {
+		if names, err := c.destBackups(ctx, spec.Dest); err != nil {
 			out.DestError = err.Error()
+		} else {
+			out.Dest = names
 		}
+	}
+	for _, cp := range spec.Copies { // cópias em storages de rede e S3 (as nuvens o Server lista)
+		if cp.Dest == nil {
+			continue
+		}
+		cf := CopyFiles{CopyID: cp.CopyId, Label: copyName(cp), Files: []string{}}
+		if names, err := c.destBackups(ctx, cp.Dest); err != nil {
+			cf.Error = err.Error()
+		} else {
+			cf.Files = names
+		}
+		out.Copies = append(out.Copies, cf)
 	}
 	return json.Marshal(out)
 }

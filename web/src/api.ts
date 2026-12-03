@@ -56,6 +56,7 @@ export type Run = {
   scheduled_for: string | null; status: string; started_at: string | null; finished_at: string | null
   bytes_source: number; bytes_output: number; files: number; sha256: string; output_name: string; error: string; created_at: string
   phase: string; progress_pct: number; cloud_status: string; cloud_path: string; cloud_hash: string; cloud_verified_by: string; backup_kind?: 'full' | 'incremental'; dest_name?: string; cancel_requested?: boolean; group_uid?: string
+  copies_total?: number; copies_ok?: number // cópias em outros storages (0.0.47)
 }
 export type RunLog = { seq: number; at: string; level: string; text: string }
 export type Job = {
@@ -64,7 +65,15 @@ export type Job = {
   agent_name: string; agent_online: boolean; next_run_at: string | null; last_run: Run | null
   cloud_account_id: number | null; cloud_folder: string; dest_access_id?: number | null; dest_share?: string; dest_base?: string; cloud_keep: number; cloud_keep_days: number; cloud_direct?: boolean; backup_mode?: 'full' | 'incremental'; full_weekday?: number; format?: 'tar' | 'dir'; parent_id?: number | null; step_label?: string; step_pos?: number; mikrotik?: import('./pages/MikrotikForm').MtView | null
   db: DbView | null
+  copies?: JobCopy[] // cópias em outros storages (0.0.47)
 }
+/** Cópia em outro storage: além do storage principal, o backup vai também para cá (0.0.47). */
+export type JobCopy = {
+  id: number; job_id: number; pos: number; cloud_account_id: number; cloud_folder: string; cloud_keep: number; cloud_keep_days: number
+  dest_access_id: number | null; dest_share: string; dest_base: string
+}
+/** Resultado de uma cópia numa execução. */
+export type RunCopy = { copy_id: number; cloud_account_id: number; label: string; status: 'ok' | 'failed' | 'skipped'; path: string; hash: string; verified_by: string; error: string; net?: boolean }
 
 export type DbView = {
   engine: string; mode: 'docker' | 'network'; container: string; host: string; port: number; user: string; password_set: boolean
@@ -83,7 +92,7 @@ export type CloudAccount = {
 export type DestAccess = { id: number; cloud_account_id: number; label: string; summary: string; jobs: number }
 export type DeviceInfo = { user_code: string; verification_uri: string; expires_at: string; interval: number }
 export const CLOUD_LABEL = { onedrive: 'OneDrive', gdrive: 'Google Drive', dropbox: 'Dropbox', sftp: 'SFTP', ftp: 'FTP', smb: 'Pasta de rede (SMB)', nfs: 'NFS', local: 'Pasta local', s3: 'Amazon S3 / compatível' } as const
-export const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando para a nuvem', verifying: 'Conferindo' }
+export const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando para a nuvem', verifying: 'Conferindo', copying: 'Enviando às cópias' }
 
 export { describeSched as describeCron } from './Schedule'
 

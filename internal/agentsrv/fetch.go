@@ -38,28 +38,44 @@ func (s *Server) FetchBackup(req *pb.FetchRequest, stream grpc.ServerStreamingSe
 	if job.CloudAccountID == nil {
 		return status.Error(codes.FailedPrecondition, "este job não envia para a nuvem")
 	}
-	run, err := s.Store.RunByOutput(ctx, job.ID, req.FileName)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (run.CloudStatus != "ok" || run.CloudPath == "")) {
-		return status.Error(codes.NotFound, fmt.Sprintf("%s não consta como enviado à nuvem", req.FileName))
-	}
-	if err != nil {
-		return status.Error(codes.Internal, "falha ao consultar o histórico")
-	}
 	if req.Offset < 0 || req.Length < 0 {
 		return status.Error(codes.InvalidArgument, "trecho inválido")
 	}
-	folder, name := path.Split(run.CloudPath)
-	body, size, err := s.Cloud.OpenRange(ctx, *job.CloudAccountID, strings.TrimSuffix(folder, "/"), name, req.Offset, req.Length)
+	accountID, cloudPath := *job.CloudAccountID, ""
+	if req.CopyId != 0 { // cópia em outro storage (0.0.47): o storage em que aquela execução gravou a cópia
+		if _, err := s.Store.CopyOf(ctx, job, req.CopyId); err != nil {
+			return status.Error(codes.NotFound, "esta cópia não existe mais no job")
+		}
+		rc, err := s.Store.RunCopyByOutput(ctx, job.ID, req.CopyId, req.FileName)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (rc.Status != "ok" || rc.Path == "" || rc.AccountID == 0)) {
+			return status.Error(codes.NotFound, fmt.Sprintf("%s não consta como gravado nesta cópia", req.FileName))
+		}
+		if err != nil {
+			return status.Error(codes.Internal, "falha ao consultar o histórico")
+		}
+		accountID, cloudPath = rc.AccountID, rc.Path
+	} else {
+		run, err := s.Store.RunByOutput(ctx, job.ID, req.FileName)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (run.CloudStatus != "ok" || run.CloudPath == "")) {
+			return status.Error(codes.NotFound, fmt.Sprintf("%s não consta como enviado à nuvem", req.FileName))
+		}
+		if err != nil {
+			return status.Error(codes.Internal, "falha ao consultar o histórico")
+		}
+		cloudPath = run.CloudPath
+	}
+	folder, name := path.Split(cloudPath)
+	body, size, err := s.Cloud.OpenRange(ctx, accountID, strings.TrimSuffix(folder, "/"), name, req.Offset, req.Length)
 	if errors.Is(err, cloud.ErrNotFound) { // apagado da nuvem: o agente usa isso para saber que a cadeia quebrou (0.0.36)
 		return status.Error(codes.NotFound, name+" não está mais na nuvem")
 	}
 	if err != nil {
-		slog.Warn("não foi possível ler da nuvem para o agente", "agente", a.Name, "arquivo", run.CloudPath, "erro", err.Error())
+		slog.Warn("não foi possível ler da nuvem para o agente", "agente", a.Name, "arquivo", cloudPath, "erro", err.Error())
 		return status.Error(codes.Unavailable, "não foi possível ler "+name+" da nuvem: "+err.Error())
 	}
 	defer body.Close()
 	if req.Length != 1 { // 1 byte é só a conferência da cadeia antes de um incremental: sem poluir o log
-		slog.Info("entregando arquivo da nuvem ao agente", "agente", a.Name, "arquivo", run.CloudPath, "início", req.Offset, "bytes", size)
+		slog.Info("entregando arquivo da nuvem ao agente", "agente", a.Name, "arquivo", cloudPath, "início", req.Offset, "bytes", size)
 	}
 	if err := stream.Send(&pb.FetchChunk{Size: size}); err != nil {
 		return err

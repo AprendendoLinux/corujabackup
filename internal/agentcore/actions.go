@@ -136,13 +136,29 @@ func (c *Core) reupload(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if spec == nil || spec.CloudAccountId == 0 {
 		return errors.New("o job não tem destino de nuvem configurado neste agente (aguarde a sincronização)")
 	}
+	where := "a nuvem"
+	if spec.Dest != nil {
+		where = "o storage"
+	}
+	if act.CopyId != 0 { // cópia em outro storage (0.0.47)
+		var cp *pb.CopySpec
+		for _, x := range spec.Copies {
+			if x.CopyId == act.CopyId {
+				cp = x
+			}
+		}
+		if cp == nil {
+			return errors.New("esta cópia não existe mais no job neste agente (aguarde a sincronização)")
+		}
+		spec, where = copySpec(spec, cp), "a cópia em "+copyName(cp)
+	}
 	dest, file, err := c.backupPath(act)
 	if err != nil {
 		return err
 	}
 	st, _ := os.Stat(file)
 	res := Result{OutputName: act.FileName, OutputPath: file, DestDir: dest, BytesOutput: st.Size(), Prefix: specPrefix(spec)}
-	al.logf("info", "reenviando %s (%s) para a nuvem", act.FileName, HumanBytes(st.Size()))
+	al.logf("info", "reenviando %s (%s) para %s", act.FileName, HumanBytes(st.Size()), where)
 	last := -10
 	info, err := c.upload(ctx, spec, act.RunUid, res, Hooks{Logf: al.logf}, func(pct int) {
 		if pct-last >= 10 {
@@ -153,17 +169,18 @@ func (c *Core) reupload(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if err != nil {
 		return fmt.Errorf("o reenvio falhou: %w", err)
 	}
-	al.logf("info", "nuvem: %s (verificado por %s)", info.Path, info.VerifiedBy)
+	al.logf("info", "%s: %s (verificado por %s)", where, info.Path, info.VerifiedBy)
 	for _, l := range info.Retention {
-		al.logf("info", "nuvem: %s", l)
+		al.logf("info", "%s: %s", where, l)
 	}
-	if spec.Keep <= 0 {
+	// o Server diz se pode apagar: o job não guarda no agente e o principal e todas as cópias têm o arquivo conferido
+	if spec.Keep <= 0 && act.RemoveLocal {
 		if os.Remove(file) == nil {
-			al.logf("info", "cópia local removida (a nuvem tem o arquivo verificado)")
+			al.logf("info", "cópia local removida (o storage e as cópias têm o arquivo verificado)")
 		}
 	}
 	al.flush("ok", "reenviado", func(m *pb.ActionLog) {
-		m.CloudStatus, m.CloudPath, m.CloudHash, m.CloudVerifiedBy = "ok", info.Path, info.Hash, info.VerifiedBy
+		m.CloudStatus, m.CloudPath, m.CloudHash, m.CloudVerifiedBy, m.CopyId = "ok", info.Path, info.Hash, info.VerifiedBy, act.CopyId
 	})
 	return nil
 }
@@ -264,31 +281,24 @@ func (c *Core) obtain(ctx context.Context, act *pb.AgentAction, al *actionLog, n
 			out = append(out, p)
 			continue
 		}
-		if spec != nil && spec.Dest == nil && spec.CloudAccountId != 0 { // nuvem: só o Server lê, e entrega ao agente
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return nil, fetched, err
-			}
-			if err := c.fetchFromCloud(ctx, act.JobId, name, p, shaOf[name], al); err != nil {
-				return nil, fetched, fmt.Errorf("não foi possível trazer %s da nuvem: %w", name, err)
-			}
-			fetched = append(fetched, p)
-			out = append(out, p)
-			continue
-		}
-		if spec == nil || spec.Dest == nil {
+		if spec == nil || spec.CloudAccountId == 0 {
 			missing = append(missing, name)
 			continue
-		}
-		cfg, err := destConfig(spec.Dest)
-		if err != nil {
-			return nil, fetched, err
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fetched, err
 		}
-		al.logf("info", "trazendo %s do storage (não está no agente)", name)
-		if _, err := netdest.Fetch(ctx, cfg, c.destEnv(), spec.Dest.Folder, name, p, shaOf[name]); err != nil {
-			return nil, fetched, fmt.Errorf("não foi possível trazer %s do storage: %w", name, err)
+		err := c.fetchStored(ctx, spec, name, p, shaOf[name], al)
+		if err != nil && len(spec.Copies) > 0 && ctx.Err() == nil { // o storage principal falhou: tenta as cópias
+			al.logf("warn", "%v; tentando as cópias em outros storages", err)
+			if cerr := c.openFromCopies(ctx, spec, func(cs *pb.JobSpec) error {
+				return c.fetchStored(ctx, cs, name, p, shaOf[name], al)
+			}); cerr == nil {
+				err = nil
+			}
+		}
+		if err != nil {
+			return nil, fetched, err
 		}
 		fetched = append(fetched, p)
 		out = append(out, p)
@@ -535,4 +545,27 @@ func (c *Core) openRestoresDir() {
 func within(root, p string) bool {
 	rel, err := filepath.Rel(root, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// fetchStored traz o arquivo name do storage do spec (nuvem, pelo Server; storage de rede, direto) para dst.
+func (c *Core) fetchStored(ctx context.Context, spec *pb.JobSpec, name, dst, sha string, al *actionLog) error {
+	where := "storage"
+	if spec.CopyId != 0 {
+		where = "cópia"
+	}
+	if spec.Dest == nil { // nuvem: só o Server lê, e entrega ao agente
+		if err := c.fetchFromCloud(ctx, spec.JobId, spec.CopyId, name, dst, sha, al); err != nil {
+			return fmt.Errorf("não foi possível trazer %s da nuvem (%s): %w", name, where, err)
+		}
+		return nil
+	}
+	cfg, err := destConfig(spec.Dest)
+	if err != nil {
+		return err
+	}
+	al.logf("info", "trazendo %s do %s %s (não está no agente)", name, where, cfg.Label())
+	if _, err := netdest.Fetch(ctx, cfg, c.destEnv(), spec.Dest.Folder, name, dst, sha); err != nil {
+		return fmt.Errorf("não foi possível trazer %s do %s: %w", name, where, err)
+	}
+	return nil
 }

@@ -107,6 +107,17 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 		}
 		children = append(children, child)
 	}
+	copies, msg := s.buildCopies(ctx, parent, in.Copies)
+	if msg != "" {
+		return 0, 400, msg
+	}
+	if len(copies) > 0 {
+		for _, c := range children {
+			if c.Format == "dir" || c.CloudDirect {
+				return 0, 400, "etapa \"" + c.StepLabel + "\": as cópias em outros storages valem só no formato .tar.gz, sem a gravação direta no storage"
+			}
+		}
+	}
 	parent.BackupMode, parent.FullWeekday = "full", 0
 	if incremental { // o botão "Executar agora" oferece full/incremental quando alguma etapa de arquivos é incremental
 		parent.BackupMode, parent.FullWeekday = "incremental", fullDay
@@ -147,6 +158,12 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 		if !used[e.ID] {
 			_ = s.Store.DeleteJob(ctx, e.ID)
 		}
+	}
+	if err := s.Store.ReplaceJobCopies(ctx, parent.ID, copies); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, 400, "uma das cópias não pertence a este job"
+		}
+		return 0, 500, "erro interno"
 	}
 	s.pushAgent(ctx, parent.AgentID)
 	if oldAgent != 0 && oldAgent != parent.AgentID {

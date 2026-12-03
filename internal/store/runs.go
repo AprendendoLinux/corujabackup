@@ -41,6 +41,9 @@ type Run struct {
 	CancelRequested bool `json:"cancel_requested"`
 	// GroupUID: execução de uma etapa, parte da execução do job principal com esse uid
 	GroupUID string `json:"group_uid,omitempty"`
+	// CopiesTotal e CopiesOK: as cópias em outros storages desta execução e quantas foram conferidas (0.0.47)
+	CopiesTotal int `json:"copies_total"`
+	CopiesOK    int `json:"copies_ok"`
 }
 
 type RunLog struct {
@@ -52,7 +55,8 @@ type RunLog struct {
 
 const runSelect = `SELECT r.id, r.uid, r.job_id, j.name, r.agent_id, a.name, r.trigger_kind, r.scheduled_for, r.status, r.started_at, r.finished_at,
   r.bytes_source, r.bytes_output, r.files, r.sha256, r.output_name, COALESCE(r.error,''), r.created_at,
-  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,''), r.dest_name
+  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,''), r.dest_name,
+  (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id), (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id AND rc.status='ok')
   FROM runs r JOIN jobs j ON j.id=r.job_id JOIN agents a ON a.id=r.agent_id `
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
@@ -60,7 +64,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var sf, st, fi sql.NullTime
 	if err := r.Scan(&x.ID, &x.UID, &x.JobID, &x.JobName, &x.AgentID, &x.AgentName, &x.Trigger, &sf, &x.Status, &st, &fi,
 		&x.BytesSource, &x.BytesOutput, &x.Files, &x.SHA256, &x.OutputName, &x.Error, &x.CreatedAt,
-		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID, &x.DestName); err != nil {
+		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID, &x.DestName, &x.CopiesTotal, &x.CopiesOK); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -118,7 +122,8 @@ type Report struct {
 	CloudHash       string
 	CloudVerifiedBy string
 	BackupKind      string
-	GroupUID        string // etapa de um job com várias etapas: uid da execução do principal
+	GroupUID        string    // etapa de um job com várias etapas: uid da execução do principal
+	Copies          []RunCopy // final: o resultado de cada cópia em outro storage (0.0.47)
 }
 
 // ApplyReport grava (de forma idempotente) o que o agente informou. Nunca tira uma execução do estado final.
@@ -202,6 +207,9 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 			return false, 0, err
 		}
 		if err := setDestName(ctx, tx, id); err != nil {
+			return false, 0, err
+		}
+		if err := saveRunCopies(ctx, tx, id, r.JobID, r.Copies); err != nil {
 			return false, 0, err
 		}
 	} else {
@@ -452,6 +460,7 @@ type ActionResult struct {
 	CloudPath       string
 	CloudHash       string
 	CloudVerifiedBy string
+	CopyID          int64 // reenvio a uma cópia em outro storage (0.0.47)
 }
 
 const actionSeqBase = 10000
@@ -464,9 +473,9 @@ func (s *Store) ApplyActionLog(ctx context.Context, agentID int64, a ActionResul
 		return err
 	}
 	defer tx.Rollback()
-	var id, runAgent int64
-	var status, errText string
-	err = tx.QueryRowContext(ctx, "SELECT id, agent_id, status, COALESCE(error,'') FROM runs WHERE uid=? FOR UPDATE", a.RunUID).Scan(&id, &runAgent, &status, &errText)
+	var id, runAgent, jobID int64
+	var status, errText, cloudStatus string
+	err = tx.QueryRowContext(ctx, "SELECT id, agent_id, job_id, status, COALESCE(error,''), cloud_status FROM runs WHERE uid=? FOR UPDATE", a.RunUID).Scan(&id, &runAgent, &jobID, &status, &errText, &cloudStatus)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && runAgent != agentID) {
 		return ErrNotFound
 	}
@@ -486,6 +495,22 @@ func (s *Store) ApplyActionLog(ctx context.Context, agentID int64, a ActionResul
 		if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO run_logs (run_id, seq, at, level, text) VALUES (?,?,?,?,?)", id, next, l.At.UTC(), l.Level, txt); err != nil {
 			return err
 		}
+	}
+	if a.Kind == "reupload" && a.State == "ok" && a.CopyID != 0 { // cópia em outro storage
+		if err := saveRunCopies(ctx, tx, id, jobID, []RunCopy{{CopyID: a.CopyID, Status: "ok", Path: a.CloudPath, Hash: a.CloudHash, VerifiedBy: a.CloudVerifiedBy}}); err != nil {
+			return err
+		}
+		// o único aviso era a cópia que falhou: com todas conferidas, a execução fica como sucesso
+		var bad int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM run_copies WHERE run_id=? AND status<>'ok'", id).Scan(&bad); err != nil {
+			return err
+		}
+		if bad == 0 && status == "warning" && cloudStatus == "ok" && strings.HasPrefix(errText, CopyWarnPrefix) {
+			if _, err := tx.ExecContext(ctx, "UPDATE runs SET status='ok', error=NULL WHERE id=?", id); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	}
 	if a.Kind == "reupload" && a.State == "ok" {
 		if _, err := tx.ExecContext(ctx, "UPDATE runs SET cloud_status='ok', cloud_path=?, cloud_hash=?, cloud_verified_by=? WHERE id=?", a.CloudPath, a.CloudHash, a.CloudVerifiedBy, id); err != nil {

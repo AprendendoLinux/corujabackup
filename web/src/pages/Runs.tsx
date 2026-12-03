@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Job, PHASE, Run, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { Job, PHASE, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
 import { Badge, Button, Card, CopyBox, ErrorBox, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import PeriodPicker, { Period, presetPeriod } from '../Period'
@@ -74,7 +74,7 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
                 <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
                 <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
                 <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
-                <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` ${r.progress_pct}%` : ''}</div>}</td>
+                <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{(r.phase === 'uploading' || r.phase === 'copying') ? ` ${r.progress_pct}%` : ''}</div>}</td>
                 <td data-card="full" className="p-3"><StorageCell r={r} /></td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
@@ -95,6 +95,8 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
   const [run, setRun] = useState<Run | null>(null)
   const [steps, setSteps] = useState<Run[] | null>(null) // job com várias etapas: o resultado de cada uma
   const [groupRun, setGroupRun] = useState(0)            // etapa: a execução do job principal
+  const [copies, setCopies] = useState<RunCopy[]>([])     // cópias em outros storages (0.0.47)
+  const [pendingCopies, setPendingCopies] = useState<{ copy_id: number; label: string }[]>([]) // cópias do job sem este backup
   const [job, setJob] = useState<JobInfo>({})
   const [logs, setLogs] = useState<RunLog[]>([])
   const [note, setNote] = useState('')
@@ -118,7 +120,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
   }, [])
 
   const load = useCallback(() => {
-    api<{ run: Run; logs: RunLog[]; job: JobInfo; steps?: Run[]; group_run_id?: number }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setJob(d.job ?? {}); merge(d.logs); setSteps(d.steps ?? null); setGroupRun(d.group_run_id ?? 0) }).catch((x) => setErr((x as ApiError).message))
+    api<{ run: Run; logs: RunLog[]; job: JobInfo; steps?: Run[]; group_run_id?: number; copies?: RunCopy[]; pending_copies?: { copy_id: number; label: string }[] }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setCopies(d.copies ?? []); setPendingCopies(d.pending_copies ?? []); setJob(d.job ?? {}); merge(d.logs); setSteps(d.steps ?? null); setGroupRun(d.group_run_id ?? 0) }).catch((x) => setErr((x as ApiError).message))
   }, [id, merge])
   useEffect(() => { load() }, [load])
 
@@ -170,8 +172,8 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
       {note && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">{note}</div>}
       {running && r.phase && (
         <div>
-          <div className="mb-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{r.phase === 'uploading' ? ` · ${r.progress_pct}%` : ''}</div>
-          <div className="h-2 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${r.phase === 'uploading' ? r.progress_pct : 8}%` }} /></div>
+          <div className="mb-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{(r.phase === 'uploading' || r.phase === 'copying') ? ` · ${r.progress_pct}%` : ''}</div>
+          <div className="h-2 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${r.phase === 'uploading' || r.phase === 'copying' ? r.progress_pct : 8}%` }} /></div>
         </div>
       )}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
@@ -183,6 +185,12 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
         </>)}
         {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'envio falhou'})`} v={r.dest_name ? `${r.dest_name} › ${r.cloud_path || '—'}` : r.cloud_path || '—'} /></div>}
+        {copies.map((c, i) => (
+          <div key={c.copy_id} className="col-span-2 sm:col-span-3">
+            <Item k={`Cópia ${i + 1} (${c.status === 'ok' ? `conferida por ${c.verified_by}` : c.status === 'skipped' ? 'não enviada' : 'envio falhou'})`}
+              v={c.status === 'ok' ? `${c.label} › ${c.path || '—'}` : `${c.label}${c.error ? ` · ${c.error}` : ''}`} />
+          </div>
+        ))}
       </dl>
 
       {groupRun > 0 && <button className="text-sm text-primary hover:underline" onClick={() => onOpen(groupRun)}>← Esta é uma etapa de um job com várias etapas: ver a execução completa</button>}
@@ -201,6 +209,24 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {canAct && (copies.length > 0 || pendingCopies.length > 0) && !isDir && (
+        <div className="space-y-2 rounded-lg border border-border bg-bg p-3">
+          <div className="font-medium">Cópias em outros storages</div>
+          {copies.map((c, i) => (
+            <div key={c.copy_id} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate" title={c.path || c.error}>{i + 1}. {c.label} · {c.status === 'ok' ? <span className="text-ok">conferida</span> : <span className="text-danger">{c.status === 'skipped' ? 'não enviada' : 'falhou'}</span>}</span>
+              {c.status === 'ok' && !c.net && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-medium hover:bg-bg" href={`/api/runs/${r.id}/download?copy=${c.copy_id}`}>⬇ Baixar desta cópia</a>}
+              {c.status !== 'ok' && <Button variant="ghost" onClick={async () => await confirmar({ title: `Reenviar à cópia em ${c.label}?`, message: 'O arquivo deste backup que está no agente é enviado de novo a esta cópia e conferido lá.', confirmLabel: 'Reenviar', icon: 'enviar' }) && post(`/api/runs/${r.id}/reupload?copy=${c.copy_id}`, undefined, 'Pedido enviado ao agente; acompanhe o log abaixo.')}>☁ Reenviar à cópia</Button>}
+            </div>
+          ))}
+          {pendingCopies.map((c) => (
+            <div key={c.copy_id} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{c.label} · <span className="text-muted">ainda não tem este backup (cópia criada depois)</span></span>
+              <Button variant="ghost" onClick={async () => await confirmar({ title: `Enviar à cópia em ${c.label}?`, message: 'O arquivo deste backup que está no agente é enviado a esta cópia e conferido lá. Só funciona se o arquivo ainda estiver no agente.', confirmLabel: 'Enviar', icon: 'enviar' }) && post(`/api/runs/${r.id}/reupload?copy=${c.copy_id}`, undefined, 'Pedido enviado ao agente; acompanhe o log abaixo.')}>☁ Enviar a esta cópia</Button>
+            </div>
+          ))}
         </div>
       )}
       {canAct && <RestorePanel run={r} job={job} onAction={(p, b) => post(p, b, 'Pedido enviado ao agente; acompanhe o log abaixo.')} />}
@@ -229,7 +255,7 @@ function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction
       <div className="font-medium">Restauração e ações</div>
       <div className="flex flex-wrap items-center gap-2">
         {inCloud && job.net_destination && !isDir && <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/fetch`, undefined)}>⬇ Trazer do storage para o agente</Button>}
-        {inCloud && !job.net_destination && <a className="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-sm font-medium text-primary-contrast hover:opacity-90" href={`/api/runs/${run.id}/download`}>⬇ Baixar da nuvem</a>}
+        {(inCloud && !job.net_destination || (run.copies_ok ?? 0) > 0) && <a className="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-sm font-medium text-primary-contrast hover:opacity-90" href={`/api/runs/${run.id}/download`}>⬇ Baixar da nuvem</a>}
         {run.cloud_status === 'failed' && job.has_cloud && !isDir && <Button variant="ghost" onClick={async () => await confirmar({ title: 'Reenviar ao storage?', message: 'O arquivo local deste backup é enviado de novo e conferido.', confirmLabel: 'Reenviar', icon: 'enviar' }) && onAction(`/api/runs/${run.id}/reupload`, undefined)}>☁ Reenviar ao storage</Button>}
         <input aria-label="Pasta de destino" className="w-56 rounded-lg border border-border bg-surface px-3 py-2 text-sm" placeholder="pasta de restauração (opcional)" value={target} onChange={(e) => setTarget(e.target.value)} />
         <Button variant="ghost" onClick={() => onAction(`/api/runs/${run.id}/extract`, { target, open_perms: openPerms }, undefined)}>{isDir ? '📂 Copiar a pasta para o agente' : '📂 Extrair no agente'}</Button>
@@ -341,6 +367,9 @@ function StorageCell({ r }: { r: Run }) {
     <div className="max-w-[12rem] max-sm:max-w-none">
       <div className="truncate max-sm:whitespace-normal" title={name}>☁ {name}</div>
       {r.cloud_status === 'ok' ? <div className="text-xs text-muted">enviado e conferido</div> : <div className="text-xs text-danger">envio falhou</div>}
+      {!!r.copies_total && (r.copies_ok === r.copies_total
+        ? <div className="text-xs text-muted">+ {r.copies_total} cópia{r.copies_total > 1 ? 's' : ''} conferida{r.copies_total > 1 ? 's' : ''}</div>
+        : <div className="text-xs text-accent">{r.copies_total - (r.copies_ok ?? 0)} de {r.copies_total} cópia{r.copies_total > 1 ? 's' : ''} sem o arquivo</div>)}
     </div>
   )
 }

@@ -86,6 +86,17 @@ func (s *Server) jobPresence(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 					present[n] = true
 				}
 			}
+			for _, cf := range bf.Copies { // cópias em storages de rede e S3 (0.0.47)
+				if cf.Error != "" {
+					ok = false
+					out.Errors = append(out.Errors, "cópia em "+cf.Label+": "+cf.Error)
+					continue
+				}
+				out.Where = append(out.Where, "cópia em "+cf.Label)
+				for _, n := range cf.Files {
+					present[n] = true
+				}
+			}
 			if bf.HasDest {
 				if bf.DestError != "" {
 					ok = false
@@ -113,6 +124,30 @@ func (s *Server) jobPresence(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 				for _, n := range names {
 					present[n] = true
 				}
+			}
+		}
+	}
+	// cópias nas nuvens: o Server lista, como no principal (as de rede o agente já listou)
+	if copies, err := s.Store.CopiesOf(r.Context(), job); err == nil && s.Clouds != nil && job.Format != "dir" && !job.CloudDirect {
+		for _, c := range copies {
+			if cfg, err := s.Clouds.DestConfig(r.Context(), c.CloudAccountID); err != nil || cfg != nil {
+				continue
+			}
+			name := "nuvem"
+			if acc, err := s.Store.GetCloud(r.Context(), c.CloudAccountID); err == nil {
+				name = acc.Name
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+			names, err := s.Clouds.Files(ctx, c.CloudAccountID, c.CloudFolder)
+			cancel()
+			if err != nil {
+				ok = false
+				out.Errors = append(out.Errors, "cópia em "+name+": "+err.Error())
+				continue
+			}
+			out.Where = append(out.Where, "cópia em "+name)
+			for _, n := range names {
+				present[n] = true
 			}
 		}
 	}

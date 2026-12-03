@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
@@ -69,29 +70,57 @@ func (o *Options) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// HashFile calcula todos os hashes numa leitura do arquivo.
-func HashFile(ctx context.Context, path string) (cloud.Digest, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return cloud.Digest{}, err
+// streamHash calcula os hashes do arquivo durante o envio (0.0.48): cada pedaço lido para subir é somado numa goroutine
+// enquanto o pedaço sobe, na ordem e uma vez só (um pedaço reenviado não é somado de novo). Antes, o arquivo inteiro era
+// relido só para os hashes antes do primeiro byte subir.
+type streamHash struct {
+	f    *os.File
+	sums *cloud.Sums
+	done int64 // bytes já somados
+	wg   sync.WaitGroup
+}
+
+// feed soma a parte ainda não somada de buf (lido do arquivo na posição off). O buffer não pode ser reaproveitado antes
+// de wait.
+func (h *streamHash) feed(buf []byte, off int64) {
+	h.wg.Wait()
+	end := off + int64(len(buf))
+	if off > h.done || end <= h.done { // um buraco (não acontece) é lido do arquivo no fim, em digest
+		return
 	}
-	defer f.Close()
-	s := cloud.NewSums()
-	buf := make([]byte, 1<<20)
-	for {
-		if ctx.Err() != nil {
-			return cloud.Digest{}, ctx.Err()
-		}
-		n, err := f.Read(buf)
-		s.Write(buf[:n])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
+	part := buf[h.done-off:]
+	h.done = end
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		_, _ = h.sums.Write(part)
+	}()
+}
+
+func (h *streamHash) wait() { h.wg.Wait() }
+
+// digest termina a soma (lendo do arquivo o que não passou pelo envio) e devolve os hashes.
+func (h *streamHash) digest(ctx context.Context, total int64) (cloud.Digest, error) {
+	h.wg.Wait()
+	if h.done < total {
+		if _, err := io.Copy(h.sums, ctxReader{ctx, io.NewSectionReader(h.f, h.done, total-h.done)}); err != nil {
 			return cloud.Digest{}, err
 		}
+		h.done = total
 	}
-	return s.Digest(), nil
+	return h.sums.Digest(), nil
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // Upload envia path pela sessão e confere o resultado com os hashes que a própria nuvem devolve.
@@ -110,13 +139,12 @@ func Upload(ctx context.Context, sess Session, path string, opt Options) (Result
 	if total == 0 {
 		return res, errors.New("arquivo vazio")
 	}
-	if res.Digest, err = HashFile(ctx, path); err != nil {
-		return res, err
-	}
+	sh := &streamHash{f: f, sums: cloud.NewSums()}
+	defer sh.wait()
 	switch sess.Protocol {
 	case "graph", "gdrive":
 	case "dropbox":
-		return uploadDropbox(ctx, sess, f, res, total, opt)
+		return uploadDropbox(ctx, sess, f, sh, res, total, opt)
 	default:
 		return res, fmt.Errorf("protocolo de envio desconhecido (%q): atualize o agente", sess.Protocol)
 	}
@@ -143,7 +171,9 @@ func Upload(ctx context.Context, sess Session, path string, opt Options) (Result
 		if _, err := f.ReadAt(buf[:n], offset); err != nil && err != io.EOF {
 			return res, err
 		}
+		sh.feed(buf[:n], offset) // os hashes deste pedaço são calculados enquanto ele sobe
 		body, next, err := putChunk(ctx, opt.client(), sess, buf[:n], offset, total)
+		sh.wait()
 		switch {
 		case err == nil:
 			attempt = 0
@@ -155,6 +185,8 @@ func Upload(ctx context.Context, sess Session, path string, opt Options) (Result
 				opt.Progress(offset, total)
 			}
 		case errors.Is(err, errRetry):
+			// depois de uma falha, o cliente HTTP ainda pode estar lendo o pedaço: o próximo vai num buffer novo
+			buf = make([]byte, chunk)
 			attempt++
 			if attempt > retries {
 				return res, fmt.Errorf("o envio falhou após %d tentativas: %w", retries, errors.Unwrap(err))
@@ -179,6 +211,9 @@ func Upload(ctx context.Context, sess Session, path string, opt Options) (Result
 	}
 	if final == nil {
 		return res, errors.New("a nuvem não confirmou o fim do envio")
+	}
+	if res.Digest, err = sh.digest(ctx, total); err != nil {
+		return res, err
 	}
 	return finish(sess, final, res, total)
 }

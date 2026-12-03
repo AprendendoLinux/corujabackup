@@ -10,7 +10,6 @@ package agentcore
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
+	"github.com/klauspost/compress/gzip"
 )
 
 // openArchive abre o backup name para leitura: inteiro (end <= 0) ou só o trecho [off, end). Procura no agente, depois

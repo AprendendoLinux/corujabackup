@@ -271,7 +271,7 @@ func TestUploadCancelamento(t *testing.T) {
 	path, data := writeFile(t, 30*1024*1024)
 	sess, _ := od.NewUpload(context.Background(), "A", "j-20261126-000000.tar.gz", int64(len(data)))
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := uploader.Upload(ctx, uploader.Session{Protocol: "graph", URL: sess.URL, ChunkSize: sess.ChunkSize}, path,
+	_, err := uploader.Upload(ctx, uploader.Session{Protocol: "graph", URL: sess.URL, ChunkSize: 10 * 327680}, path, // vários pedaços
 		uploader.Options{Progress: func(sent, total int64) { cancel() }})
 	if err != context.Canceled {
 		t.Fatalf("esperava cancelamento: %v", err)

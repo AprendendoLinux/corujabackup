@@ -8,6 +8,8 @@ require (
 	github.com/go-pdf/fpdf v0.9.0
 	github.com/go-sql-driver/mysql v1.10.2
 	github.com/jlaffaye/ftp v0.2.4
+	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/pgzip v1.3.0
 	github.com/pkg/sftp v1.13.13
 	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/crypto v0.59.0

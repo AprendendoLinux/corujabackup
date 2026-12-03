@@ -5,7 +5,6 @@ package agentcore
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,10 +13,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+	"github.com/klauspost/compress/gzip"
 )
 
 type archiveOut interface {
@@ -55,6 +57,7 @@ func archiveName(prefix string, loc *time.Location, now time.Time, kind string, 
 type localOut struct {
 	dest, name, final, tmp string
 	f                      *os.File
+	blocks                 []Block // índice de blocos do arquivo gerado (conferência em paralelo)
 }
 
 func (o *localOut) begin(prefix string, loc *time.Location, now time.Time, kind string) (string, io.Writer, error) {
@@ -84,7 +87,11 @@ func (o *localOut) commit(ctx context.Context, sha string, entries int64) error 
 		_ = os.Remove(o.tmp)
 		return err
 	}
-	if err := VerifyArchive(ctx, o.final, sha, entries); err != nil {
+	verify := func() error { return VerifyArchive(ctx, o.final, sha, entries) }
+	if len(o.blocks) > 0 {
+		verify = func() error { return verifyBlocks(ctx, o.final, o.blocks, entries) }
+	}
+	if err := verify(); err != nil {
 		_ = os.Remove(o.final)
 		return fmt.Errorf("verificação falhou (arquivo removido): %w", err)
 	}
@@ -135,6 +142,113 @@ func (o *directOut) abort() {
 }
 
 // ---------------------------------------------------------------- conferência
+
+// verifyBlocks confere um .tar.gz local em paralelo, bloco a bloco (0.0.48): cada bloco é relido, comparado com o
+// SHA-256 gravado na geração e descompactado, com todos os itens do tar lidos. Como os blocos cobrem o arquivo inteiro,
+// sem buracos, conferir todos equivale a conferir o SHA-256 do arquivo.
+func verifyBlocks(ctx context.Context, path string, blocks []Block, wantEntries int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	var pos int64
+	for _, b := range blocks {
+		if b.O != pos || b.E <= b.O {
+			return errors.New("índice de blocos com buracos")
+		}
+		pos = b.E
+	}
+	if pos != st.Size() {
+		return fmt.Errorf("o arquivo tem %d bytes, os blocos somam %d", st.Size(), pos)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu      sync.Mutex
+		first   error
+		entries atomic.Int64
+		next    atomic.Int64
+		wg      sync.WaitGroup
+	)
+	for range min(Threads, len(blocks)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(blocks) || ctx.Err() != nil {
+					return
+				}
+				n, err := verifyBlock(ctx, f, blocks[i])
+				if err != nil {
+					mu.Lock()
+					if first == nil {
+						first = fmt.Errorf("bloco %d de %d: %w", i+1, len(blocks), err)
+					}
+					mu.Unlock()
+					cancel()
+					return
+				}
+				entries.Add(n)
+			}
+		}()
+	}
+	wg.Wait()
+	if first != nil {
+		return first
+	}
+	if ctx.Err() != nil {
+		return ErrCanceled
+	}
+	if wantEntries > 0 && entries.Load() != wantEntries {
+		return fmt.Errorf("o tar tem %d itens, esperado %d", entries.Load(), wantEntries)
+	}
+	return nil
+}
+
+// verifyBlock relê um bloco: SHA-256 dos bytes comprimidos e os itens do tar (devolve quantos são).
+func verifyBlock(ctx context.Context, f *os.File, b Block) (int64, error) {
+	h := sha256.New()
+	r := io.TeeReader(io.NewSectionReader(f, b.O, b.E-b.O), h)
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return 0, err
+	}
+	gz.Multistream(false)
+	tr := tar.NewReader(gz)
+	var n int64
+	for {
+		if ctx.Err() != nil {
+			return 0, ErrCanceled
+		}
+		_, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			return 0, err
+		}
+		n++
+	}
+	if _, err := io.Copy(io.Discard, gz); err != nil { // fim do membro gzip: confere o CRC
+		return 0, err
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return 0, err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != b.H {
+		return 0, errors.New("SHA-256 diferente do gravado")
+	}
+	return n, nil
+}
 
 // VerifyArchive confere um .tar.gz local: SHA-256 do arquivo e todos os itens do tar legíveis.
 func VerifyArchive(ctx context.Context, path, wantSHA string, wantEntries int64) error {

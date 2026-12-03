@@ -16,7 +16,6 @@ package agentcore
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,6 +36,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
+	"github.com/klauspost/compress/gzip"
 )
 
 const (
@@ -235,7 +235,8 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		work = make(chan item, n)
 		for i := 0; i < n; i++ {
 			wg.Add(1)
-			go func() {
+			// o canal vai como parâmetro: finish() zera a variável, e um worker que começasse depois disso leria nil
+			go func(work chan item) {
 				defer wg.Done()
 				for it := range work {
 					if wctx.Err() == nil {
@@ -244,7 +245,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 						}
 					}
 				}
-			}()
+			}(work)
 		}
 	}
 	finish := func() {

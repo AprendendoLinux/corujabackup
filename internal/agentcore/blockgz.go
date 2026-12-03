@@ -7,20 +7,38 @@ package agentcore
 // cada bloco: ~0,1% maior). O catálogo guarda a posição e o SHA-256 de cada bloco e o bloco de cada item.
 
 import (
-	"compress/gzip"
-	"crypto/sha256"
 	"encoding/hex"
-	"hash"
 	"io"
+	"os"
+	"runtime"
+	"strconv"
+
+	"github.com/klauspost/pgzip"
 )
+
+// Compressão em paralelo (0.0.48): cada bloco continua sendo um membro gzip comum, mas comprimido em pedaços de 1 MiB por
+// vários núcleos ao mesmo tempo (cada pedaço usa o fim do anterior como dicionário, então a taxa quase não muda). O
+// formato do arquivo é o mesmo: os leitores antigos e o tar -xzf leem igual.
+const gzChunk = 1 << 20
+
+// Threads é quantos núcleos a compressão e a conferência usam: metade dos núcleos da máquina (de 1 a 8), para o backup não
+// disputar a CPU com os serviços dela. CORUJA_THREADS (no ambiente ou no arquivo de configuração do agente) muda o valor.
+var Threads = threadsFrom(os.Getenv("CORUJA_THREADS"), runtime.NumCPU())
+
+func threadsFrom(env string, cpus int) int {
+	if n, err := strconv.Atoi(env); err == nil && n > 0 {
+		return min(n, 64)
+	}
+	return max(1, min(cpus/2, 8))
+}
 
 var blockTarget int64 = 64 << 20 // variável só para os testes gerarem vários blocos com arquivos pequenos
 
 type blockGz struct {
 	out    *countingWriter // saída comprimida: out.n é a posição no arquivo
-	h      hash.Hash       // SHA-256 do bloco atual (bytes comprimidos)
+	h      *asyncHash      // SHA-256 do bloco atual (bytes comprimidos)
 	mw     io.Writer
-	zw     *gzip.Writer
+	zw     *pgzip.Writer
 	start  int64
 	raw    int64
 	target int64
@@ -28,9 +46,10 @@ type blockGz struct {
 }
 
 func newBlockGz(out *countingWriter, target int64) *blockGz {
-	b := &blockGz{out: out, h: sha256.New(), target: target}
-	b.mw = io.MultiWriter(out, b.h)
-	b.zw = gzip.NewWriter(b.mw)
+	b := &blockGz{out: out, h: newAsyncHash(), target: target}
+	b.mw = blockSink{b}
+	b.zw, _ = pgzip.NewWriterLevel(b.mw, pgzip.DefaultCompression)
+	b.setThreads()
 	return b
 }
 
@@ -54,15 +73,32 @@ func (b *blockGz) cut() error {
 	if err := b.zw.Close(); err != nil {
 		return err
 	}
-	b.blocks = append(b.blocks, Block{O: b.start, E: b.out.n, H: hex.EncodeToString(b.h.Sum(nil))})
-	b.h.Reset()
+	b.blocks = append(b.blocks, Block{O: b.start, E: b.out.n, H: hex.EncodeToString(b.h.Sum())})
+	b.h = newAsyncHash()
 	b.start, b.raw = b.out.n, 0
 	b.zw.Reset(b.mw)
+	b.setThreads()
 	return nil
 }
 
-// Close fecha o último bloco.
-func (b *blockGz) Close() error { return b.cut() }
+// blockSink grava a saída comprimida e alimenta o hash do bloco atual (que muda a cada corte).
+type blockSink struct{ b *blockGz }
+
+func (s blockSink) Write(p []byte) (int, error) {
+	n, err := s.b.out.Write(p)
+	_, _ = s.b.h.Write(p[:n])
+	return n, err
+}
+
+// setThreads aplica a concorrência (o Reset do pgzip volta ao padrão, que é usar todos os núcleos).
+func (b *blockGz) setThreads() { _ = b.zw.SetConcurrency(gzChunk, Threads) }
+
+// Close fecha o último bloco (e encerra a goroutine do hash do bloco seguinte, que não vai existir).
+func (b *blockGz) Close() error {
+	err := b.cut()
+	b.h.Sum()
+	return err
+}
 
 // SetBlockTargetForTest muda o tamanho alvo dos blocos (só para testes de outros pacotes) e devolve o anterior.
 func SetBlockTargetForTest(n int64) int64 {

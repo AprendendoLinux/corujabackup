@@ -17,7 +17,7 @@ import (
 const (
 	gdriveAPI    = "https://www.googleapis.com/drive/v3"
 	gdriveUpload = "https://www.googleapis.com/upload/drive/v3"
-	gdriveChunk  = 32 * 262144 // 8 MiB: múltiplo de 256 KiB
+	gdriveChunk  = 256 * 262144 // 64 MiB: múltiplo de 256 KiB (0.0.48: pedaços maiores sobem bem mais rápido; 8 MiB era ~56% mais lento)
 	// drive.file: o app só enxerga o que ele mesmo criou (suficiente para backups e mais seguro que acesso total).
 	gdriveScope = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email"
 	folderMIME  = "application/vnd.google-apps.folder"

@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 )
@@ -25,7 +27,7 @@ const (
 	dropboxAPI        = "https://api.dropboxapi.com/2"
 	dropboxContent    = "https://content.dropboxapi.com/2"
 	dropboxBlock      = 4 << 20
-	dropboxChunk      = 8 << 20
+	dropboxChunk      = 64 << 20 // 0.0.48: pedaços maiores sobem mais rápido (múltiplo de 4 MiB; o Dropbox aceita até 150 MiB)
 )
 
 // DropboxHash implementa o "content_hash" do Dropbox: SHA-256 de cada bloco de 4 MiB e, no fim, o SHA-256 da
@@ -40,6 +42,26 @@ func NewDropboxHash() *DropboxHash { return &DropboxHash{block: sha256.New()} }
 
 func (d *DropboxHash) Write(p []byte) (int, error) {
 	total := len(p)
+	if d.n == 0 && len(p) >= 2*dropboxBlock { // blocos inteiros: cada um é independente, então vão em paralelo
+		full := len(p) / dropboxBlock
+		sums := make([][32]byte, full)
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2)) // metade dos núcleos, como a compressão
+		for i := range full {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				sums[i] = sha256.Sum256(p[i*dropboxBlock : (i+1)*dropboxBlock])
+				<-sem
+			}()
+		}
+		wg.Wait()
+		for i := range sums {
+			d.all = append(d.all, sums[i][:]...)
+		}
+		p = p[full*dropboxBlock:]
+	}
 	for len(p) > 0 {
 		k := min(dropboxBlock-d.n, len(p))
 		d.block.Write(p[:k])

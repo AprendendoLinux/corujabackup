@@ -2,7 +2,6 @@ package agentcore
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,6 +22,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/mikrotik"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
+	"github.com/klauspost/compress/gzip"
 )
 
 func randName() string {

@@ -37,10 +37,10 @@ const (
 	// VerifyParts: o próprio serviço confere o SHA-256 de cada parte ao receber (padrão no S3).
 	VerifyParts = "parts"
 
-	s3MinPart      = 16 << 20 // 16 MiB
-	s3MaxCopy      = 5 << 30  // 5 GiB: acima disso a cópia é em partes
-	s3CopyPart     = 1 << 30  // 1 GiB por parte na cópia em partes
-	s3MaxBuffered  = 64 << 20 // memória máxima em partes sendo enviadas ao mesmo tempo
+	s3MinPart      = 16 << 20  // 16 MiB
+	s3MaxCopy      = 5 << 30   // 5 GiB: acima disso a cópia é em partes
+	s3CopyPart     = 1 << 30   // 1 GiB por parte na cópia em partes
+	s3MaxBuffered  = 128 << 20 // memória máxima em partes sendo enviadas ao mesmo tempo (0.0.48: 64 MiB deixava os arquivos acima de 16 GB, de partes de 64 MiB, subindo uma parte por vez)
 	s3EmptySHA     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	s3VerifiedBy   = "s3-sha256"
 	s3DefaultRegio = "us-east-1"

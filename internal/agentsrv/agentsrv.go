@@ -108,6 +108,9 @@ func (s *Server) specFor(j store.Job) *pb.JobSpec {
 			}
 		}
 	}
+	if j.CloudAccountID != nil && s.Cloud != nil {
+		sp.Copies = s.copySpecs(j)
+	}
 	if j.Kind == "mikrotik" {
 		if c, err := j.OpenMikrotik(s.Box); err == nil && c != nil {
 			sp.Mikrotik = &pb.MikrotikSpec{Host: c.Host, Port: int32(c.Port), User: c.User, Password: c.Password, PrivateKey: c.PrivateKey, HostKey: c.HostKey,
@@ -126,6 +129,40 @@ func (s *Server) specFor(j store.Job) *pb.JobSpec {
 		}
 	}
 	return sp
+}
+
+// copySpecs monta as cópias em outros storages do job (0.0.47): as dele ou, numa etapa, as do principal. Só no formato
+// .tar.gz e sem a gravação direta (o Server já recusa outra combinação ao salvar; aqui é a segunda trava).
+func (s *Server) copySpecs(j store.Job) []*pb.CopySpec {
+	if j.Format == "dir" || j.CloudDirect {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	list, err := s.Store.CopiesOf(ctx, &j)
+	if err != nil {
+		slog.Error("não foi possível ler as cópias do job", "job", j.Name, "erro", err.Error())
+		return nil
+	}
+	var out []*pb.CopySpec
+	for _, c := range list {
+		vj := j.WithCopy(c)
+		cs := &pb.CopySpec{CopyId: c.ID, CloudAccountId: c.CloudAccountID, CloudFolder: vj.CloudFolder}
+		if acc, err := s.Store.GetCloud(ctx, c.CloudAccountID); err == nil {
+			cs.Label = acc.Name
+		}
+		d, err := s.Cloud.JobDest(ctx, vj)
+		if err != nil {
+			slog.Error("não foi possível ler o storage da cópia", "job", j.Name, "cópia", c.ID, "erro", err.Error())
+			continue
+		}
+		if d != nil {
+			b, _ := json.Marshal(d)
+			cs.Dest = &pb.DestSpec{Type: d.Type, Config: b, Folder: vj.CloudFolder, Keep: int32(vj.CloudKeep), KeepDays: int32(vj.CloudKeepDays)}
+		}
+		out = append(out, cs)
+	}
+	return out
 }
 
 func (s *Server) enqueue(agentID int64, m *pb.ServerMessage) error {
@@ -198,6 +235,13 @@ func reportFrom(agentID int64, r *pb.RunReport) store.Report {
 		if out.Final {
 			out.Status = "failed"
 		}
+	}
+	for i, c := range r.Copies {
+		if i >= store.MaxCopies*2 {
+			break
+		}
+		out.Copies = append(out.Copies, store.RunCopy{CopyID: c.CopyId, Label: clip(c.Label, 200), Status: c.Status, Path: clip(c.Path, 1024),
+			Hash: clip(c.Hash, 255), VerifiedBy: clip(c.VerifiedBy, 40), Error: clip(c.Error, 2000)})
 	}
 	for i, l := range r.Logs {
 		if i >= 3000 {
@@ -532,10 +576,18 @@ var backupNameRE = bkname.Any
 
 // jobForUpload valida que o arquivo pedido pertence a um job deste agente que tem destino de nuvem, com nome no
 // padrão do job (o agente não consegue gravar nomes arbitrários na nuvem).
-func (s *Server) jobForUpload(ctx context.Context, a *store.Agent, jobID int64, fileName string) (*store.Job, error) {
+func (s *Server) jobForUpload(ctx context.Context, a *store.Agent, jobID, copyID int64, fileName string) (*store.Job, error) {
 	j, err := s.Store.GetJob(ctx, jobID)
 	if err != nil || j.AgentID != a.ID {
 		return nil, errors.New("job desconhecido para este agente")
+	}
+	if copyID != 0 { // cópia em outro storage: o mesmo caminho, com o storage da cópia
+		c, err := s.Store.CopyOf(ctx, j, copyID)
+		if err != nil {
+			return nil, errors.New("esta cópia não existe mais no job (foi removida?)")
+		}
+		vj := j.WithCopy(*c)
+		j = &vj
 	}
 	if j.CloudAccountID == nil || s.Cloud == nil {
 		return nil, errors.New("este job não tem destino de nuvem")
@@ -553,7 +605,7 @@ func (s *Server) handleUploadRequest(ctx context.Context, a *store.Agent, r *pb.
 	if r.Size <= 0 {
 		return deny("tamanho inválido")
 	}
-	j, err := s.jobForUpload(ctx, a, r.JobId, r.FileName)
+	j, err := s.jobForUpload(ctx, a, r.JobId, r.CopyId, r.FileName)
 	if err != nil {
 		return deny(err.Error())
 	}
@@ -571,7 +623,7 @@ func (s *Server) handleUploadDone(ctx context.Context, a *store.Agent, d *pb.Upl
 		v.RequestId = d.RequestId
 		return &pb.ServerMessage{Body: &pb.ServerMessage_UploadVerdict{UploadVerdict: v}}
 	}
-	j, err := s.jobForUpload(ctx, a, d.JobId, d.FileName)
+	j, err := s.jobForUpload(ctx, a, d.JobId, d.CopyId, d.FileName)
 	if err != nil {
 		return reply(&pb.UploadVerdict{Ok: false, Message: err.Error()})
 	}
@@ -639,7 +691,7 @@ func (s *Server) applyAction(ctx context.Context, agentID int64, al *pb.ActionLo
 		return time.UnixMilli(v).UTC()
 	}
 	res := store.ActionResult{RunUID: al.RunUid, Kind: al.Kind, State: al.State, Message: clip(al.Message, 500), CloudStatus: al.CloudStatus,
-		CloudPath: clip(al.CloudPath, 700), CloudHash: clip(al.CloudHash, 100), CloudVerifiedBy: clip(al.CloudVerifiedBy, 12)}
+		CloudPath: clip(al.CloudPath, 700), CloudHash: clip(al.CloudHash, 100), CloudVerifiedBy: clip(al.CloudVerifiedBy, 12), CopyID: al.CopyId}
 	for i, l := range al.Logs {
 		if i >= 500 {
 			break

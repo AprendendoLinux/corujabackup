@@ -9,6 +9,7 @@ import { ScheduleEditor, describeSched } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
 import { EventPicker, ListPicker } from './Strategy'
+import { CopiesEditor, CopyState, copiesCheck, copiesInitial, copiesPayload, copyLabel } from './JobCopies'
 
 type JobNotify = { mode: 'default' | 'custom' | 'off'; events: string[]; channel_ids: number[] }
 
@@ -87,7 +88,7 @@ export default function Jobs({ me }: { me: User }) {
                 <tr key={j.id} className="border-b border-border align-top last:border-0">
                   <td className="p-3">
                     <b>{j.name}</b> {!j.enabled && <Badge tone="off">Pausado</Badge>}
-                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}{j.dest_share ? ` › ${j.dest_share}` : ''}</span> : 'só local'}</div>
+                    <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}{j.dest_share ? ` › ${j.dest_share}` : ''}</span> : 'só local'}{!!j.copies?.length && <span title={j.copies.map((c) => copyLabel(c, clouds)).join(' · ')}> + {j.copies.length} cópia{j.copies.length > 1 ? 's' : ''}</span>}</div>
                   </td>
                   <td className="p-3 text-muted">{describeSched(j.cron)}<div className="text-xs">{j.timezone}</div></td>
                   <td className="p-3 text-muted">{j.enabled ? fmtDate(j.next_run_at) : '—'}</td>
@@ -155,12 +156,12 @@ function retentionText(keep: number, days: number, where: string, inc = false) {
   return `${at} ficam ${inc ? 'as últimas ' + u(keep || 7) : `as ${keep || 7} cópias mais recentes`}.`.trim()
 }
 
-const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando ao destino', verifying: 'Conferindo' }
+const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando ao destino', verifying: 'Conferindo', copying: 'Enviando às cópias' }
 
 /** Execução em andamento: indicador girando, fase e andamento, atualizados a cada 2 s. */
 function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
   const queued = run.status === 'queued'
-  const pct = run.phase === 'uploading' && run.progress_pct > 0 ? run.progress_pct : null
+  const pct = (run.phase === 'uploading' || run.phase === 'copying') && run.progress_pct > 0 ? run.progress_pct : null
   if (run.cancel_requested) {
     return (
       <a href={`#/historico?job=${run.job_id}`} className="block min-w-40" aria-live="polite">
@@ -207,6 +208,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const [db, setDb] = useState<DbState>(() => dbInitial(job))
   const [mt, setMt] = useState(() => mtInitial(job?.mikrotik))
   const [steps, setSteps] = useState<StepState[]>(() => stepsInitial(stepJobs))
+  const [copies, setCopies] = useState<CopyState[]>(() => copiesInitial(job?.copies))
   const isGroup = f.kind === 'group'
   const filesLike = f.kind === 'files' || isGroup // backup incremental e formato valem para os arquivos (no grupo, as etapas de arquivos)
   const [err, setErr] = useState('')
@@ -231,6 +233,11 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const inc = filesLike && f.backup_mode === 'incremental'
   const chains = inc && !asDir // retenção por semana (full + incrementais); em pasta, cada execução é completa
   const noLinks = !!dest && ['smb', 'ftp'].includes(dest.type) // storages sem links físicos
+  // cópias em outros storages: só no .tar.gz gerado no agente (o arquivo de lá é que vai para cada cópia)
+  const stepsDir = isGroup && steps.some((x) => x.kind === 'files' && asDir)
+  const copiesBlocked = !dest ? 'Escolha o storage principal acima para poder ter cópias.' : asDir || stepsDir ? 'O backup em pasta vai só para o storage principal: as cópias valem no formato .tar.gz.'
+    : direct ? 'Com a gravação direta no storage não há arquivo no agente para copiar: escolha "Gerar no agente e depois enviar" para ter cópias.' : ''
+  const useCopies = !copiesBlocked && copies.length > 0
   const allZones: string[] = (Intl as any).supportedValuesOf ? (Intl as any).supportedValuesOf('timeZone') : ['America/Sao_Paulo', 'UTC']
   // fusos do Brasil primeiro; o do job aparece mesmo que o navegador não o conheça
   const zones = [...new Set([f.timezone, ...allZones.filter((z) => z.startsWith('America/') && /Sao_Paulo|Manaus|Recife|Fortaleza|Belem|Bahia|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Noronha|Maceio|Araguaina|Santarem|Eirunepe/.test(z)), ...allZones])]
@@ -268,6 +275,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       if (f.cloud_account_id && !f.cloud_keep && !f.cloud_keep_days) return 'Defina a retenção no destino: quantidade de cópias e/ou número de dias.'
       if (netAcc && accesses.length > 1 && !accessId) return 'Escolha o acesso ao storage que o job usa.'
       if (hasShare && !f.dest_share.trim()) return `Escolha o ${shareWord} onde o job grava.`
+      if (useCopies) { const m = copiesCheck(copies, clouds); if (m) return m }
     }
     return ''
   }
@@ -285,6 +293,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
     if (isGroup) { delete body.paths; delete body.excludes; body.steps = stepsPayload(steps, { backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday, format: asDir ? 'dir' : 'tar' }) }
     if (f.cloud_account_id) Object.assign(body, { cloud_account_id: Number(f.cloud_account_id), cloud_folder: f.cloud_folder, cloud_keep: Number(f.cloud_keep), cloud_keep_days: Number(f.cloud_keep_days), cloud_direct: direct, dest_access_id: accessId, dest_share: f.dest_share, dest_base: f.dest_base })
     else Object.assign(body, { clear_cloud: true })
+    body.copies = useCopies ? copiesPayload(copies) : []
     if (f.kind === 'database') body.db = dbPayload(db)
     if (f.kind === 'mikrotik') body.mikrotik = mtPayload(mt)
     try {
@@ -310,6 +319,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
     ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
     ['Backup local', direct ? 'nenhum: gravado direto no storage' : `${f.dest_subdir.startsWith('/') ? f.dest_subdir : 'pasta padrão do agente'} · ${f.keep === 0 ? 'apagado após o envio' : `mantém ${f.keep} cópia(s)`}`],
     ['Storage', dest ? `${dest.name}${f.dest_share ? ` › ${f.dest_share}` : ''}${f.dest_base ? ` › ${f.dest_base}` : ''} · ${f.cloud_folder || 'pasta automática'} · ${retentionText(f.cloud_keep, f.cloud_keep_days, '', chains)}` : 'só a cópia local'],
+    ...(useCopies ? [['Cópias', <ul className="space-y-0.5">{copies.map((c, i) => <li key={c.key}>{i + 1}. {copyLabel(c, clouds)} <span className="font-normal text-muted">· {c.cloud_folder || 'pasta automática'} · {retentionText(c.cloud_keep, c.cloud_keep_days, '', chains)}</span></li>)}</ul>] as [string, ReactNode]] : []),
     ['Situação', f.enabled ? 'Ativo' : 'Pausado'],
   ]
   return (
@@ -480,6 +490,8 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             <p className="mt-2 rounded-lg bg-bg px-3 py-2 text-sm"><b>Resumo:</b> {retentionText(f.cloud_keep, f.cloud_keep_days, dest?.name ?? 'storage', chains)} {chains ? 'A semana mais recente nunca é apagada.' : 'A cópia mais recente nunca é apagada.'} A limpeza só roda depois do envio conferido.</p>
           </div>
         </>)}
+        <CopiesEditor copies={copies} setCopies={setCopies} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName}
+          primaryId={Number(f.cloud_account_id)} blocked={copiesBlocked} chains={chains} />
       </>)}
       {step === 4 && (<>
         {filesLike && (
@@ -521,7 +533,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
               Manter as últimas <Count value={f.keep || 3} min={1} max={365} onChange={(keep) => setF({ ...f, keep })} unit={chains ? 'semanas' : asDir ? 'pastas' : 'cópias'} /> no agente{chains && <span className="text-muted"> (cada semana: o full e os incrementais dela)</span>}
             </Choice>
             {f.cloud_account_id !== 0 && !asDir && (
-              <Choice on={f.keep === 0} onClick={() => setF({ ...f, keep: 0 })}>Não guardar no agente: apagar a cópia local depois que o storage confirmar o envio</Choice>
+              <Choice on={f.keep === 0} onClick={() => setF({ ...f, keep: 0 })}>Não guardar no agente: apagar a cópia local depois que o storage{useCopies ? ' e todas as cópias confirmarem' : ' confirmar'} o envio</Choice>
             )}
           </div>
         </div>

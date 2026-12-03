@@ -92,6 +92,13 @@ func (c *Common) ensure(folder string) {
 	}
 }
 
+// Remove apaga um arquivo diretamente (para simular uma remoção fora do Coruja).
+func (c *Common) Remove(folder, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.Files, folder+"/"+name)
+}
+
 func (c *Common) Names(folder string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()

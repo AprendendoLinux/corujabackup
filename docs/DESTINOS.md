@@ -115,5 +115,15 @@ Qualquer pasta da máquina do agente: outro disco, um volume **iSCSI** ou um **H
 
 Storages "pasta local" antigos (criados antes da 0.0.19, dentro de `/destinos`) continuam funcionando.
 
+## Cópias em outros storages (0.0.47)
+Um job pode mandar o mesmo backup para até **3 storages além do principal** (regra 3-2-1: por exemplo, o NAS da empresa como principal e uma nuvem ou um bucket S3 como cópia fora do prédio). Na etapa **Storage** do editor, em **Cópias em outros storages**, escolha o storage de cada cópia (e o acesso e o compartilhamento ou bucket, nos de rede e no S3), a pasta e a retenção.
+
+- O backup é gerado no agente, vai ao principal e depois a cada cópia, uma por vez. Cada cópia é conferida como o principal e tem a própria retenção, aplicada só depois do envio conferido.
+- Se uma cópia falha, a execução termina **com aviso** (o principal está bom) e o arquivo do agente fica guardado, mesmo com "não guardar no agente". O detalhe da execução mostra cada cópia com o caminho, ou o erro.
+- Nos incrementais, a cadeia é conferida também nas cópias: se faltar uma parte numa delas, o backup vira full.
+- Na restauração, se o arquivo não estiver mais no principal, o agente busca nas cópias. A página Restaurar confere cada backup também nas cópias, e **Baixar da nuvem** busca na cópia quando o principal não tem o arquivo.
+- No detalhe da execução, a cópia que falhou tem **Reenviar à cópia**, e uma cópia criada depois do backup tem **Enviar a esta cópia** (enquanto o arquivo estiver no agente).
+- As cópias valem no formato **.tar.gz** gerado no agente: o backup em pasta e a gravação direta no storage vão só para o principal. Exige agente 0.0.47.
+
 ## Restauração
 O Server não acessa storages de rede, então não há download direto pelo navegador. Na execução, use **Trazer do storage para o agente** (o arquivo é conferido pelo SHA-256) e depois **Extrair no agente**, ou copie o arquivo. Isso vale também para backups gravados direto no storage. Num backup em pasta, use **Navegar e restaurar** ou **Copiar a pasta para o agente**: o agente lê os arquivos direto do storage, conferindo cada um pelo catálogo.

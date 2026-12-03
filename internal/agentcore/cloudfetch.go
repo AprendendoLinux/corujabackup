@@ -44,13 +44,13 @@ func (c *Core) fetcherFn() FetchStream {
 
 // cloudStream abre, pelo Server, o arquivo name do job na nuvem (ou só o trecho [off, off+n), n > 0). size é o tamanho do
 // que será entregue.
-func (c *Core) cloudStream(ctx context.Context, jobID int64, name string, off, n int64) (io.ReadCloser, int64, error) {
+func (c *Core) cloudStream(ctx context.Context, jobID, copyID int64, name string, off, n int64) (io.ReadCloser, int64, error) {
 	fn := c.fetcherFn()
 	if fn == nil {
 		return nil, 0, errors.New("sem conexão com o Server para trazer o arquivo da nuvem")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	st, err := fn(ctx, &pb.FetchRequest{JobId: jobID, FileName: name, Offset: off, Length: n})
+	st, err := fn(ctx, &pb.FetchRequest{JobId: jobID, FileName: name, Offset: off, Length: n, CopyId: copyID})
 	if err != nil {
 		cancel()
 		return nil, 0, fetchErr(err)
@@ -97,8 +97,8 @@ func (f *fetchReader) Close() error { f.cancel(); return nil }
 
 // fetchFromCloud grava em dst o arquivo name do job, trazido da nuvem pelo Server, e confere o SHA-256 (se conhecido).
 // Usado quando o arquivo inteiro é necessário (extração completa, restauração de banco).
-func (c *Core) fetchFromCloud(ctx context.Context, jobID int64, name, dst, wantSha string, al *actionLog) error {
-	rc, size, err := c.cloudStream(ctx, jobID, name, 0, 0)
+func (c *Core) fetchFromCloud(ctx context.Context, jobID, copyID int64, name, dst, wantSha string, al *actionLog) error {
+	rc, size, err := c.cloudStream(ctx, jobID, copyID, name, 0, 0)
 	if err != nil {
 		return err
 	}

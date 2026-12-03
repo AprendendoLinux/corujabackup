@@ -648,6 +648,9 @@ type fakeClouds struct {
 	created int
 	dests   map[int64]*netdest.Config // contas que são storages de rede
 	files   []string                  // arquivos da pasta da nuvem (Files)
+	filesBy map[int64][]string        // por conta (se houver), no lugar de files
+	missing map[int64]bool            // contas em que Open responde "não existe"
+	opened  []int64                   // contas lidas por Open
 }
 
 func (f *fakeClouds) Create(_ context.Context, name, typ string, cfg cloudmgr.AccountConfig) (int64, *cloud.Device, error) {
@@ -666,6 +669,9 @@ func (f *fakeClouds) Folders(_ context.Context, id int64, parent string) ([]stri
 	return []string{"zeta", "Alfa", "com/barra", "..", "Alfa"}, nil
 }
 func (f *fakeClouds) Files(_ context.Context, id int64, folder string) ([]string, error) {
+	if l, ok := f.filesBy[id]; ok {
+		return l, nil
+	}
 	return f.files, nil
 }
 func (f *fakeClouds) BeginWeb(_ context.Context, name, typ, origin string) (string, string, error) {
@@ -716,7 +722,11 @@ func (f *fakeClouds) FinishWeb(_ context.Context, state, code string) (int64, er
 	}
 	return 42, nil
 }
-func (f *fakeClouds) Open(context.Context, int64, string, string) (io.ReadCloser, int64, error) {
+func (f *fakeClouds) Open(_ context.Context, id int64, _, _ string) (io.ReadCloser, int64, error) {
+	f.opened = append(f.opened, id)
+	if f.missing[id] {
+		return nil, 0, cloud.ErrNotFound
+	}
 	return io.NopCloser(strings.NewReader("conteudo-do-backup")), 18, nil
 }
 

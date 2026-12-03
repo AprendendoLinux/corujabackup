@@ -58,6 +58,8 @@ type jobIn struct {
 	Mikrotik *mtIn   `json:"mikrotik"`
 	// Steps: etapas de um job com várias etapas (kind "group"); a lista inteira substitui a anterior
 	Steps *[]stepIn `json:"steps"`
+	// Copies: as cópias em outros storages (nil = mantém as gravadas; [] = remove todas)
+	Copies *[]copyIn `json:"copies"`
 }
 
 type dbIn struct {
@@ -445,12 +447,13 @@ var formatDirAgent = [3]int{0, 0, 29}
 
 type jobView struct {
 	store.Job
-	AgentName   string         `json:"agent_name"`
-	AgentOnline bool           `json:"agent_online"`
-	NextRunAt   *time.Time     `json:"next_run_at"`
-	LastRun     *store.Run     `json:"last_run"`
-	DB          map[string]any `json:"db"`
-	Mikrotik    map[string]any `json:"mikrotik"`
+	AgentName   string          `json:"agent_name"`
+	AgentOnline bool            `json:"agent_online"`
+	NextRunAt   *time.Time      `json:"next_run_at"`
+	LastRun     *store.Run      `json:"last_run"`
+	DB          map[string]any  `json:"db"`
+	Mikrotik    map[string]any  `json:"mikrotik"`
+	Copies      []store.JobCopy `json:"copies"`
 }
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
@@ -469,9 +472,13 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		online = s.Agents.Online()
 	}
 	last, _ := s.Store.LastRuns(r.Context())
+	copies, _ := s.Store.AllJobCopies(r.Context())
 	out := make([]jobView, 0, len(jobs))
 	for _, j := range jobs {
-		v := jobView{Job: j, AgentName: names[j.AgentID]}
+		v := jobView{Job: j, AgentName: names[j.AgentID], Copies: copies[j.ID]}
+		if v.Copies == nil {
+			v.Copies = []store.JobCopy{}
+		}
 		_, v.AgentOnline = online[j.AgentID]
 		if sc, err := sched.Parse(j.Cron, j.Timezone); err == nil && j.Enabled {
 			n := sc.Next(s.clock())
@@ -523,12 +530,22 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, msg)
 		return
 	}
+	copies, msg := s.buildCopies(r.Context(), j, in.Copies)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	id, err := s.Store.CreateJob(r.Context(), j)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeErr(w, 409, "já existe um job com esse nome neste agente")
 		return
 	}
 	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := s.Store.ReplaceJobCopies(r.Context(), id, copies); err != nil {
+		_ = s.Store.DeleteJob(r.Context(), id)
 		writeErr(w, 500, "erro interno")
 		return
 	}
@@ -573,9 +590,22 @@ func (s *Server) updateJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, msg)
 		return
 	}
+	copies, msg := s.buildCopies(r.Context(), j, in.Copies)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	if err := s.Store.UpdateJob(r.Context(), j); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
 			writeErr(w, 409, "já existe um job com esse nome neste agente")
+			return
+		}
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := s.Store.ReplaceJobCopies(r.Context(), j.ID, copies); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, 400, "uma das cópias não pertence a este job")
 			return
 		}
 		writeErr(w, 500, "erro interno")
@@ -727,6 +757,9 @@ func (s *Server) jobNetDest(ctx context.Context, j *store.Job, in jobIn) (*netde
 			if d.Type == netdest.TypeNFS {
 				return nil, "escolha a exportação NFS onde o job grava"
 			}
+			if d.Type == netdest.TypeS3 {
+				return nil, "escolha o bucket onde o job grava"
+			}
 			return nil, "escolha o compartilhamento onde o job grava"
 		}
 		return nil, err.Error()
@@ -803,6 +836,42 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		}
 	}
 	out := map[string]any{"run": run, "logs": logs, "job": info}
+	cs, _ := s.Store.RunCopies(r.Context(), id)
+	for i := range cs {
+		if s.Clouds != nil {
+			d, err := s.Clouds.DestConfig(r.Context(), cs[i].AccountID)
+			cs[i].Net = err != nil || d != nil
+		}
+	}
+	if len(cs) > 0 {
+		out["copies"] = cs
+	}
+	// cópias do job que não têm este backup (criadas depois): dá para enviar o arquivo do agente a elas
+	if j, err := s.Store.GetJob(r.Context(), run.JobID); err == nil && run.OutputName != "" && j.Format != "dir" && (run.Status == "ok" || run.Status == "warning") {
+		have := map[int64]bool{}
+		for _, c := range cs {
+			have[c.CopyID] = true
+		}
+		pending := []map[string]any{}
+		if list, err := s.Store.CopiesOf(r.Context(), j); err == nil {
+			for _, c := range list {
+				if have[c.ID] {
+					continue
+				}
+				label := "storage"
+				if acc, err := s.Store.GetCloud(r.Context(), c.CloudAccountID); err == nil {
+					label = acc.Name
+				}
+				if c.DestShare != "" {
+					label += " › " + c.DestShare
+				}
+				pending = append(pending, map[string]any{"copy_id": c.ID, "label": label})
+			}
+		}
+		if len(pending) > 0 {
+			out["pending_copies"] = pending
+		}
+	}
 	if info["kind"] == kindGroup { // job com várias etapas: o resultado de cada uma
 		steps, _ := s.Store.RunsOfGroup(r.Context(), run.UID)
 		out["steps"] = steps

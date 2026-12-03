@@ -59,28 +59,49 @@ func (c *Core) openArchive(ctx context.Context, act *pb.AgentAction, name string
 	if end > 0 {
 		n = end - off
 	}
-	switch {
-	case spec != nil && spec.Dest == nil && spec.CloudAccountId != 0:
-		rc, _, err := c.cloudStream(ctx, act.JobId, name, off, n)
+	if spec != nil && spec.CloudAccountId != 0 {
+		rc, from, err := c.streamStored(ctx, spec, name, off, n)
+		if err != nil && len(spec.Copies) > 0 && ctx.Err() == nil { // o storage principal falhou: tenta as cópias
+			if cerr := c.openFromCopies(ctx, spec, func(cs *pb.JobSpec) error {
+				var e error
+				rc, from, e = c.streamStored(ctx, cs, name, off, n)
+				return e
+			}); cerr == nil {
+				err = nil
+			}
+		}
+		return rc, from, err
+	}
+	return nil, "", fmt.Errorf("o arquivo de backup %s não está mais neste agente (a retenção local pode tê-lo removido) e o job não tem storage de onde trazê-lo", name)
+}
+
+// streamStored abre o arquivo name (a partir de off; n > 0 = só n bytes) no storage do spec.
+func (c *Core) streamStored(ctx context.Context, spec *pb.JobSpec, name string, off, n int64) (io.ReadCloser, string, error) {
+	if spec.Dest == nil {
+		rc, _, err := c.cloudStream(ctx, spec.JobId, spec.CopyId, name, off, n)
 		if err != nil {
 			return nil, "", fmt.Errorf("não foi possível ler %s da nuvem: %w", name, err)
 		}
+		if spec.CopyId != 0 {
+			return rc, "cópia na nuvem", nil
+		}
 		return rc, "nuvem", nil
-	case spec != nil && spec.Dest != nil:
-		cfg, err := destConfig(spec.Dest)
-		if err != nil {
-			return nil, "", err
-		}
-		rc, err := netdest.OpenStream(ctx, cfg, c.destEnv(), spec.Dest.Folder, name, off)
-		if err != nil {
-			return nil, "", fmt.Errorf("não foi possível ler %s do storage: %w", name, err)
-		}
-		if n > 0 {
-			rc = limitedFile{io.LimitReader(rc, n), rc}
-		}
-		return rc, "storage", nil
 	}
-	return nil, "", fmt.Errorf("o arquivo de backup %s não está mais neste agente (a retenção local pode tê-lo removido) e o job não tem storage de onde trazê-lo", name)
+	cfg, err := destConfig(spec.Dest)
+	if err != nil {
+		return nil, "", err
+	}
+	rc, err := netdest.OpenStream(ctx, cfg, c.destEnv(), spec.Dest.Folder, name, off)
+	if err != nil {
+		return nil, "", fmt.Errorf("não foi possível ler %s do storage: %w", name, err)
+	}
+	if n > 0 {
+		rc = limitedFile{io.LimitReader(rc, n), rc}
+	}
+	if spec.CopyId != 0 {
+		return rc, "cópia no storage", nil
+	}
+	return rc, "storage", nil
 }
 
 type limitedFile struct {

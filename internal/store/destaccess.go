@@ -20,7 +20,7 @@ type DestAccess struct {
 	Config string `json:"-"` // credenciais cifradas
 }
 
-const accessCols = "a.id, a.cloud_account_id, a.label, a.summary, a.created_at, a.config, (SELECT COUNT(*) FROM jobs j WHERE j.dest_access_id=a.id)"
+const accessCols = "a.id, a.cloud_account_id, a.label, a.summary, a.created_at, a.config, (SELECT COUNT(*) FROM jobs j WHERE j.dest_access_id=a.id) + (SELECT COUNT(*) FROM job_copies c WHERE c.dest_access_id=a.id)"
 
 func scanAccess(r interface{ Scan(...any) error }) (*DestAccess, error) {
 	var a DestAccess

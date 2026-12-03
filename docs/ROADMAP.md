@@ -18,7 +18,7 @@
 - [x] **Conexão invertida (0.0.17):** o Server conecta nos agentes (cadastro com IP e porta; porta padrão 23847); a stack do agente só publica a porta e leva o token.
 - [x] **Agenda por cliques e partições (0.0.18):** agenda sem cron, partições com uso na escolha da pasta local, retenção em opções e Storages.
 - [x] **NFS, pasta local livre e gravação direta (0.0.19):** NFSv3 por cliente embutido no agente (sem montar nada), pasta local escolhida no navegador de pastas, opção de gravar o backup direto no storage (sem arquivo no agente) e nome e sobrenome dos usuários.
-- [ ] **Fase 9, parte 3:** vários destinos por job; SharePoint.
+- [ ] **Fase 9, parte 3:** ~~vários destinos por job~~ (0.0.47); SharePoint.
 - [x] **Período à escolha (0.0.20):** seletor com atalhos e calendário no Painel e no Histórico.
 - [x] **Fase 10, parte 1 – Full + incrementais (0.0.21):** full no dia da semana escolhido, incrementais por data/tamanho/inode com lista do que foi apagado, retenção por cadeia, restauração da cadeia em ordem e "Executar backup full agora".
 - [x] **Fase 10, parte 2 – MikroTik (0.0.22):** jobs de MikroTik pelo agente via SSH: export `.rsc` (com ou sem dados sensíveis) e arquivo `.backup` cifrado com senha; impressão digital fixada; restauração testada num RouterOS real (docs/MIKROTIK.md).
@@ -31,6 +31,7 @@
 - [x] **Login federado (0.0.44):** OAuth / OpenID Connect com modelos para AD FS, Microsoft Entra ID, Google e Keycloak; teste de login com os grupos recebidos e permissões por grupo, usuário ou domínio. Validado com um Keycloak real; AD FS, Entra ID e Google aguardam validação com contas reais.
 - [x] **Amazon S3 (0.0.45):** AWS e compatíveis (Wasabi, Backblaze B2, Cloudflare R2, MinIO), envio direto do agente em partes conferidas pelo S3, bucket escolhido no job com região automática; validado na AWS real. Página Storages reorganizada (resumo, busca, filtros e lista compacta).
 - [x] **Login federado pela tela de login (0.0.46):** usuário e senha da empresa digitados na própria tela do Coruja e conferidos pelo provedor (AD FS, Entra ID, Keycloak), com domínio do login e envio só ao provedor do domínio; o botão continua para quem usa o MFA do provedor e para o Google. Validado com um Keycloak real.
+- [x] **Vários storages por job (0.0.47):** até 3 cópias do backup em outros storages (nuvens, rede, S3), cada uma conferida e com a própria retenção; cópia com falha vira aviso e preserva o arquivo do agente; incrementais conferem a cadeia nas cópias; restauração busca na cópia quando o principal não tem o arquivo. Validado com Google Drive, OneDrive e S3 reais.
 - [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

@@ -39,3 +39,6 @@
 **Atualizar o agente faz o próximo backup ser full?** Não. Os retratos e os catálogos gravados pelas versões anteriores continuam valendo, e o incremental segue normalmente. Só a volta para uma versão anterior à 0.0.49 força um full, porque o agente antigo não lê o formato novo.
 
 **O `yum` diz que não há atualização do agente, mas saiu versão nova.** É o cache da lista de pacotes do `yum` (de 6 a 48 horas). Rode `sudo yum clean expire-cache && sudo yum update -y coruja-agent`. Para não acontecer de novo, baixe o `.repo` outra vez (`sudo curl -fsSLo /etc/yum.repos.d/coruja-backup.repo https://aprendendolinux.github.io/corujabackup/coruja-backup.repo`): o publicado desde 3/12/2026 renova a lista a cada 5 minutos. No Debian e no Ubuntu isso não acontece, porque o `apt-get update` sempre busca a lista nova.
+
+**O que acontece com os arquivos do agente quando excluo um job?** Os backups já feitos continuam onde estão, no agente e nos storages: o Coruja não apaga backups ao excluir um job. Já os arquivos internos do agente para aquele job (os catálogos usados na restauração e o retrato do incremental) são apagados sozinhos **7 dias** depois da exclusão (0.0.51). A espera protege contra engano: se o job voltar nesse prazo, nada se perde.
+

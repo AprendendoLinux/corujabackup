@@ -178,3 +178,9 @@
 - **Leitura dos formatos:** `readSnapshot` lê os dois formatos; o JSON antigo é lido em fluxo, com `json.Decoder.Token`. `lookupSnapshot` procura um item lendo em fluxo e para depois da pasta dele; é usado por `Versions`, em paralelo.
 - **Catálogo nos backups em pasta:** o que vai no storage continua em JSON (`writeSnapshotJSON`, gravado em fluxo), legível por qualquer agente.
 
+## Faxina dos jobs excluídos (0.0.51)
+
+- `orphans.go`: a cada `SyncJobs`, `MarkOrphans` compara os jobs com catálogo (`catalogs/<id>/`) ou retrato (`snapshots/<id>.json.gz`) no disco com a lista do Server e anota em `orphans.json` quando cada ausente foi percebido; os que voltaram saem da anotação.
+- `SweepOrphans` apaga os anotados há pelo menos 7 dias (`orphanGrace`), menos os jobs enfileirados ou rodando. Roda depois de cada `SyncJobs` e de hora em hora no `Tick`.
+- A lista gravada em `jobs.json` nunca gera anotação: só a lista recebida do Server.
+

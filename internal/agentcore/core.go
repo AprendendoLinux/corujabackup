@@ -219,13 +219,14 @@ func copyMap(m map[int64]int64) map[int64]int64 {
 
 // Tick dispara os jobs cujo horário chegou (ou que ficaram para trás dentro da janela de recuperação).
 func (c *Core) Tick() {
-	now := c.now()
+	// a faxina (que mexe no disco) vem antes de ler o relógio: o agendador decide com o horário de agora
 	c.mu.Lock()
-	sweep := now.Sub(c.lastSweep) >= time.Hour
+	sweep := c.now().Sub(c.lastSweep) >= time.Hour
 	c.mu.Unlock()
 	if sweep {
 		c.sweepOrphans()
 	}
+	now := c.now()
 	c.mu.Lock()
 	var due []runReq
 	changed := false

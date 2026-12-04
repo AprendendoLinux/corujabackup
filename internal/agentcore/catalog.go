@@ -106,6 +106,21 @@ func (c *catalogCache) put(p string, s *Snapshot) {
 	}
 }
 
+// forgetDir descarta os catálogos de uma pasta (os de um job).
+func (c *catalogCache) forgetDir(dir string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keep := c.order[:0]
+	for _, p := range c.order {
+		if filepath.Dir(p) == dir {
+			delete(c.items, p)
+			continue
+		}
+		keep = append(keep, p)
+	}
+	c.order = keep
+}
+
 func (c *catalogCache) forget(p string) {
 	c.mu.Lock()
 	delete(c.items, p)

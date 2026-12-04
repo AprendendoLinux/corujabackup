@@ -68,14 +68,15 @@ type Core struct {
 	exec  Executor
 	queue chan runReq
 
-	mu       sync.Mutex
-	jobs     map[int64]*pb.JobSpec
-	lastFire map[int64]int64
-	running  map[string]context.CancelFunc // por run_uid
-	busyJobs map[int64]bool                // jobs enfileirados ou rodando
-	active   map[string]bool               // run_uid enfileirados ou rodando (vai no Hello)
-	actions  map[string]bool               // ações posteriores em andamento (tipo:run_uid)
-	send     func(*pb.AgentMessage) bool   // nil quando desconectado
+	mu        sync.Mutex
+	jobs      map[int64]*pb.JobSpec
+	lastFire  map[int64]int64
+	running   map[string]context.CancelFunc // por run_uid
+	busyJobs  map[int64]bool                // jobs enfileirados ou rodando
+	lastSweep time.Time                     // última faxina dos jobs excluídos
+	active    map[string]bool               // run_uid enfileirados ou rodando (vai no Hello)
+	actions   map[string]bool               // ações posteriores em andamento (tipo:run_uid)
+	send      func(*pb.AgentMessage) bool   // nil quando desconectado
 
 	docker  *dockerapi.Client
 	upload  UploadFn
@@ -180,6 +181,32 @@ func (c *Core) SyncJobs(specs []*pb.JobSpec) {
 	}
 	_ = c.st.SaveLastFire(lf)
 	c.log.Info("jobs sincronizados", "quantidade", len(specs))
+	known := make(map[int64]bool, len(next))
+	for id := range next {
+		known[id] = true
+	}
+	if err := c.st.MarkOrphans(known, c.now()); err != nil {
+		c.log.Warn("não foi possível anotar os jobs excluídos", "erro", err.Error())
+	}
+	c.sweepOrphans()
+}
+
+// sweepOrphans apaga os catálogos e o retrato dos jobs excluídos há 7 dias (nunca os de um job em execução).
+func (c *Core) sweepOrphans() {
+	c.mu.Lock()
+	c.lastSweep = c.now()
+	c.mu.Unlock()
+	gone, err := c.st.SweepOrphans(c.now(), func(id int64) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.busyJobs[id]
+	})
+	for _, id := range gone {
+		c.log.Info("catálogos e retrato de um job excluído removidos", "job", id)
+	}
+	if err != nil {
+		c.log.Warn("não foi possível remover os catálogos de um job excluído", "erro", err.Error())
+	}
 }
 
 func copyMap(m map[int64]int64) map[int64]int64 {
@@ -193,6 +220,12 @@ func copyMap(m map[int64]int64) map[int64]int64 {
 // Tick dispara os jobs cujo horário chegou (ou que ficaram para trás dentro da janela de recuperação).
 func (c *Core) Tick() {
 	now := c.now()
+	c.mu.Lock()
+	sweep := now.Sub(c.lastSweep) >= time.Hour
+	c.mu.Unlock()
+	if sweep {
+		c.sweepOrphans()
+	}
 	c.mu.Lock()
 	var due []runReq
 	changed := false

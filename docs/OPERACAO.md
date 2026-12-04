@@ -87,6 +87,7 @@ Cada job pode **seguir a estratégia**, ter **eventos e listas próprios** ou **
 | Agente "offline" com **conexão recusada** | o agente não está rodando ou a porta não foi publicada na stack | `docker ps`, `docker logs corujabackup-agent`; confira o `ports:` da stack |
 | "o agente aceitou a conexão, mas não concluiu a autenticação" | token errado ou já usado, ou o certificado do Server mudou (pasta `/data` recriada) | gere um novo agente na interface e use o token novo; se o Server foi reinstalado, apague a pasta do agente (`/srv/coruja-agente`) e matricule de novo |
 | "o certificado do Server não confere" | a pasta `/data` do Server foi recriada | restaure `tls/` ou matricule os agentes de novo |
+| **Todos** os agentes "offline" ao mesmo tempo, com as portas respondendo | queda de rede entre o Server e os agentes (link, VPN, firewall) que deixou as conexões mortas sem fechar | a partir da 0.0.50, o Server volta a discar sozinho em segundos; nas versões anteriores, reinicie o contêiner do Server |
 | Backup "Perdido" | agente parado/offline no horário | veja o log do agente; o agente recupera horários perdidos em até 6 h |
 | "o envio para a nuvem falhou" | token revogado, cota cheia, rede | página Nuvem (Testar conexão); depois **Reenviar** no detalhe da execução |
 | Backup **com aviso** "falhou a cópia em …" | o storage da cópia está fora do ar, sem espaço ou sem permissão (o principal está bom) | corrija o storage (Storages › Testar) e use **Reenviar à cópia** no detalhe da execução; o arquivo ficou no agente para isso |

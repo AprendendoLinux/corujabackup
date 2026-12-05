@@ -128,7 +128,7 @@
 - Mudanças de permissão ou de conexão encerram as sessões dos outros usuários do AD; o perfil de quem fez a mudança é recalculado na hora, consultando o AD.
 
 ## Remetentes, estratégia e relatórios (0.0.43)
-- Remetentes únicos (`notify.mail`, `notify.telegram`, cifrados) e canais como listas de destinatários; os canais antigos são convertidos na subida.
+- Remetentes únicos (`notify.mail`, `notify.telegram`, cifrados) e canais como listas de destinatários; os canais antigos são convertidos na subida. Na 0.0.52 os canais viram destinatários (veja abaixo).
 - Estratégia = três regras gerenciadas (`notification_rules.managed` em `job`, `summary` e `offline`) + ajuste por job (`job_notify`). O resumo roda em horários fixos; o ciclo vai do horário anterior ao atual e pode esperar os jobs ainda rodando.
 - Gráficos do e-mail em PNG (`golang.org/x/image`, fonte Go embutida), embutidos por `cid:` porque os clientes de e-mail não mostram SVG. Anexos: PDF (com o detalhe de cada execução), `.log` e `.zip` de logs (limites de 4 MiB por log e 20 MiB por zip), nomes em RFC 2231.
 - Toda mensagem curta (teste do remetente, código do 2FA) usa o mesmo invólucro do relatório: logo e cores do tema.
@@ -184,3 +184,9 @@
 - `SweepOrphans` apaga os anotados há pelo menos 7 dias (`orphanGrace`), menos os jobs enfileirados ou rodando. Roda depois de cada `SyncJobs` e de hora em hora no `Tick`.
 - A lista gravada em `jobs.json` nunca gera anotação: só a lista recebida do Server.
 
+## Destinatários (0.0.52)
+
+- **Destinatário único:** o canal (`notification_channels`) ganha o tipo `contact`, com a configuração cifrada `{"emails": [...], "telegram": [...]}` (`notify.Contact`; até 50 e-mails e 20 IDs, sem repetição). O bot (`notify.telegram`) fica só com o token. `ConvertToContacts`, na subida e depois de `ConvertLegacyChannels`, passa as listas de e-mail e de Telegram para `contact` e cria um destinatário para cada ID que só existia no bot; pode rodar várias vezes. Os canais antigos com SMTP ou bot próprios continuam como estão, até serem editados.
+- **Envio:** `sendContact` manda pelo remetente de e-mail e pelo bot centrais. Se nada chegou, repete (com a espera de sempre), a menos que o problema seja de configuração (remetente ou bot ausentes). Se só parte chegou, marca como enviado com a anotação do que falhou, para não duplicar.
+- **Por agente:** a tabela `agent_notify (agent_id, channel_id)` (migração 024, com exclusão em cascata dos dois lados) guarda os destinatários próprios de cada agente. No fim de cada execução, `OnRunFinished` soma esses destinatários aos da regra gerenciada `job`, nos eventos do job (se personalizado) ou da estratégia, mesmo com o bloco desligado; um job em `off` não avisa ninguém. O aviso de agente offline (`offlineChecks`) faz o mesmo com a regra `offline`. A chave única de `notifications (rule_id, channel_id, kind, ref)` impede o envio em dobro a um destinatário escolhido nos dois lugares.
+- **API:** `GET /api/agents/notify` e `PUT /api/agents/{id}/notify` (administrador). Os destinatários são `GET/POST/PATCH/DELETE /api/notifications/channels`, com `emails` e `telegram`; o formato antigo (`email.to`) ainda é aceito.

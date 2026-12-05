@@ -113,6 +113,12 @@ func main() {
 	} else if n > 0 {
 		log.Info("canais de notificação convertidos para os remetentes centrais", "canais", n)
 	}
+	// 0.0.52: listas de e-mail e de Telegram viram destinatários (e-mail e/ou Telegram juntos); o bot fica só com o token
+	if n, err := notify.ConvertToContacts(ctx, st, box); err != nil {
+		log.Error("não foi possível converter as listas em destinatários (as antigas continuam funcionando)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("listas de notificação convertidas em destinatários", "destinatários", n)
+	}
 	if n, err := notify.ConvertLegacyRules(ctx, st); err != nil {
 		log.Error("não foi possível converter as regras de notificação para a estratégia (as antigas continuam valendo)", "erro", err.Error())
 	} else if n > 0 {

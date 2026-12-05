@@ -120,10 +120,11 @@ export const STATUS: Record<string, { label: string; tone: 'ok' | 'off' | 'warn'
 export type Credit = { label: string; name: string; url: string }
 export type Branding = { name: string; theme: string; mode?: ThemeMode; themes: CustomTheme[]; has_logo: boolean; logo_version?: string; credit?: Credit }
 
+/** Destinatário: uma pessoa, equipe ou grupo, com e-mails e/ou IDs do Telegram (0.0.52). */
 export type Channel = {
-  id: number; name: string; type: 'email' | 'telegram'; enabled: boolean; created_at: string
-  email?: { to: string[]; own_server?: string } // own_server: canal antigo, com o próprio SMTP
-  telegram?: { recipients: string[]; own_bot?: boolean; chat_ids?: string[] } // own_bot: canal antigo, com o próprio token
+  id: number; name: string; type: 'contact' | 'email' | 'telegram'; enabled: boolean; created_at: string
+  emails: string[]; telegram: string[]
+  legacy?: { own_server?: string; own_bot?: boolean } // canal de antes dos remetentes, com SMTP ou bot próprios
 }
 export type Rule = {
   id: number; name: string; event: string; enabled: boolean; job_ids: number[]; channel_ids: number[]

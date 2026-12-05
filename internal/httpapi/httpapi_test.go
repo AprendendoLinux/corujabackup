@@ -1260,8 +1260,8 @@ func TestRegrasDeNotificacaoRelatorioEConfiguracao(t *testing.T) {
 	adm := setupAdmin(e)
 	a := newAgent(t, e, "srv-rn")
 	jid := int(adm.mustOK("POST", "/api/jobs", map[string]any{"name": "j-rn", "agent_id": a.ID, "paths": []string{"/etc"}})["id"].(float64))
-	rec := adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX", "recipients": []map[string]any{{"name": "Eu", "chat_id": "87646403"}}})["recipients"].([]any)
-	chID := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "TG", "type": "telegram", "telegram": map[string]any{"recipients": []string{rec[0].(map[string]any)["id"].(string)}}})["id"].(float64))
+	adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX"})
+	chID := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "TG", "telegram": []string{"87646403"}})["id"].(float64))
 	rule := func(extra map[string]any) map[string]any {
 		m := map[string]any{"name": "regra", "event": "run_failed", "channel_ids": []int{chID}}
 		for k, v := range extra {

@@ -30,7 +30,7 @@ func DB(t *testing.T) *sql.DB {
 	}
 	defer conn.Close()
 	conn.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
-	for _, tb := range []string{"notifications", "notification_rules", "notification_channels", "job_notify", "run_copies", "run_logs", "runs", "job_copies", "jobs", "dest_accesses", "cloud_accounts", "fed_role_mappings", "fed_providers", "ad_role_mappings", "audit_log", "enrollment_tokens", "agents", "sessions", "mfa_email_codes", "users", "settings", "schema_migrations"} {
+	for _, tb := range []string{"agent_notify", "notifications", "notification_rules", "notification_channels", "job_notify", "run_copies", "run_logs", "runs", "job_copies", "jobs", "dest_accesses", "cloud_accounts", "fed_role_mappings", "fed_providers", "ad_role_mappings", "audit_log", "enrollment_tokens", "agents", "sessions", "mfa_email_codes", "users", "settings", "schema_migrations"} {
 		conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+tb)
 	}
 	conn.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=1")

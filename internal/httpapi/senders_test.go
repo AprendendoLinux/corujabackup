@@ -117,73 +117,70 @@ func TestRemetentesECanais(t *testing.T) {
 		t.Fatalf("sem autenticação: %+v", c)
 	}
 
-	// bot do Telegram com destinatários
+	// bot do Telegram: só o token (os destinatários ficam em Destinatários)
 	if code, _ := adm.do("PUT", "/api/notify/senders/telegram", map[string]any{"token": "abc"}); code != 400 {
 		t.Fatalf("token ruim: %d", code)
 	}
-	if code, _ := adm.do("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX", "recipients": []map[string]any{{"name": "A", "chat_id": "1"}, {"name": "B", "chat_id": "1"}}}); code != 400 {
-		t.Fatalf("chat repetido: %d", code)
-	}
-	if code, _ := adm.do("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX", "recipients": []map[string]any{{"name": "", "chat_id": "123"}}}); code != 400 {
-		t.Fatalf("sem nome: %d", code)
-	}
-	rec := adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX",
-		"recipients": []map[string]any{{"name": "Henrique", "chat_id": "87646403"}, {"name": "Grupo TI", "chat_id": "-1003931742209"}, {"name": "Canal", "chat_id": "@meucanal"}}})["recipients"].([]any)
-	if len(rec) != 3 || rec[0].(map[string]any)["id"] == "" {
-		t.Fatalf("destinatários: %v", rec)
-	}
+	adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{"token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX"})
 	raw = jsonString(adm.mustOK("GET", "/api/notify/senders", nil))
-	if strings.Contains(raw, "ABCDEFGHIJKLMNOPQRSTUVWX") || !strings.Contains(raw, `"has_token":true`) || !strings.Contains(raw, "Grupo TI") {
+	if strings.Contains(raw, "ABCDEFGHIJKLMNOPQRSTUVWX") || !strings.Contains(raw, `"has_token":true`) || strings.Contains(raw, "recipients") {
 		t.Fatalf("o token nunca volta para a tela: %s", raw)
 	}
-	// editar os destinatários sem o token mantém o gravado (ids preservados)
-	r0 := rec[0].(map[string]any)
-	adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{"recipients": []map[string]any{{"id": r0["id"], "name": "Henrique F.", "chat_id": "87646403"}}})
-	bot, _, _ := notify.LoadBot(context.Background(), e.api.Store, e.api.Box)
-	if bot.Token != "123456:ABCDEFGHIJKLMNOPQRSTUVWX" || len(bot.Recipients) != 1 || bot.Recipients[0].ID != r0["id"] || bot.Recipients[0].Name != "Henrique F." {
-		t.Fatalf("token mantido e id preservado: %+v", bot)
+	// salvar sem o token mantém o gravado
+	adm.mustOK("PUT", "/api/notify/senders/telegram", map[string]any{})
+	if bot, _, _ := notify.LoadBot(context.Background(), e.api.Store, e.api.Box); bot.Token != "123456:ABCDEFGHIJKLMNOPQRSTUVWX" || len(bot.Recipients) != 0 {
+		t.Fatalf("token mantido: %+v", bot)
 	}
-	// teste do bot: confere o token e manda a um chat ou a todos
+	// teste do bot: confere o token e manda a um chat
 	if r := adm.mustOK("POST", "/api/notify/senders/telegram/test", map[string]any{"chat_id": "87646403"}); r["ok"] != true || r["bot"] != "coruja_bot" || len(fm.tg) != 1 {
 		t.Fatalf("teste do bot: %v %v", r, fm.tg)
+	}
+	if code, _ := adm.do("POST", "/api/notify/senders/telegram/test", map[string]any{"chat_id": "abc def"}); code != 400 {
+		t.Fatalf("ID inválido: %d", code)
 	}
 	if r := adm.mustOK("POST", "/api/notify/senders/telegram/test", map[string]any{"token": "123456:TOKEN-RECUSADO-XXXXXXXXXXX"}); r["ok"] != false || !strings.Contains(r["error"].(string), "BotFather") {
 		t.Fatalf("token recusado: %v", r)
 	}
 	fm.tgErr = errors.New("o Telegram recusou (HTTP 400): Bad Request: chat not found")
-	if r := adm.mustOK("POST", "/api/notify/senders/telegram/test", map[string]any{"all": true}); r["ok"] != false || !strings.Contains(r["error"].(string), "mandar uma mensagem ao bot") {
+	if r := adm.mustOK("POST", "/api/notify/senders/telegram/test", map[string]any{"chat_id": "-1003931742209"}); r["ok"] != false || !strings.Contains(r["error"].(string), "mandar uma mensagem ao bot") {
 		t.Fatalf("chat não encontrado explicado: %v", r)
 	}
 	fm.tgErr = nil
 
-	// canais = listas de destinatários
+	// destinatários: e-mails e/ou IDs do Telegram no mesmo cadastro
 	for name, body := range map[string]map[string]any{
-		"sem e-mails":          {"name": "Lista", "type": "email", "email": map[string]any{"to": []string{}}},
-		"e-mail ruim":          {"name": "Lista", "type": "email", "email": map[string]any{"to": []string{"nao-e-email"}}},
-		"telegram sem quem":    {"name": "TG", "type": "telegram", "telegram": map[string]any{"recipients": []string{}}},
-		"telegram inexistente": {"name": "TG", "type": "telegram", "telegram": map[string]any{"recipients": []string{"nao-existe"}}},
-		"tipo":                 {"name": "X", "type": "sms"},
+		"vazio":         {"name": "Lista", "emails": []string{}, "telegram": []string{}},
+		"e-mail ruim":   {"name": "Lista", "emails": []string{"nao-e-email"}},
+		"telegram ruim": {"name": "TG", "telegram": []string{"abc def"}},
+		"nome curto":    {"name": "X", "emails": []string{"a@x.com"}},
 	} {
 		if code, _ := adm.do("POST", "/api/notifications/channels", body); code != 400 {
-			t.Errorf("canal %s: esperava 400, veio %d", name, code)
+			t.Errorf("destinatário %s: esperava 400, veio %d", name, code)
 		}
 	}
-	lid := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Equipe de TI", "type": "email", "email": map[string]any{"to": []string{"a@x.com", "b@x.com", "A@x.com"}}})["id"].(float64))
-	adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Telegram TI", "type": "telegram", "telegram": map[string]any{"recipients": []string{r0["id"].(string)}}})
+	lid := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Equipe de TI", "emails": []string{"a@x.com", "b@x.com", "A@x.com"}, "telegram": []string{"-1003931742209", " -1003931742209 ", "@meucanal"}})["id"].(float64))
+	adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Só e-mail", "type": "email", "email": map[string]any{"to": []string{"c@x.com"}}}) // formato antigo ainda aceito
+	if code, _ := adm.do("POST", "/api/notifications/channels", map[string]any{"name": "Equipe de TI", "emails": []string{"z@x.com"}}); code != 409 {
+		t.Fatalf("nome repetido: %d", code)
+	}
 	list := adm.mustOK("GET", "/api/notifications/channels", nil)["channels"].([]any)
 	byName := map[string]map[string]any{}
 	for _, c := range list {
 		byName[c.(map[string]any)["name"].(string)] = c.(map[string]any)
 	}
-	if to := byName["Equipe de TI"]["email"].(map[string]any)["to"].([]any); len(to) != 2 {
-		t.Fatalf("e-mails repetidos saem: %v", to)
+	ti := byName["Equipe de TI"]
+	if ti["type"] != "contact" || len(ti["emails"].([]any)) != 2 || len(ti["telegram"].([]any)) != 2 {
+		t.Fatalf("repetidos saem: %v", ti)
 	}
-	if rs := byName["Telegram TI"]["telegram"].(map[string]any)["recipients"].([]any); len(rs) != 1 || rs[0] != r0["id"] {
-		t.Fatalf("destinatários do canal: %v", rs)
+	if so := byName["Só e-mail"]; len(so["emails"].([]any)) != 1 || len(so["telegram"].([]any)) != 0 {
+		t.Fatalf("só e-mail: %v", so)
 	}
-	adm.mustOK("PATCH", "/api/notifications/channels/"+itoa(lid), map[string]any{"email": map[string]any{"to": []string{"c@x.com"}}})
+	adm.mustOK("PATCH", "/api/notifications/channels/"+itoa(lid), map[string]any{"emails": []string{}, "telegram": []string{"87646403"}})
+	if c := adm.mustOK("GET", "/api/notifications/channels", nil)["channels"].([]any)[0].(map[string]any); len(c["emails"].([]any)) != 0 || c["telegram"].([]any)[0] != "87646403" {
+		t.Fatalf("editado: %v", c)
+	}
 	if r := adm.mustOK("POST", "/api/notifications/channels/"+itoa(lid)+"/test", nil); r["ok"] != true || len(fn.tested) != 1 {
-		t.Fatalf("teste do canal: %v", r)
+		t.Fatalf("teste do destinatário: %v", r)
 	}
 
 	// só administradores
@@ -235,6 +232,40 @@ func TestConversaoDosCanaisAntigos(t *testing.T) {
 		t.Fatalf("canal do Telegram vira lista: %s", p)
 	}
 	if n, _ := notify.ConvertLegacyChannels(ctx, e.api.Store, e.api.Box); n != 0 {
+		t.Fatalf("rodar de novo não muda nada: %d", n)
+	}
+
+	// 0.0.52: as listas viram destinatários; quem estava só no bot vira um destinatário próprio
+	b.Recipients = append(b.Recipients, notify.TgRecipient{ID: "solto", Name: "Mail A", ChatID: "-30"})
+	_ = notify.SaveBot(ctx, e.api.Store, e.api.Box, b)
+	n, err = notify.ConvertToContacts(ctx, e.api.Store, e.api.Box)
+	if err != nil || n != 3 {
+		t.Fatalf("convertidos para destinatários: %d %v", n, err)
+	}
+	kind := func(id int64) string { c, _ := e.api.Store.GetChannel(ctx, id); return c.Type }
+	if kind(id1) != "contact" || kind(id2) != "email" || kind(id3) != "contact" {
+		t.Fatalf("tipos: %s %s %s", kind(id1), kind(id2), kind(id3))
+	}
+	if p := open(id1); !strings.Contains(p, `"emails":["x@a.com"]`) {
+		t.Fatalf("e-mails: %s", p)
+	}
+	if p := open(id3); !strings.Contains(p, `"telegram":["10","-20"]`) {
+		t.Fatalf("IDs do Telegram: %s", p)
+	}
+	chans, _ := e.api.Store.ListChannels(ctx)
+	found := false
+	for _, c := range chans {
+		if c.Name == "Mail A (Telegram 2)" && c.Type == "contact" {
+			found = strings.Contains(open(c.ID), `"-30"`)
+		}
+	}
+	if !found || len(chans) != 4 {
+		t.Fatalf("destinatário criado a partir do bot (nome sem conflito): %+v", chans)
+	}
+	if b, ok, _ := notify.LoadBot(ctx, e.api.Store, e.api.Box); !ok || len(b.Recipients) != 0 {
+		t.Fatalf("o bot fica só com o token: %+v", b)
+	}
+	if n, _ := notify.ConvertToContacts(ctx, e.api.Store, e.api.Box); n != 0 {
 		t.Fatalf("rodar de novo não muda nada: %d", n)
 	}
 }

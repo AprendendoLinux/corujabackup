@@ -551,7 +551,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
           <fieldset className="space-y-3 rounded-xl border border-border p-4">
             <legend className="px-1 text-sm font-medium">Avisos deste job</legend>
             <div role="radiogroup" aria-label="Avisos deste job" className="grid gap-2 sm:grid-cols-3">
-              {([['default', 'Seguir a estratégia', 'Como definido em Notificações › Estratégia.'], ['custom', 'Personalizar', 'Eventos e listas só deste job.'], ['off', 'Não avisar', 'Sem aviso a cada execução (continua no resumo consolidado).']] as const).map(([k, t, d]) => (
+              {([['default', 'Seguir a estratégia', 'Como definido em Notificações › Estratégia.'], ['custom', 'Personalizar', 'Eventos e destinatários só deste job.'], ['off', 'Não avisar', 'Sem aviso a cada execução (continua no resumo consolidado).']] as const).map(([k, t, d]) => (
                 <button key={k} type="button" role="radio" aria-checked={notify.mode === k} onClick={() => setNotify({ ...notify, mode: k })}
                   className={`rounded-xl border px-3 py-2.5 text-left transition ${notify.mode === k ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
                   <b className="block text-sm">{t}</b><span className="mt-0.5 block text-xs text-muted">{d}</span>

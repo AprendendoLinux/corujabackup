@@ -1,13 +1,12 @@
 // Notificações › Remetentes: o servidor SMTP e o bot do Telegram do sistema, com teste de envio.
 import React, { FormEvent, useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
-import { Button, Card, ErrorBox, Field, IconButton, Input } from '../ui'
+import { Button, Card, ErrorBox, Field, Input } from '../ui'
 import { confirmar } from '../Dialogs'
 
-export type TgRecipient = { id: string; name: string; chat_id: string }
 export type SendersView = {
   mail: { configured: boolean; host: string; port: number; security: string; auth: string; user: string; has_password: boolean; from: string; from_name: string; reply_to: string; skip_verify: boolean }
-  telegram: { configured: boolean; has_token: boolean; recipients: TgRecipient[] }
+  telegram: { configured: boolean; has_token: boolean }
   email_2fa_users: number
 }
 
@@ -162,65 +161,48 @@ function MailSender({ v, users2FA, reload }: { v: SendersView['mail']; users2FA:
 
 // ------------------------------------------------------------------ Telegram
 
-type Row = TgRecipient & { key: string }
-
 function TelegramBot({ v, reload }: { v: SendersView['telegram']; reload: () => void }) {
   const [token, setToken] = useState('')
-  const [rows, setRows] = useState<Row[]>([])
   const [res, setRes] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
-  const [dirty, setDirty] = useState(false)
   const [editing, setEditing] = useState(!v.configured)
-  const reset = () => { setRows(v.recipients.map((r) => ({ ...r, key: r.id }))); setDirty(false); setToken('') }
-  useEffect(reset, [v]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!v.configured) setEditing(true) }, [v.configured])
-  const upd = (key: string, p: Partial<Row>) => { setRows(rows.map((r) => (r.key === key ? { ...r, ...p } : r))); setDirty(true); setRes(null) }
   async function save(e?: FormEvent) {
     e?.preventDefault(); setErr(''); setBusy('save')
     try {
-      await api('PUT', '/api/notify/senders/telegram', { token, recipients: rows.map(({ id, name, chat_id }) => ({ id, name, chat_id })) })
-      setRes({ ok: true, text: 'Bot e destinatários salvos.' }); setEditing(false); reload()
+      await api('PUT', '/api/notify/senders/telegram', { token })
+      setRes({ ok: true, text: 'Bot salvo.' }); setToken(''); setEditing(false); reload()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
-  async function test(chat?: string, all?: boolean) {
-    setErr(''); setRes(null); setBusy(chat ?? (all ? 'all' : 'token'))
+  async function test() {
+    setErr(''); setRes(null); setBusy('token')
     try {
-      const r = await api<{ ok: boolean; bot?: string; error?: string; sent?: number }>('POST', '/api/notify/senders/telegram/test', { token, chat_id: chat ?? '', all: !!all })
-      setRes(r.ok ? { ok: true, text: `Bot @${r.bot} respondeu${r.sent ? `; mensagem de teste enviada a ${r.sent} chat(s)` : ''}.` } : { ok: false, text: (r.bot ? `Bot @${r.bot}: ` : '') + (r.error ?? 'falhou') })
+      const r = await api<{ ok: boolean; bot?: string; error?: string }>('POST', '/api/notify/senders/telegram/test', { token })
+      setRes(r.ok ? { ok: true, text: `Bot @${r.bot} respondeu.` } : { ok: false, text: (r.bot ? `Bot @${r.bot}: ` : '') + (r.error ?? 'falhou') })
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
   async function remove() {
-    if (!(await confirmar({ title: 'Remover o bot do Telegram?', message: 'Os avisos pelo Telegram param de ser enviados. As listas de destinatários do Telegram ficam sem efeito.', confirmLabel: 'Remover', danger: true }))) return
+    if (!(await confirmar({ title: 'Remover o bot do Telegram?', message: 'Os avisos pelo Telegram param de ser enviados. Os IDs do Telegram cadastrados nos destinatários ficam sem efeito até um bot ser configurado de novo.', confirmLabel: 'Remover', danger: true }))) return
     try { await api('DELETE', '/api/notify/senders/telegram'); reload() } catch (x) { setErr((x as ApiError).message) }
   }
+  const help = <p className="max-w-3xl text-sm text-muted">Crie o bot com o <b>@BotFather</b> no Telegram e cole o token aqui. Quem vai receber (pessoas e grupos, com o ID de cada um) é cadastrado em <b>Destinatários</b>.</p>
   if (!editing) return (
     <Card>
       <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-semibold">Bot do Telegram</h2>
-            <p className="text-sm text-muted">Configurado. O token fica oculto; use <b>Editar</b> para trocar o token ou mudar os destinatários.</p>
+            <p className="text-sm text-muted">Configurado. O token fica oculto; use <b>Editar</b> para trocar. Quem recebe fica em <b>Destinatários</b>.</p>
           </div>
           <span className="rounded-full bg-ok/15 px-3 py-1 text-xs font-semibold text-ok">● Pronto para enviar</span>
         </div>
-        <Summary rows={[['Token do bot', 'salvo (oculto)'], ['Destinatários', `${v.recipients.length}`]]} />
-        {v.recipients.length > 0 && (
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {v.recipients.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0"><b>{r.name}</b> <span className="font-mono text-muted">{r.chat_id}</span></span>
-                <Button type="button" variant="ghost" disabled={busy !== ''} onClick={() => test(r.chat_id)}>{busy === r.chat_id ? 'Enviando…' : 'Testar'}</Button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <Summary rows={[['Token do bot', 'salvo (oculto)']]} />
         <Result r={res} />
         <ErrorBox message={err} />
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" onClick={() => { setRes(null); setEditing(true) }}>Editar</Button>
-          <Button type="button" variant="ghost" onClick={() => test()} disabled={busy !== ''}>{busy === 'token' ? 'Testando…' : 'Testar o token'}</Button>
-          {v.recipients.length > 1 && <Button type="button" variant="ghost" onClick={() => test(undefined, true)} disabled={busy !== ''}>{busy === 'all' ? 'Enviando…' : 'Testar todos'}</Button>}
+          <Button type="button" variant="ghost" onClick={test} disabled={busy !== ''}>{busy === 'token' ? 'Testando…' : 'Testar o token'}</Button>
           <Button type="button" variant="ghost" onClick={remove}>Remover</Button>
         </div>
       </div>
@@ -231,39 +213,17 @@ function TelegramBot({ v, reload }: { v: SendersView['telegram']; reload: () => 
       <form onSubmit={save} className="space-y-4">
         <div>
           <h2 className="font-semibold">Bot do Telegram</h2>
-          <p className="max-w-3xl text-sm text-muted">Crie o bot com o <b>@BotFather</b> no Telegram e cole o token. Cada destinatário precisa mandar uma mensagem ao bot antes (ou, num grupo, adicionar o bot). Para descobrir o ID de alguém, peça que fale com o <b>@userinfobot</b>; grupos têm ID negativo (ex.: -1001234567890).</p>
+          {help}
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-0 flex-1 basis-64"><Field label="Token do bot" hint={v.has_token ? 'Token salvo. Deixe vazio para manter.' : 'Ex.: 123456789:AAH…'}><Input type="password" autoComplete="off" value={token} placeholder={v.has_token ? '••••••••' : ''} onChange={(e) => { setToken(e.target.value); setDirty(true); setRes(null) }} /></Field></div>
-          <Button type="button" variant="ghost" onClick={() => test()} disabled={busy !== '' || (!token && !v.has_token)}>{busy === 'token' ? 'Testando…' : 'Testar o token'}</Button>
-        </div>
-        <div>
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-sm font-medium">Destinatários</span>
-            <Button type="button" variant="ghost" onClick={() => { setRows([...rows, { key: Math.random().toString(36).slice(2), id: '', name: '', chat_id: '' }]); setDirty(true) }}>+ Destinatário</Button>
-          </div>
-          {rows.length === 0 ? <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-sm text-muted">Nenhum destinatário. Adicione pessoas ou grupos que vão receber os avisos.</p> : (
-            <ul className="space-y-2">
-              {rows.map((r) => (
-                <li key={r.key} className="grid gap-2 rounded-lg border border-border p-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
-                  <Input aria-label="Nome do destinatário" placeholder="Nome (ex.: Henrique, Grupo TI)" value={r.name} maxLength={60} onChange={(e) => upd(r.key, { name: e.target.value })} required />
-                  <Input aria-label="ID do chat" className="font-mono" placeholder="ID (ex.: 87646403 ou -100123…)" value={r.chat_id} onChange={(e) => upd(r.key, { chat_id: e.target.value })} required />
-                  <div className="flex justify-end gap-1">
-                    <Button type="button" variant="ghost" disabled={busy !== '' || !r.chat_id.trim() || (!token && !v.has_token)} onClick={() => test(r.chat_id.trim())}>{busy === r.chat_id.trim() ? 'Enviando…' : 'Testar'}</Button>
-                    <IconButton icon="excluir" tone="danger" label={`Remover ${r.name || 'destinatário'}`} onClick={() => { setRows(rows.filter((x) => x.key !== r.key)); setDirty(true) }} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="min-w-0 flex-1 basis-64"><Field label="Token do bot" hint={v.has_token ? 'Token salvo. Deixe vazio para manter.' : 'Ex.: 123456789:AAH…'}><Input type="password" autoComplete="off" value={token} placeholder={v.has_token ? '••••••••' : ''} onChange={(e) => { setToken(e.target.value); setRes(null) }} /></Field></div>
+          <Button type="button" variant="ghost" onClick={test} disabled={busy !== '' || (!token && !v.has_token)}>{busy === 'token' ? 'Testando…' : 'Testar o token'}</Button>
         </div>
         <Result r={res} />
         <ErrorBox message={err} />
         <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={busy !== '' || (!dirty && v.configured)}>{busy === 'save' ? 'Salvando…' : 'Salvar'}</Button>
-          {v.configured && rows.length > 0 && <Button type="button" variant="ghost" disabled={busy !== '' || dirty} onClick={() => test(undefined, true)} title={dirty ? 'Salve antes de testar todos' : ''}>{busy === 'all' ? 'Enviando…' : 'Testar todos'}</Button>}
-          {v.configured && <Button type="button" variant="ghost" onClick={() => { reset(); setRes(null); setErr(''); setEditing(false) }} disabled={busy !== ''}>Cancelar</Button>}
-          {dirty && <span className="text-xs text-accent">Alterações não salvas</span>}
+          <Button disabled={busy !== '' || !token}>{busy === 'save' ? 'Salvando…' : 'Salvar'}</Button>
+          {v.configured && <Button type="button" variant="ghost" onClick={() => { setToken(''); setRes(null); setErr(''); setEditing(false) }} disabled={busy !== ''}>Cancelar</Button>}
         </div>
       </form>
     </Card>

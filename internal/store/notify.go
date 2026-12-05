@@ -300,3 +300,9 @@ func (s *Store) RunsBetween(ctx context.Context, from, to time.Time) ([]Run, err
 	}
 	return out, rows.Err()
 }
+
+// SetChannelKind troca o tipo e a configuração de um canal (conversão para o destinatário único, 0.0.52).
+func (s *Store) SetChannelKind(ctx context.Context, id int64, typ, sealedConfig string) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE notification_channels SET type=?, config=? WHERE id=?", typ, sealedConfig, id)
+	return err
+}

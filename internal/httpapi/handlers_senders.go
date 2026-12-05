@@ -61,9 +61,8 @@ type mailView struct {
 }
 
 type botView struct {
-	Configured bool                 `json:"configured"`
-	HasToken   bool                 `json:"has_token"`
-	Recipients []notify.TgRecipient `json:"recipients"`
+	Configured bool `json:"configured"`
+	HasToken   bool `json:"has_token"`
 }
 
 func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
@@ -87,11 +86,8 @@ func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 		mv = mailView{Configured: true, Host: m.Host, Port: m.Port, Security: m.Security, Auth: auth, User: m.User, HasPassword: m.Password != "",
 			From: m.From, FromName: m.FromName, ReplyTo: m.ReplyTo, SkipVerify: m.SkipVerify}
 	}
-	if b.Recipients == nil {
-		b.Recipients = []notify.TgRecipient{}
-	}
 	n, _ := s.Store.CountEmailMFAUsers(ctx)
-	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": botView{Configured: bok, HasToken: b.Token != "", Recipients: b.Recipients}, "email_2fa_users": n})
+	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": botView{Configured: bok, HasToken: b.Token != ""}, "email_2fa_users": n})
 }
 
 // mailInput lê o remetente da tela; senha vazia = manter a gravada.
@@ -216,16 +212,15 @@ func (s *Server) saveBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_telegram", fmt.Sprintf("%d destinatário(s)", len(b.Recipients)), s.clientIP(r))
-	writeJSON(w, 200, map[string]any{"ok": true, "recipients": b.Recipients})
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_telegram", "", s.clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
-// testBot confere o token (getMe) e manda uma mensagem de teste a um destinatário (ou a todos).
+// testBot confere o token (getMe) e, se vier um ID, manda uma mensagem de teste a esse chat.
 func (s *Server) testBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	var in struct {
 		Token  string `json:"token"`
 		ChatID string `json:"chat_id"`
-		All    bool   `json:"all"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -251,18 +246,13 @@ func (s *Server) testBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		return
 	}
 	var chats []string
-	switch {
-	case in.All:
-		for _, rc := range saved.Recipients {
-			chats = append(chats, rc.ChatID)
-		}
-	case in.ChatID != "":
-		b, err := notify.NormalizeBot(notify.TelegramBot{Recipients: []notify.TgRecipient{{Name: "teste", ChatID: in.ChatID}}})
+	if strings.TrimSpace(in.ChatID) != "" {
+		c, err := notify.CheckChatID(in.ChatID)
 		if err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		chats = []string{b.Recipients[0].ChatID}
+		chats = []string{c}
 	}
 	name := notify.LoadBrand(ctx, s.Store).Name
 	text := "<b>" + html.EscapeString(name) + "</b>\nMensagem de teste: o bot está configurado e consegue falar com este chat. ✅"

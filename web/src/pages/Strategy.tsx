@@ -13,30 +13,20 @@ export const EVENTS: [string, string, string][] = [['failed', 'Falha', 'inclui b
 
 const sel = 'rounded-lg border border-border bg-surface px-3 py-2'
 
-/** Escolha das listas de destinatários, separadas por e-mail e Telegram. */
+/** Escolha dos destinatários (cada um com e-mail e/ou Telegram). */
 export function ListPicker({ channels, value, onChange }: { channels: Channel[]; value: number[]; onChange: (v: number[]) => void }) {
-  if (channels.length === 0) return <p className="text-sm text-muted">Nenhuma lista de destinatários ainda: crie em <b>Destinatários</b>.</p>
+  if (channels.length === 0) return <p className="text-sm text-muted">Nenhum destinatário ainda: cadastre em <b>Notificações › Destinatários</b>.</p>
   const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id])
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {([['email', '✉️ E-mail'], ['telegram', '✈️ Telegram']] as const).map(([t, label]) => {
-        const list = channels.filter((c) => c.type === t)
-        return (
-          <fieldset key={t} className="min-w-0 rounded-lg border border-border p-2.5">
-            <legend className="px-1 text-xs font-medium text-muted">{label}</legend>
-            {list.length === 0 ? <p className="px-1 text-xs text-muted">Nenhuma lista de {t === 'email' ? 'e-mail' : 'Telegram'}.</p> : (
-              <div className="space-y-1">
-                {list.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-bg">
-                    <input type="checkbox" checked={value.includes(c.id)} onChange={() => toggle(c.id)} />
-                    <span className="min-w-0 truncate">{c.name}</span>{!c.enabled && <span className="text-xs text-muted">(desativada)</span>}
-                  </label>
-                ))}
-              </div>
-            )}
-          </fieldset>
-        )
-      })}
+    <div className="grid gap-1 rounded-lg border border-border p-2 sm:grid-cols-2">
+      {channels.map((c) => (
+        <label key={c.id} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-bg">
+          <input type="checkbox" checked={value.includes(c.id)} onChange={() => toggle(c.id)} />
+          <span className="min-w-0 truncate">{c.name}</span>
+          <span className="shrink-0 text-xs" title={[c.emails.length ? `${c.emails.length} e-mail(s)` : '', c.telegram.length ? `${c.telegram.length} ID(s) do Telegram` : ''].filter(Boolean).join(' e ')}>{c.emails.length > 0 && '✉️'}{c.telegram.length > 0 && '✈️'}</span>
+          {!c.enabled && <span className="text-xs text-muted">(desativado)</span>}
+        </label>
+      ))}
     </div>
   )
 }
@@ -110,7 +100,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
   }
   async function sendNow() {
     if (dirty) { setErr('Salve a estratégia antes de enviar.'); return }
-    if (!(await confirmar({ title: 'Enviar o resumo agora?', message: 'Vai um resumo das últimas 24 horas para as listas do resumo consolidado, com os anexos escolhidos.', confirmLabel: 'Enviar agora' }))) return
+    if (!(await confirmar({ title: 'Enviar o resumo agora?', message: 'Vai um resumo das últimas 24 horas para os destinatários do resumo consolidado, com os anexos escolhidos.', confirmLabel: 'Enviar agora' }))) return
     try { await api('POST', '/api/notify/strategy/send-now'); setMsg('Resumo enfileirado: chega em instantes (veja o Histórico de envios).') } catch (x) { setErr((x as ApiError).message) }
   }
   function addTime() {
@@ -124,8 +114,8 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
 
   return (
     <form onSubmit={save} className="space-y-6">
-      <p className="max-w-3xl text-sm text-muted">Defina como o sistema avisa sobre os backups. E-mail e Telegram podem ser usados juntos ou separados: cada aviso vai para as listas que você marcar. Cada job ainda pode ter um ajuste próprio no editor do job (etapa Revisão).</p>
-      <Section title="A cada job" hint="Um aviso por execução, assim que ela termina. No e-mail vai o resumo da execução (com as últimas linhas do log quando falha); no Telegram, uma mensagem curta." on={s.per_job.enabled} onToggle={(v) => pj({ enabled: v })}>
+      <p className="max-w-3xl text-sm text-muted">Defina como o sistema avisa sobre os backups. E-mail e Telegram podem ser usados juntos ou separados: cada aviso vai para os destinatários que você marcar, pelo e-mail e/ou pelo Telegram de cada um. Cada job ainda pode ter um ajuste próprio no editor do job (etapa Revisão).</p>
+      <Section title="A cada job" hint="Um aviso por execução, assim que ela termina. No e-mail vai o resumo da execução (com as últimas linhas do log quando falha); no Telegram, uma mensagem curta. Cada agente pode ter destinatários próprios, que recebem também os avisos dos jobs dele: em Agentes, no ícone do sino." on={s.per_job.enabled} onToggle={(v) => pj({ enabled: v })}>
         <Row label="Avisar quando o backup terminar com"><EventPicker value={s.per_job.events} onChange={(v) => pj({ events: v })} /></Row>
         <Row label="Enviar para"><ListPicker channels={channels} value={s.per_job.channel_ids} onChange={(v) => pj({ channel_ids: v })} /></Row>
         <Row label="Anexos do e-mail">
@@ -169,7 +159,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
           <a href="/api/reports/daily.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg">Ver o PDF das últimas 24 h</a>
         </div>
       </Section>
-      <Section title="Agente offline" hint="Avisa quando um agente para de dar sinal (máquina desligada ou sem rede): os backups dele não vão rodar." on={s.offline.enabled} onToggle={(v) => of({ enabled: v })}>
+      <Section title="Agente offline" hint="Avisa quando um agente para de dar sinal (máquina desligada ou sem rede): os backups dele não vão rodar. Os destinatários próprios de cada agente (em Agentes) também recebem este aviso, no mesmo prazo." on={s.offline.enabled} onToggle={(v) => of({ enabled: v })}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Avisar depois de</span>
           <Input type="number" min={5} max={1440} style={{ width: '6rem' }} value={s.offline.minutes} onChange={(e) => of({ minutes: Number(e.target.value) })} aria-label="Minutos sem sinal" />

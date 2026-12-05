@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -118,15 +119,25 @@ func (s *Service) OnRunFinished(ctx context.Context, runID int64) {
 			if err != nil {
 				continue
 			}
+			events := r.Params.Events // os eventos que valem para este job
 			switch jn.Mode {
 			case "off":
+				continue // "não avisar" vale para todos, inclusive os destinatários do agente
 			case "custom":
-				if hasStr(jn.Events, class) {
+				events = jn.Events
+				if hasStr(events, class) {
 					enqueue(r.ID, jn.ChannelIDs)
 				}
 			default:
-				if r.Enabled && hasStr(r.Params.Events, class) {
+				if r.Enabled && hasStr(events, class) {
 					enqueue(r.ID, r.ChannelIDs)
+				}
+			}
+			// destinatários do agente (0.0.52): somam-se aos da estratégia ou do job, com os mesmos eventos, mesmo com o
+			// aviso a cada job da estratégia desligado (a mesma lista nos dois lugares recebe uma vez só)
+			if hasStr(events, class) {
+				if ids, err := s.Store.AgentNotify(ctx, run.AgentID); err == nil {
+					enqueue(r.ID, ids)
 				}
 			}
 			continue
@@ -157,6 +168,12 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 	}
 	var agents []store.Agent
 	for _, r := range rules {
+		if r.Managed == "offline" {
+			// agente offline da estratégia: as listas da estratégia (se ligado) e as de cada agente (0.0.52), com o prazo
+			// escolhido na estratégia
+			s.offlineChecks(ctx, r, now, &agents)
+			continue
+		}
 		if !r.Enabled || len(r.ChannelIDs) == 0 {
 			continue
 		}
@@ -198,6 +215,36 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 					_, _ = s.Store.Enqueue(ctx, r.ID, cid, "offline", fmt.Sprintf("%d:%d", a.ID, a.LastSeenAt.Unix()), now)
 				}
 			}
+		}
+	}
+}
+
+// offlineChecks enfileira o aviso de agente offline da estratégia: para as listas da estratégia (se ligado) e para as
+// listas de destinatários de cada agente.
+func (s *Service) offlineChecks(ctx context.Context, r store.Rule, now time.Time, agents *[]store.Agent) {
+	perAgent, err := s.Store.AllAgentNotify(ctx)
+	if err != nil || (len(perAgent) == 0 && (!r.Enabled || len(r.ChannelIDs) == 0)) {
+		return
+	}
+	if *agents == nil {
+		*agents, _ = s.Store.ListAgents(ctx)
+	}
+	limit := r.Params.OfflineMin
+	if limit <= 0 {
+		limit = defaultOfflineMin
+	}
+	for _, a := range *agents {
+		if a.RevokedAt != nil || a.LastSeenAt == nil || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
+			continue
+		}
+		var chans []int64
+		if r.Enabled {
+			chans = append(chans, r.ChannelIDs...)
+		}
+		chans = append(chans, perAgent[a.ID]...)
+		ref := fmt.Sprintf("%d:%d", a.ID, a.LastSeenAt.Unix())
+		for _, cid := range chans {
+			_, _ = s.Store.Enqueue(ctx, r.ID, cid, "offline", ref, now)
 		}
 	}
 }
@@ -435,24 +482,18 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 		return "", false, fmt.Errorf("não foi possível ler a configuração do canal: %w", err)
 	}
 	switch ch.Type {
+	case TypeContact:
+		var c Contact
+		if err := json.Unmarshal([]byte(plain), &c); err != nil {
+			return "", false, err
+		}
+		return s.sendContact(ctx, c, m)
 	case "email":
 		cfg, to, err := s.mailFor(ctx, plain)
 		if err != nil {
 			return "", false, err
 		}
-		brand := LoadBrand(ctx, s.Store)
-		var inlines []Inline
-		if len(brand.LogoPNG) > 0 {
-			inlines = append(inlines, Inline{CID: "logo", MIME: brand.LogoMIME, Data: brand.LogoPNG})
-		}
-		for _, im := range m.images {
-			inlines = append(inlines, Inline{CID: im.CID, MIME: im.MIME, Data: im.Data})
-		}
-		raw, err := BuildMessage(cfg, to, m.subject, m.text, m.html, inlines, m.atts, s.now())
-		if err != nil {
-			return "", false, err
-		}
-		if err := SendMail(ctx, cfg, to, raw); err != nil {
+		if err := s.sendEmail(ctx, cfg, to, m); err != nil {
 			return "", true, err
 		}
 		return "", false, nil
@@ -461,23 +502,7 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 		if err != nil {
 			return "", false, err
 		}
-		var failed []string
-		ok := 0
-		var first error
-		for _, chat := range cfg.ChatIDs {
-			e := s.Telegram.SendMessage(ctx, cfg, chat, m.telegram)
-			if e == nil && m.pdf != nil {
-				e = s.Telegram.SendDocument(ctx, cfg, chat, m.pdfName, "application/pdf", m.pdf, "")
-			}
-			if e != nil {
-				failed = append(failed, chat)
-				if first == nil {
-					first = e
-				}
-				continue
-			}
-			ok++
-		}
+		ok, failed, first := s.sendTelegram(ctx, cfg, cfg.ChatIDs, m)
 		switch {
 		case len(failed) == 0:
 			return "", false, nil
@@ -488,6 +513,95 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 		return fmt.Sprintf("falhou em %d de %d chats: %s", len(failed), len(cfg.ChatIDs), first.Error()), false, nil
 	}
 	return "", false, fmt.Errorf("tipo de canal desconhecido: %s", ch.Type)
+}
+
+// sendContact manda pelo e-mail e pelo Telegram do destinatário. Repete só se nada chegou; entrega parcial fica anotada.
+func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note string, retry bool, err error) {
+	total, ok := 0, 0
+	var problems []string
+	var first error
+	canRetry := false
+	fail := func(what string, e error, again bool) {
+		problems = append(problems, what+": "+e.Error())
+		if first == nil {
+			first = fmt.Errorf("%s: %w", what, e)
+		}
+		canRetry = canRetry || again
+	}
+	if len(c.Emails) > 0 {
+		total++
+		cfg, ready, e := LoadMail(ctx, s.Store, s.Box)
+		switch {
+		case e != nil:
+			fail("e-mail", e, false)
+		case !ready:
+			fail("e-mail", errors.New("o remetente de e-mail não está configurado (Notificações › Remetentes)"), false)
+		default:
+			if e := s.sendEmail(ctx, cfg, c.Emails, m); e != nil {
+				fail("e-mail", e, true)
+			} else {
+				ok++
+			}
+		}
+	}
+	if len(c.Telegram) > 0 {
+		total += len(c.Telegram)
+		bot, ready, e := LoadBot(ctx, s.Store, s.Box)
+		switch {
+		case e != nil:
+			fail("Telegram", e, false)
+		case !ready:
+			fail("Telegram", errors.New("o bot do Telegram não está configurado (Notificações › Remetentes)"), false)
+		default:
+			n, failed, e := s.sendTelegram(ctx, TelegramConfig{Token: bot.Token}, c.Telegram, m)
+			ok += n
+			if len(failed) > 0 {
+				fail("Telegram "+strings.Join(failed, ", "), e, true)
+			}
+		}
+	}
+	switch {
+	case first == nil:
+		return "", false, nil
+	case ok == 0:
+		return "", canRetry, first
+	}
+	return fmt.Sprintf("falhou em %d de %d envios: %s", total-ok, total, strings.Join(problems, "; ")), false, nil
+}
+
+func (s *Service) sendEmail(ctx context.Context, cfg EmailConfig, to []string, m *message) error {
+	brand := LoadBrand(ctx, s.Store)
+	var inlines []Inline
+	if len(brand.LogoPNG) > 0 {
+		inlines = append(inlines, Inline{CID: "logo", MIME: brand.LogoMIME, Data: brand.LogoPNG})
+	}
+	for _, im := range m.images {
+		inlines = append(inlines, Inline{CID: im.CID, MIME: im.MIME, Data: im.Data})
+	}
+	raw, err := BuildMessage(cfg, to, m.subject, m.text, m.html, inlines, m.atts, s.now())
+	if err != nil {
+		return err
+	}
+	return SendMail(ctx, cfg, to, raw)
+}
+
+// sendTelegram manda a mensagem (e o PDF, nas regras antigas) a cada chat; devolve quantos receberam e quais falharam.
+func (s *Service) sendTelegram(ctx context.Context, cfg TelegramConfig, chats []string, m *message) (ok int, failed []string, first error) {
+	for _, chat := range chats {
+		e := s.Telegram.SendMessage(ctx, cfg, chat, m.telegram)
+		if e == nil && m.pdf != nil {
+			e = s.Telegram.SendDocument(ctx, cfg, chat, m.pdfName, "application/pdf", m.pdf, "")
+		}
+		if e != nil {
+			failed = append(failed, chat)
+			if first == nil {
+				first = e
+			}
+			continue
+		}
+		ok++
+	}
+	return ok, failed, first
 }
 
 // ---------------------------------------------------------------- uso pela API

@@ -29,49 +29,47 @@ var timeRE = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 var ruleEvents = map[string]bool{"run_failed": true, "run_warning": true, "run_ok": true, "daily_report": true, "agent_offline": true}
 
 type channelIn struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Enabled *bool  `json:"enabled"`
-	Email   *struct {
+	Name     string    `json:"name"`
+	Type     string    `json:"type"` // ignorado: todo destinatário pode ter e-mail e Telegram
+	Enabled  *bool     `json:"enabled"`
+	Emails   []string  `json:"emails"`
+	Telegram []string  `json:"telegram"`
+	Email    *struct { // formato até a 0.0.51 (lista de e-mails): ainda aceito
 		To []string `json:"to"`
 	} `json:"email"`
-	Telegram *struct {
-		Recipients []string `json:"recipients"`
-	} `json:"telegram"`
 }
 
 type channelView struct {
 	store.Channel
-	Email    map[string]any `json:"email,omitempty"`
-	Telegram map[string]any `json:"telegram,omitempty"`
+	Emails   []string       `json:"emails"`
+	Telegram []string       `json:"telegram"`
+	Legacy   map[string]any `json:"legacy,omitempty"` // canal de antes dos remetentes, com SMTP ou bot próprios
 }
 
-// channelView mostra para quem o canal manda. Canais antigos (com o próprio SMTP ou token) aparecem marcados.
+// channelView mostra para quem o destinatário manda. Canais antigos (com o próprio SMTP ou token) aparecem marcados.
 func (s *Server) channelView(c store.Channel) channelView {
-	v := channelView{Channel: c}
+	v := channelView{Channel: c, Emails: []string{}, Telegram: []string{}}
 	plain, err := s.Box.Open(c.Config)
 	if err != nil {
 		return v
 	}
 	switch c.Type {
+	case notify.TypeContact:
+		var ct notify.Contact
+		if json.Unmarshal([]byte(plain), &ct) == nil {
+			v.Emails, v.Telegram = append(v.Emails, ct.Emails...), append(v.Telegram, ct.Telegram...)
+		}
 	case "email":
 		var e notify.EmailConfig
 		if json.Unmarshal([]byte(plain), &e) == nil {
-			v.Email = map[string]any{"to": e.To}
-			if e.Host != "" {
-				v.Email["own_server"] = e.Host
-			}
+			v.Emails = append(v.Emails, e.To...)
+			v.Legacy = map[string]any{"own_server": e.Host}
 		}
 	case "telegram":
 		var legacy notify.TelegramConfig
-		var list notify.TelegramList
-		if json.Unmarshal([]byte(plain), &legacy) == nil && legacy.Token != "" {
-			v.Telegram = map[string]any{"recipients": []string{}, "own_bot": true, "chat_ids": legacy.ChatIDs}
-		} else if json.Unmarshal([]byte(plain), &list) == nil {
-			if list.Recipients == nil {
-				list.Recipients = []string{}
-			}
-			v.Telegram = map[string]any{"recipients": list.Recipients}
+		if json.Unmarshal([]byte(plain), &legacy) == nil {
+			v.Telegram = append(v.Telegram, legacy.ChatIDs...)
+			v.Legacy = map[string]any{"own_bot": true}
 		}
 	}
 	return v
@@ -90,59 +88,19 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, _ *ctxUser
 	writeJSON(w, 200, map[string]any{"channels": out})
 }
 
-// buildChannel valida e monta a lista de destinatários do canal (os remetentes ficam em Notificações › Remetentes).
-func (s *Server) buildChannel(ctx context.Context, in channelIn, old *store.Channel) (typ, sealed, msg string) {
-	typ = in.Type
-	if old != nil {
-		typ = old.Type
+// buildChannel valida e monta o destinatário (os remetentes ficam em Notificações › Remetentes).
+func (s *Server) buildChannel(in channelIn) (sealed, msg string) {
+	c := notify.Contact{Emails: in.Emails, Telegram: in.Telegram}
+	if in.Email != nil {
+		c.Emails = append(c.Emails, in.Email.To...)
 	}
-	var out any
-	switch typ {
-	case "email":
-		if in.Email == nil {
-			return "", "", "informe os destinatários"
-		}
-		if len(in.Email.To) == 0 || len(in.Email.To) > 50 {
-			return "", "", "informe de 1 a 50 e-mails"
-		}
-		var to []string
-		seen := map[string]bool{}
-		for _, t := range in.Email.To {
-			a, err := notify.CheckAddress(t)
-			if err != nil {
-				return "", "", err.Error()
-			}
-			if !seen[strings.ToLower(a)] {
-				seen[strings.ToLower(a)] = true
-				to = append(to, a)
-			}
-		}
-		out = notify.EmailList{To: to}
-	case "telegram":
-		if in.Telegram == nil || len(in.Telegram.Recipients) == 0 {
-			return "", "", "escolha pelo menos um destinatário do Telegram"
-		}
-		bot, ok, err := notify.LoadBot(ctx, s.Store, s.Box)
-		if err != nil {
-			return "", "", err.Error()
-		}
-		if !ok {
-			return "", "", "configure o bot do Telegram primeiro (Remetentes)"
-		}
-		var ids []string
-		for _, id := range in.Telegram.Recipients {
-			if _, ok := bot.Recipient(id); !ok {
-				return "", "", "destinatário do Telegram não encontrado no bot"
-			}
-			ids = append(ids, id)
-		}
-		out = notify.TelegramList{Recipients: ids}
-	default:
-		return "", "", "tipo de canal inválido (email ou telegram)"
+	c, err := notify.NormalizeContact(c)
+	if err != nil {
+		return "", err.Error()
 	}
-	b, _ := json.Marshal(out)
+	b, _ := json.Marshal(c)
 	sealed, _ = s.Box.Seal(string(b))
-	return typ, sealed, ""
+	return sealed, ""
 }
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
@@ -155,22 +113,22 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		writeErr(w, 400, "nome inválido: use 2 a 100 caracteres")
 		return
 	}
-	typ, sealed, msg := s.buildChannel(r.Context(), in, nil)
+	sealed, msg := s.buildChannel(in)
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
 	enabled := in.Enabled == nil || *in.Enabled
-	id, err := s.Store.CreateChannel(r.Context(), in.Name, typ, sealed, enabled)
+	id, err := s.Store.CreateChannel(r.Context(), in.Name, notify.TypeContact, sealed, enabled)
 	if errors.Is(err, store.ErrDuplicate) {
-		writeErr(w, 409, "já existe um canal com esse nome")
+		writeErr(w, 409, "já existe um destinatário com esse nome")
 		return
 	}
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.channel_created", in.Name+" ("+typ+")", s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.channel_created", in.Name, s.clientIP(r))
 	writeJSON(w, 201, map[string]int64{"id": id})
 }
 
@@ -182,7 +140,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 	}
 	old, err := s.Store.GetChannel(r.Context(), id)
 	if err != nil {
-		writeErr(w, 404, "canal não encontrado")
+		writeErr(w, 404, "destinatário não encontrado")
 		return
 	}
 	name := old.Name
@@ -193,14 +151,14 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 			return
 		}
 	}
-	sealed := old.Config
-	if in.Email != nil || in.Telegram != nil {
-		_, sl, msg := s.buildChannel(r.Context(), in, old)
+	sealed, typ := old.Config, old.Type
+	if in.Email != nil || in.Emails != nil || in.Telegram != nil {
+		sl, msg := s.buildChannel(in)
 		if msg != "" {
 			writeErr(w, 400, msg)
 			return
 		}
-		sealed = sl
+		sealed, typ = sl, notify.TypeContact // um canal antigo, ao ser editado, passa a usar os remetentes centrais
 	}
 	enabled := old.Enabled
 	if in.Enabled != nil {
@@ -208,11 +166,17 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 	}
 	if err := s.Store.UpdateChannel(r.Context(), id, name, sealed, enabled); err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			writeErr(w, 409, "já existe um canal com esse nome")
+			writeErr(w, 409, "já existe um destinatário com esse nome")
 			return
 		}
 		writeErr(w, 500, "erro interno")
 		return
+	}
+	if typ != old.Type {
+		if err := s.Store.SetChannelKind(r.Context(), id, typ, sealed); err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.channel_updated", name, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})

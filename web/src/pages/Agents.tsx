@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Agent, LinkState, PendingToken, User, api, ApiError, fmtDate } from '../api'
+import { Agent, Channel, LinkState, PendingToken, User, api, ApiError, fmtDate } from '../api'
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { Wizard } from '../Wizard'
 import { confirmar, perguntar } from '../Dialogs'
+import { ListPicker } from './Strategy'
 
 const DEFAULT_PORT = 23847
 
@@ -26,6 +27,16 @@ export default function Agents({ me }: { me: User }) {
   const [err, setErr] = useState('')
   const [modal, setModal] = useState(false)
   const canEdit = me.role !== 'viewer'
+  const isAdmin = me.role === 'admin'
+  const [lists, setLists] = useState<Channel[]>([])
+  const [notify, setNotify] = useState<Record<string, number[]>>({})
+  const [notifyOf, setNotifyOf] = useState<Agent | null>(null)
+  const loadNotify = useCallback(() => {
+    if (!isAdmin) return
+    api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
+    api<{ agents: Record<string, number[]> }>('GET', '/api/agents/notify').then((r) => setNotify(r.agents)).catch(() => {})
+  }, [isAdmin])
+  useEffect(() => { loadNotify() }, [loadNotify])
 
   const load = useCallback(() => {
     api<{ agents: Agent[]; pending_tokens: PendingToken[] }>('GET', '/api/agents')
@@ -71,7 +82,9 @@ export default function Agents({ me }: { me: User }) {
             {agents.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted">Nenhum agente ainda. Clique em “Novo agente”.</td></tr>}
             {agents.map((a) => (
               <tr key={a.id} className="border-b border-border align-top last:border-0">
-                <td className="p-3 font-medium">{a.name}{a.docker_available && <span title="Docker disponível" className="ml-2 text-xs text-muted">🐳</span>}</td>
+                <td className="p-3 font-medium">{a.name}{a.docker_available && <span title="Docker disponível" className="ml-2 text-xs text-muted">🐳</span>}
+                  {isAdmin && (notify[a.id] ?? []).length > 0 && <div className="mt-0.5 text-xs font-normal text-muted" title="Também recebem os avisos deste agente">🔔 {(notify[a.id] ?? []).map((id) => lists.find((c) => c.id === id)?.name).filter(Boolean).join(', ')}</div>}
+                </td>
                 <td className="p-3">
                   {a.revoked_at ? <Badge tone="danger">Revogado</Badge> : a.online ? <Badge tone="ok">Online</Badge> : <Badge tone="off">Offline</Badge>}
                   {!a.online && !a.revoked_at && <div className="mt-1 max-w-64">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
@@ -83,6 +96,7 @@ export default function Agents({ me }: { me: User }) {
                 <td className="p-3 text-right whitespace-nowrap">
                   {canEdit && <Actions>
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}
+                    {isAdmin && <IconButton icon="notificacoes" label="Avisos deste agente" onClick={() => setNotifyOf(a)} />}
                     <IconButton icon="editar" label="Renomear" onClick={() => rename(a)} />
                     {!a.revoked_at && <IconButton icon="revogar" label="Revogar" onClick={() => revoke(a)} />}
                     <IconButton icon="excluir" tone="danger" label="Excluir" onClick={() => remove(a)} />
@@ -111,12 +125,43 @@ export default function Agents({ me }: { me: User }) {
         </Card>
       )}
 
+      {notifyOf && <AgentNotify agent={notifyOf} lists={lists} value={notify[notifyOf.id] ?? []} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify() }} />}
+
       {modal && (
         <Modal wide title="Novo agente" onClose={() => { setModal(false); load() }}>
           <AgentWizard onChange={load} onClose={() => { setModal(false); load() }} />
         </Modal>
       )}
     </div>
+  )
+}
+
+/** Destinatários próprios de um agente: recebem, além das da Estratégia, os avisos dos jobs dele e o de agente offline. */
+function AgentNotify({ agent, lists, value, onClose, onSaved }: { agent: Agent; lists: Channel[]; value: number[]; onClose: () => void; onSaved: () => void }) {
+  const [sel, setSel] = useState<number[]>(value)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { await api('PUT', `/api/agents/${agent.id}/notify`, { channel_ids: sel }); onSaved() } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Avisos de ${agent.name}`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Os destinatários escolhidos aqui recebem, <b>além</b> dos definidos em Notificações › Estratégia, pelo e-mail e/ou pelo Telegram de cada um:</p>
+        <ul className="ml-5 list-disc space-y-1 text-sm text-muted">
+          <li>os avisos <b>a cada job</b> dos jobs deste agente, nos mesmos eventos (falha, aviso e/ou sucesso) e com os mesmos anexos;</li>
+          <li>o aviso de <b>agente offline</b> deste agente, no mesmo prazo.</li>
+        </ul>
+        <p className="text-xs text-muted">Um job em “Não avisar” não avisa ninguém. Para um cliente receber só o que é dele, cadastre-o em Notificações › Destinatários e escolha-o aqui.</p>
+        <ErrorBox message={err} />
+        <ListPicker channels={lists} value={sel} onChange={setSel} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save} disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 

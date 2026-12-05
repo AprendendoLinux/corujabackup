@@ -34,7 +34,7 @@ type TgRecipient struct {
 // TelegramBot é o bot do sistema e os destinatários dele.
 type TelegramBot struct {
 	Token      string        `json:"token"`
-	Recipients []TgRecipient `json:"recipients"`
+	Recipients []TgRecipient `json:"recipients,omitempty"` // até a 0.0.51; agora cada destinatário tem os próprios IDs
 }
 
 // Recipient devolve o destinatário pelo id.
@@ -173,35 +173,13 @@ func NormalizeMail(c EmailConfig) (EmailConfig, error) {
 
 var chatRE = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$`)
 
-// NormalizeBot confere o bot: token (pode vir vazio para manter o gravado) e destinatários (id, nome e chat únicos).
+// NormalizeBot confere o token do bot (pode vir vazio para manter o gravado). Os destinatários ficam em Destinatários.
 func NormalizeBot(b TelegramBot) (TelegramBot, error) {
 	b.Token = strings.TrimSpace(b.Token)
 	if b.Token != "" && !tokenRE.MatchString(b.Token) {
 		return b, errors.New("token inválido: copie o token completo que o @BotFather mostrou (número:letras)")
 	}
-	if len(b.Recipients) > 100 {
-		return b, errors.New("no máximo 100 destinatários")
-	}
-	seenChat, seenID := map[string]bool{}, map[string]bool{}
-	out := make([]TgRecipient, 0, len(b.Recipients))
-	for _, r := range b.Recipients {
-		r.Name = strings.TrimSpace(r.Name)
-		r.ChatID = strings.TrimSpace(r.ChatID)
-		switch {
-		case r.Name == "" || len([]rune(r.Name)) > 60:
-			return b, errors.New("dê um nome (até 60 letras) a cada destinatário")
-		case !chatRE.MatchString(r.ChatID):
-			return b, fmt.Errorf("ID inválido em %q: use o número do usuário ou grupo (ex.: 123456789 ou -1001234567890) ou o @ de um canal", r.Name)
-		case seenChat[r.ChatID]:
-			return b, fmt.Errorf("o ID %s aparece duas vezes", r.ChatID)
-		}
-		if r.ID == "" || seenID[r.ID] || len(r.ID) > 32 {
-			r.ID = newID()
-		}
-		seenChat[r.ChatID], seenID[r.ID] = true, true
-		out = append(out, r)
-	}
-	b.Recipients = out
+	b.Recipients = nil
 	return b, nil
 }
 

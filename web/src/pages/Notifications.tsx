@@ -48,34 +48,36 @@ export default function Notifications() {
 function Channels({ channels, senders, act, reload, setErr, setInfo }: { channels: Channel[]; senders: SendersView | null; act: (f: () => Promise<unknown>, ok?: string) => void; reload: () => void; setErr: (s: string) => void; setInfo: (s: string) => void }) {
   const [edit, setEdit] = useState<Channel | 'new' | null>(null)
   const [testing, setTesting] = useState(0)
-  const recName = (id: string) => senders?.telegram.recipients.find((r) => r.id === id)?.name ?? 'destinatário removido'
   async function test(c: Channel) {
     setTesting(c.id); setErr(''); setInfo('')
     try {
       const r = await api<{ ok: boolean; error?: string }>('POST', `/api/notifications/channels/${c.id}/test`)
-      if (r.ok) setInfo(`Teste enviado para "${c.name}". Confira a caixa de entrada/o Telegram (vai um relatório de exemplo com PDF).`); else setErr(r.error ?? 'Falha no teste')
+      if (r.ok) setInfo(`Teste enviado para "${c.name}". Confira o e-mail e/ou o Telegram (vai um relatório de exemplo; no e-mail, com PDF).`); else setErr(r.error ?? 'Falha no teste')
     } catch (x) { setErr((x as ApiError).message) } finally { setTesting(0) }
   }
   const noSender = senders && !senders.mail.configured && !senders.telegram.configured
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm text-muted">Listas de quem recebe os avisos: e-mails ou destinatários do bot do Telegram. Os servidores de envio ficam em <b>Remetentes</b>.</p>
-        <Button onClick={() => setEdit('new')} disabled={!!noSender} title={noSender ? 'Configure um remetente primeiro' : ''}>+ Nova lista</Button>
+        <p className="max-w-2xl text-sm text-muted">Quem recebe os avisos: pessoas, equipes ou grupos, cada um com os <b>e-mails</b> e/ou os <b>IDs do Telegram</b> dele. Depois, escolha os destinatários na <b>Estratégia</b>, no job ou no agente. Quem envia (SMTP e bot) fica em <b>Remetentes</b>.</p>
+        <Button onClick={() => setEdit('new')}>+ Novo destinatário</Button>
       </div>
+      {noSender && <div className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">Nenhum remetente configurado ainda: os destinatários só recebem depois que o e-mail (SMTP) e/ou o bot do Telegram forem configurados em <b>Remetentes</b>.</div>}
       <div className="grid gap-4 md:grid-cols-2">
-        {channels.length === 0 && <Card className="md:col-span-2"><p className="text-center text-muted">{noSender ? 'Configure o e-mail ou o bot do Telegram em Remetentes e depois crie as listas.' : 'Nenhuma lista ainda. Crie uma lista de e-mails ou de destinatários do Telegram.'}</p></Card>}
+        {channels.length === 0 && <Card className="md:col-span-2"><p className="text-center text-muted">Nenhum destinatário ainda. Cadastre quem vai receber os avisos, com e-mail e/ou Telegram.</p></Card>}
         {channels.map((c) => (
           <Card key={c.id}>
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold">{c.type === 'email' ? '✉️' : '✈️'} {c.name}</div>
-                <div className="break-words text-sm text-muted">
-                  {c.type === 'email' ? (c.email?.to ?? []).join(', ') : c.telegram?.own_bot ? `${c.telegram.chat_ids?.length ?? 0} chat(s), com um bot próprio` : (c.telegram?.recipients ?? []).map(recName).join(', ')}
-                </div>
-                {(c.email?.own_server || c.telegram?.own_bot) && <div className="mt-1 text-xs text-accent">Usa um {c.email?.own_server ? `servidor SMTP próprio (${c.email.own_server})` : 'bot próprio'}, de antes dos remetentes. Edite a lista para passar a usar o remetente central.</div>}
+              <div className="min-w-0 space-y-1">
+                <div className="font-semibold">{c.name}</div>
+                {c.emails.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="E-mail" title="E-mail">✉️</span><span className="min-w-0 break-words">{c.emails.join(', ')}</span></div>}
+                {c.telegram.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Telegram" title="Telegram">✈️</span><span className="min-w-0 break-words font-mono text-xs leading-5">{c.telegram.join(', ')}</span></div>}
+                {c.legacy && <div className="text-xs text-accent">Usa um {c.legacy.own_server ? `servidor SMTP próprio (${c.legacy.own_server})` : 'bot próprio'}, de antes dos remetentes. Edite para passar a usar o remetente central.</div>}
+                {!c.legacy && ((c.emails.length > 0 && senders && !senders.mail.configured) || (c.telegram.length > 0 && senders && !senders.telegram.configured)) && (
+                  <div className="text-xs text-accent">{c.emails.length > 0 && senders && !senders.mail.configured ? 'O e-mail (SMTP) ainda não está configurado em Remetentes.' : 'O bot do Telegram ainda não está configurado em Remetentes.'}</div>
+                )}
               </div>
-              {c.enabled ? <Badge tone="ok">Ativa</Badge> : <Badge tone="off">Desativada</Badge>}
+              {c.enabled ? <Badge tone="ok">Ativo</Badge> : <Badge tone="off">Desativado</Badge>}
             </div>
             <div className="mt-3 flex items-center justify-between gap-2 text-sm">
               <span className="text-muted">{testing === c.id ? 'Enviando o teste…' : ''}</span>
@@ -83,64 +85,65 @@ function Channels({ channels, senders, act, reload, setErr, setInfo }: { channel
                 <IconButton icon="enviar" label="Enviar teste" disabled={testing === c.id} onClick={() => test(c)} />
                 <IconButton icon="editar" label="Editar" onClick={() => setEdit(c)} />
                 <IconButton icon="ligar" label={c.enabled ? 'Desativar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/notifications/channels/${c.id}`, { enabled: !c.enabled }))} />
-                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir a lista "${c.name}"?`, message: 'A estratégia e os jobs que a usam deixam de enviar para ela.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
+                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o destinatário "${c.name}"?`, message: 'A estratégia, os jobs e os agentes que o usam deixam de enviar para ele.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
               </Actions>
             </div>
           </Card>
         ))}
       </div>
-      {edit && <Modal title={edit === 'new' ? 'Nova lista de destinatários' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}><ChannelForm ch={edit === 'new' ? null : edit} senders={senders} onDone={() => { setEdit(null); reload() }} /></Modal>}
+      {edit && <Modal title={edit === 'new' ? 'Novo destinatário' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}><ChannelForm ch={edit === 'new' ? null : edit} senders={senders} onDone={() => { setEdit(null); reload() }} /></Modal>}
     </div>
   )
 }
 
 function ChannelForm({ ch, senders, onDone }: { ch: Channel | null; senders: SendersView | null; onDone: () => void }) {
-  const canMail = !!senders?.mail.configured, canTg = !!senders?.telegram.configured
-  const [type, setType] = useState<'email' | 'telegram'>(ch?.type ?? (canMail || !canTg ? 'email' : 'telegram'))
   const [name, setName] = useState(ch?.name ?? '')
-  const [to, setTo] = useState((ch?.email?.to ?? []).join('\n'))
-  const [recs, setRecs] = useState<string[]>(ch?.telegram?.recipients ?? [])
+  const [emails, setEmails] = useState((ch?.emails ?? []).join('\n'))
+  const [tg, setTg] = useState((ch?.telegram ?? []).join('\n'))
   const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [tgRes, setTgRes] = useState<{ ok: boolean; text: string } | null>(null)
   const lines = (s: string) => s.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)
   async function submit(e: FormEvent) {
-    e.preventDefault(); setErr(''); setBusy(true)
-    const body: Record<string, unknown> = { name, type }
-    if (type === 'email') body.email = { to: lines(to) }
-    else body.telegram = { recipients: recs }
+    e.preventDefault(); setErr('')
+    if (lines(emails).length === 0 && lines(tg).length === 0) { setErr('Informe pelo menos um e-mail ou um ID do Telegram.'); return }
+    setBusy('save')
+    const body = { name, emails: lines(emails), telegram: lines(tg) }
     try { ch ? await api('PATCH', `/api/notifications/channels/${ch.id}`, body) : await api('POST', '/api/notifications/channels', body); onDone() }
-    catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
+    catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
-  const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
-  const bot = senders?.telegram.recipients ?? []
+  // manda uma mensagem curta a cada ID digitado, pelo bot, antes de salvar
+  async function testTg() {
+    setTgRes(null); setBusy('tg')
+    const bad: string[] = []
+    for (const id of lines(tg)) {
+      try {
+        const r = await api<{ ok: boolean; error?: string }>('POST', '/api/notify/senders/telegram/test', { chat_id: id })
+        if (!r.ok) bad.push(`${id}: ${r.error ?? 'falhou'}`)
+      } catch (x) { bad.push(`${id}: ${(x as ApiError).message}`) }
+    }
+    setTgRes(bad.length ? { ok: false, text: bad.join('; ') } : { ok: true, text: 'Mensagem de teste enviada a cada ID.' }); setBusy('')
+  }
+  const box = 'w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs'
+  const canTg = !!senders?.telegram.configured
   return (
     <form onSubmit={submit} className="space-y-3 text-sm">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Nome da lista"><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Equipe de TI" required /></Field>
-        <Field label="Tipo"><select className={sel} value={type} disabled={!!ch} onChange={(e) => setType(e.target.value as 'email' | 'telegram')}>
-          <option value="email" disabled={!canMail}>E-mail{canMail ? '' : ' (configure o remetente)'}</option>
-          <option value="telegram" disabled={!canTg}>Telegram{canTg ? '' : ' (configure o bot)'}</option>
-        </select></Field>
-      </div>
-      {type === 'email' ? (
-        <Field label="E-mails" hint="Um por linha (ou separados por vírgula)."><textarea className={`${sel} font-mono text-xs`} rows={4} value={to} onChange={(e) => setTo(e.target.value)} placeholder={'ti@suaempresa.com.br\ngerente@suaempresa.com.br'} required /></Field>
-      ) : (
-        <fieldset>
-          <legend className="mb-1.5 font-medium">Destinatários do bot</legend>
-          {bot.length === 0 ? <p className="text-muted">O bot ainda não tem destinatários: cadastre-os em Remetentes.</p> : (
-            <div className="space-y-1.5">
-              {bot.map((r) => (
-                <label key={r.id} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
-                  <input type="checkbox" checked={recs.includes(r.id)} onChange={(e) => setRecs(e.target.checked ? [...recs, r.id] : recs.filter((x) => x !== r.id))} />
-                  <span className="min-w-0 flex-1 truncate">{r.name}</span><span className="font-mono text-xs text-muted">{r.chat_id}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </fieldset>
+      <Field label="Nome" hint="Uma pessoa, equipe, cliente ou grupo. Ex.: Equipe de TI, Cliente A."><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Equipe de TI" required /></Field>
+      <Field label="✉️ E-mails" hint={`Um por linha (ou separados por vírgula). Opcional se houver Telegram.${senders && !senders.mail.configured ? ' O e-mail (SMTP) ainda não está configurado em Remetentes.' : ''}`}>
+        <textarea className={box} rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={'ti@suaempresa.com.br\ngerente@suaempresa.com.br'} />
+      </Field>
+      <Field label="✈️ IDs do Telegram" hint="Um por linha. Pessoa: peça que fale com o @userinfobot para saber o ID e mande uma mensagem ao bot antes. Grupo: adicione o bot ao grupo; o ID é negativo (ex.: -1001234567890). Canal: o @ do canal. Opcional se houver e-mail.">
+        <textarea className={box} rows={2} value={tg} onChange={(e) => { setTg(e.target.value); setTgRes(null) }} placeholder={'87646403\n-1001234567890'} />
+      </Field>
+      {lines(tg).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="ghost" disabled={busy !== '' || !canTg} title={canTg ? '' : 'Configure o bot em Remetentes'} onClick={testTg}>{busy === 'tg' ? 'Enviando…' : 'Testar os IDs do Telegram'}</Button>
+          {!canTg && <span className="text-xs text-muted">Configure o bot em Remetentes para testar.</span>}
+        </div>
       )}
+      {tgRes && <div className={`rounded-lg border px-3 py-2 text-sm ${tgRes.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-danger/40 bg-danger/10 text-danger'}`}>{tgRes.text}</div>}
       <ErrorBox message={err} />
-      <Button disabled={busy}>{ch ? 'Salvar alterações' : 'Criar lista'}</Button>
+      <Button disabled={busy !== ''}>{busy === 'save' ? 'Salvando…' : ch ? 'Salvar alterações' : 'Cadastrar destinatário'}</Button>
     </form>
   )
 }

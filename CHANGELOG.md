@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.52] - Destinatários com e-mail e Telegram, e por agente
+- **Um cadastro só para quem recebe:** em **Notificações › Destinatários**, cada destinatário (pessoa, equipe, cliente ou grupo) tem um nome e, juntos, os **e-mails** e/ou os **IDs do Telegram** dele, digitados ali mesmo. **Testar os IDs do Telegram** manda uma mensagem a cada ID antes de salvar, e **Enviar teste** manda um relatório de exemplo pelos dois caminhos. A estratégia, o job e o agente escolhem destinatários, e cada um recebe por tudo o que tem cadastrado. Se só um caminho falhar, o envio fica anotado no histórico e não se repete (não duplica no que chegou).
+- **Remetentes só com quem envia:** o bot do Telegram fica só com o token; os destinatários saíram de lá.
+- **Conversão automática:** as listas de e-mail e de Telegram viram destinatários com os mesmos nomes, e cada destinatário que estava no bot vira um destinatário próprio (se nenhum outro já tiver o mesmo ID). A estratégia, os jobs e os agentes continuam escolhendo os mesmos.
+- **Cada agente pode ter os próprios destinatários:** em **Agentes**, o ícone do sino escolhe destinatários que recebem, **além** dos da Estratégia:
+  - os avisos **a cada job** dos jobs desse agente, nos mesmos eventos (falha, aviso e/ou sucesso) e com os mesmos anexos (PDF da execução e log). Valem os eventos do job, se ele for personalizado, ou os da Estratégia, mesmo com o aviso a cada job da Estratégia desligado;
+  - o aviso de **agente offline** desse agente, no prazo escolhido na Estratégia, mesmo com esse aviso desligado lá.
+- Assim, cada cliente recebe só o que é dos servidores dele, e você continua recebendo tudo pela Estratégia. Um destinatário escolhido nos dois lugares recebe uma vez só, e um job em **Não avisar** não avisa ninguém. O resumo consolidado continua só com os destinatários da Estratégia.
+- A linha de cada agente mostra os destinatários dele. Excluir um destinatário ou um agente desfaz a ligação.
+
 ## [0.0.51] - Faxina dos jobs excluídos
 - **O agente apaga os catálogos e o retrato de um job excluído:** esses arquivos (usados na restauração e no incremental) ficavam para sempre no disco do agente depois que o job era excluído ou passado para outro agente. Agora, quando um job some da lista enviada pelo Server, o agente anota a data e, **7 dias depois**, apaga os catálogos e o retrato dele. Se o job voltar nesse meio-tempo (um agente ligado por engano a outro Server, ou um Server com o banco restaurado de um backup), nada é apagado. Só a lista do Server conta: o agente nunca decide sozinho, pela lista que guarda no disco, que um job sumiu. Um job em execução nunca é tocado. Os backups em si (no agente e nos storages) **não** são apagados.
 

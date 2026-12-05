@@ -6,8 +6,10 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -251,14 +253,26 @@ func (s *Server) upsertManaged(ctx context.Context, kind string, r *store.Rule) 
 	return s.Store.UpdateRule(ctx, r)
 }
 
-// ensureStrategy cria as regras gerenciadas (desligadas) se ainda não existem: o ajuste de um job precisa delas.
+// ensureStrategy cria as regras gerenciadas (desligadas) se ainda não existem: o ajuste de um job e os destinatários de
+// um agente precisam delas (os eventos, os anexos e o prazo de offline vêm delas).
 func (s *Server) ensureStrategy(ctx context.Context) error {
-	r, err := s.Store.ManagedRule(ctx, "job")
-	if err != nil || r != nil {
-		return err
-	}
 	d := defaultStrategy()
-	return s.upsertManaged(ctx, "job", &store.Rule{Event: "run_any", Enabled: false, ChannelIDs: []int64{}, Params: store.RuleParams{Events: d.PerJob.Events, AttachPDF: true, AttachLogs: true, Timezone: d.Summary.Timezone}})
+	defaults := map[string]*store.Rule{
+		"job":     {Event: "run_any", ChannelIDs: []int64{}, Params: store.RuleParams{Events: d.PerJob.Events, AttachPDF: true, AttachLogs: true, Timezone: d.Summary.Timezone}},
+		"offline": {Event: "agent_offline", ChannelIDs: []int64{}, Params: store.RuleParams{OfflineMin: d.Offline.Minutes, Timezone: d.Summary.Timezone}},
+	}
+	for _, k := range []string{"job", "offline"} {
+		r, err := s.Store.ManagedRule(ctx, k)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			if err := s.upsertManaged(ctx, k, defaults[k]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // sendSummaryNow enfileira o resumo agora (com as listas da estratégia).
@@ -350,4 +364,53 @@ func (s *Server) setJobNotify(w http.ResponseWriter, r *http.Request, cu *ctxUse
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "job.notify", job.Name+" → "+in.Mode, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// ------------------------------------------------------------------ destinatários por agente (0.0.52)
+
+// listAgentNotify devolve as listas de destinatários de cada agente (só os que têm alguma).
+func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	m, err := s.Store.AllAgentNotify(r.Context())
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	out := make(map[string][]int64, len(m))
+	for id, ids := range m {
+		out[strconv.FormatInt(id, 10)] = ids
+	}
+	writeJSON(w, 200, map[string]any{"agents": out})
+}
+
+// setAgentNotify grava as listas de destinatários de um agente: elas recebem, além das da estratégia, os avisos a cada
+// job dos jobs dele e o aviso de agente offline dele.
+func (s *Server) setAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	id, ok := pathID(r)
+	var in struct {
+		ChannelIDs []int64 `json:"channel_ids"`
+	}
+	if !ok || !decode(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.Store.AgentByID(ctx, id)
+	if err != nil {
+		writeErr(w, 404, "agente não encontrado")
+		return
+	}
+	ids, msg := s.checkChannels(ctx, in.ChannelIDs, false, "Destinatários do agente")
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	if err := s.ensureStrategy(ctx); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := s.Store.SetAgentNotify(ctx, id, ids); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "agent.notify", fmt.Sprintf("%s: %d lista(s)", a.Name, len(ids)), s.clientIP(r))
+	writeJSON(w, 200, map[string]any{"channel_ids": ids})
 }

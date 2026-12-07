@@ -117,6 +117,46 @@ func (s *Server) testDestination(w http.ResponseWriter, r *http.Request, _ *ctxU
 	s.agentCall(w, r, in.AgentID, "dest_test", payload, 85*time.Second)
 }
 
+// browseDestination navega pelas pastas de um storage de rede (SFTP) antes de salvá-lo, ou de um salvo (id): o agente
+// entra com o acesso e lista as subpastas de base (vazio = a pasta inicial do usuário; começando por "/", absoluta).
+func (s *Server) browseDestination(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+	var in destTestIn
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.AgentID <= 0 {
+		writeErr(w, 400, "escolha o agente que vai acessar o storage")
+		return
+	}
+	in.Write = true // a configuração completa (com as credenciais), como no teste de gravação
+	cfg, code, msg := s.composeTest(r, in)
+	if cfg == nil {
+		writeErr(w, code, msg)
+		return
+	}
+	if cfg.Type != netdest.TypeSFTP {
+		writeErr(w, 409, "a navegação no cadastro vale para storages SFTP")
+		return
+	}
+	if err := cfg.Normalize(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if cfg.HostKey == "" {
+		writeErr(w, 400, "teste o storage e confirme a impressão digital do servidor antes de navegar")
+		return
+	}
+	if msg := s.destAgentCheckID(r.Context(), cfg, in.AgentID); msg != "" {
+		writeErr(w, 422, msg)
+		return
+	}
+	payload, _ := json.Marshal(struct {
+		Config netdest.Config `json:"config"`
+		Path   string         `json:"path"`
+	}{*cfg, ""})
+	s.agentCall(w, r, in.AgentID, "dest_folders", payload, 60*time.Second)
+}
+
 // agentCallNewer é o agentCall de uma função nova do agente (0.0.39): num agente antigo, explica o que atualizar.
 func (s *Server) agentCallNewer(w http.ResponseWriter, r *http.Request, agentID int64, kind string, payload []byte, timeout time.Duration, what string) {
 	if s.Agents == nil {

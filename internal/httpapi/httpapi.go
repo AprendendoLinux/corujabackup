@@ -221,6 +221,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/clouds", s.authed(roleAdmin, s.createCloud))
 	mux.HandleFunc("POST /api/destinations/test", s.authed(roleAdmin, s.testDestination))
 	mux.HandleFunc("POST /api/destinations", s.authed(roleAdmin, s.createDestination))
+	mux.HandleFunc("POST /api/destinations/browse", s.authed(roleAdmin, s.browseDestination))
 	mux.HandleFunc("GET /api/destinations/{id}/accesses", s.authed(roleOperator, s.listAccesses))
 	mux.HandleFunc("POST /api/destinations/{id}/accesses", s.authed(roleAdmin, s.createAccess))
 	mux.HandleFunc("PUT /api/destinations/{id}/accesses/{aid}", s.authed(roleAdmin, s.updateAccess))

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.54] - Pasta do storage SFTP escolhida e testada no cadastro
+- **Escolha da pasta no cadastro do SFTP:** depois de testar o login e confirmar a impressão digital do servidor, o cadastro mostra as pastas do servidor, vistas pelo agente com o usuário informado. Dá para entrar nas pastas, subir, voltar à pasta inicial do usuário (`~`), ir à raiz (`/`) ou digitar o caminho.
+- **Teste de gravação obrigatório:** **Testar gravação nesta pasta** grava, renomeia, relê, lista e apaga um arquivo pequeno na pasta escolhida, como num backup. Se a pasta digitada não existir, o teste a cria. Se o usuário não puder gravar ali, o erro aparece na hora e o storage não é salvo.
+- **Os jobs gravam dentro da pasta do storage:** a **Pasta base** do job passa a ser relativa a ela. Um caminho começado por `/` continua absoluto no servidor, então os jobs e storages já existentes não mudam (um storage sem pasta continua partindo da pasta do usuário). A lista de storages mostra a pasta junto do endereço (ex.: `nas:22 › /srv/backups`).
+- **Acessos do SFTP testam a gravação:** cadastrar ou trocar a senha de um acesso, e o **Testar** de um storage SFTP salvo, agora gravam na pasta do storage em vez de só fazer o login. Um usuário sem permissão de gravação é barrado antes de ser salvo.
+
 ## [0.0.53] - Nome e e-mail do AD no login da empresa
 - **Nome completo e e-mail de quem entra pelo login da empresa:** quando o provedor (AD FS, Entra ID) não manda o nome ou o e-mail, o Coruja busca o que faltou no Active Directory, pela conexão de **Usuários › Active Directory** (`displayName`, `givenName`, `sn` e `mail`). Vale mesmo com o login pelo AD desligado na tela: a conexão serve só para consultar. O nome aparece no menu e em **Minha conta**, e o e-mail é o usado no 2FA por e-mail. Os dados são atualizados a cada login.
 - **O UPN de domínio interno não vira e-mail:** um UPN como `usuario@empresa.intra` ou `usuario@empresa.local` não recebe e-mail e deixou de ser usado como endereço. O e-mail vem da declaração `email` do provedor ou do AD.

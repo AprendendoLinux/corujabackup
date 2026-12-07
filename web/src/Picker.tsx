@@ -24,7 +24,7 @@ export function size(n = 0) {
   return `${v.toFixed(1).replace('.', ',')} ${u[i]}`
 }
 
-const FolderIcon = () => (
+export const FolderIcon = () => (
   <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-accent" fill="currentColor" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h3.6c.5 0 1 .2 1.4.6L10.4 5H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5z" /></svg>
 )
 const FileIcon = () => (

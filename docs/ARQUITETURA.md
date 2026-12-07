@@ -194,4 +194,4 @@
 ## Nome e e-mail no login federado (0.0.53)
 
 - `federation.identity` lê o nome de `name`, `display_name`, `given_name`/`family_name` (e variações) e de `unique_name` quando ele não é um login; o e-mail vem de `email` (ou `emailaddress`, `mail`). O UPN só vira e-mail quando não é de um domínio interno (`InternalDomain`: `.intra`, `.local`, `.lan`, `.corp`…).
-- Se faltar o nome ou o e-mail, `adProfile` usa a conexão do AD (mesmo com o login pelo AD desligado) e `directory.Profile` procura o usuário pelo login/UPN com a conta de consulta (`displayName`, `givenName`, `sn`, `mail`), com limite de 8 s; sem AD ou sem resposta, o login segue sem esses dados.
+- As declarações do token valem sempre primeiro. Se faltar o nome ou o e-mail, `adProfile` usa a conexão do AD (mesmo com o login pelo AD desligado) e `directory.Profile` procura o usuário pelo login/UPN com a conta de consulta (`displayName`, `givenName`, `sn`, `mail`), com limite de 8 s; sem AD ou sem resposta, o login segue sem esses dados.

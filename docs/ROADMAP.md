@@ -39,6 +39,6 @@
 - [x] **Destinatários (0.0.52):** cada destinatário com e-mail e/ou Telegram no mesmo cadastro (o bot fica só com o token), e destinatários próprios em cada agente, que recebem, além dos da estratégia, os avisos a cada job dos jobs dele e o aviso de agente offline dele.
 - [x] **Nome e e-mail do AD (0.0.53):** no login da empresa (AD FS, Entra ID), o nome completo e o e-mail que o provedor não mandar vêm do AD; um UPN de domínio interno não vira e-mail.
 - [x] **Pasta do SFTP (0.0.54, uma por acesso desde a 0.0.55):** cada acesso tem a sua pasta, escolhida navegando pelo servidor e aceita só depois de um teste de gravação com o usuário dele; os jobs gravam dentro dela.
-- [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram.
+- [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram. Telegram e AD FS (login, grupos, nome e e-mail pelo token) já validados em produção.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

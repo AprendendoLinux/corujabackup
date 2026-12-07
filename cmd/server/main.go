@@ -103,6 +103,12 @@ func main() {
 	} else if n > 0 {
 		log.Info("storages de rede convertidos para equipamento + acessos", "storages", n, "equipamentos", g)
 	}
+	// 0.0.55: a pasta dos storages SFTP da 0.0.54 (no equipamento) passa para os acessos; o caminho dos jobs não muda
+	if n, err := clouds.MoveSFTPFolders(ctx); err != nil {
+		log.Error("não foi possível passar a pasta dos storages SFTP para os acessos (continuam funcionando como estão)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("pasta dos storages SFTP passada para os acessos", "storages", n)
+	}
 	hub := agentsrv.New(st, version.Version)
 	hub.Cloud = clouds
 	hub.Box = box

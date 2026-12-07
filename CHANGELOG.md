@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.55] - Uma pasta para cada acesso do SFTP
+- **A pasta é de cada acesso, não do storage:** no mesmo servidor SFTP, cada acesso (usuário) tem a sua pasta, escolhida navegando pelo servidor e aprovada no teste de gravação com o usuário dele. Ex.: o acesso `snake` grava em `/mnt/dados/snake` e o acesso `teste` em `/mnt/dados/teste`. A lista de storages mostra a pasta ao lado de cada acesso (`root (chave) › /mnt/dados/snake`).
+- **+ Novo acesso no SFTP:** depois de **Testar acesso** (o login), aparece **Pasta deste acesso**. O acesso só é salvo depois de **Testar gravação nesta pasta** aprovado.
+- **Trocar a pasta de um acesso:** no lápis do acesso, **Trocar a pasta** abre o navegador sem pedir a senha de novo. A pasta nova também passa pelo teste de gravação antes de salvar. Mudar só o rótulo não pede teste.
+- **Os jobs gravam dentro da pasta do acesso escolhido:** a **Pasta base** do job é relativa a ela. Um caminho começado por `/` continua absoluto no servidor.
+- **Conversão automática da 0.0.54:** a pasta que ficou no storage SFTP passa para os acessos dele que ainda não têm pasta, e sai do storage. O caminho de cada job não muda.
+
 ## [0.0.54] - Pasta do storage SFTP escolhida e testada no cadastro
 - **Escolha da pasta no cadastro do SFTP:** depois de testar o login e confirmar a impressão digital do servidor, o cadastro mostra as pastas do servidor, vistas pelo agente com o usuário informado. Dá para entrar nas pastas, subir, voltar à pasta inicial do usuário (`~`), ir à raiz (`/`) ou digitar o caminho.
 - **Teste de gravação obrigatório:** **Testar gravação nesta pasta** grava, renomeia, relê, lista e apaga um arquivo pequeno na pasta escolhida, como num backup. Se a pasta digitada não existir, o teste a cria. Se o usuário não puder gravar ali, o erro aparece na hora e o storage não é salvo.

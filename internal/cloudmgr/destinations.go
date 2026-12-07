@@ -53,7 +53,7 @@ func (m *Manager) CreateDestination(ctx context.Context, name string, equip netd
 	}
 	eq, a, _ := full.Split()
 	if eq.Type == netdest.TypeSFTP {
-		eq.BasePath = full.BasePath // a pasta escolhida (e testada) no cadastro: a dos jobs fica dentro dela
+		a.Folder = full.BasePath // a pasta do acesso, escolhida e testada no cadastro: a dos jobs fica dentro dela
 	}
 	sealedEq, err := m.sealJSON(eq)
 	if err != nil {
@@ -232,7 +232,63 @@ func (m *Manager) normalizeAccess(eq netdest.Config, acc netdest.Access) (netdes
 		return full, acc, err
 	}
 	_, a, _ := full.Split()
+	if eq.Type == netdest.TypeSFTP {
+		a.Folder = full.BasePath
+	}
 	return full, a, nil
+}
+
+// MoveSFTPFolders passa a pasta dos storages SFTP da 0.0.54 (guardada no equipamento) para os acessos que ainda não têm
+// pasta, e tira a pasta do equipamento (0.0.55: cada acesso tem a sua). O caminho final de cada job fica idêntico.
+func (m *Manager) MoveSFTPFolders(ctx context.Context) (int, error) {
+	list, err := m.Store.ListClouds(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, acc := range list {
+		if acc.Type != netdest.TypeSFTP {
+			continue
+		}
+		eq, err := m.DestConfig(ctx, acc.ID)
+		if err != nil || eq == nil || eq.BasePath == "" {
+			continue
+		}
+		accesses, err := m.Store.ListAccesses(ctx, acc.ID)
+		if err != nil {
+			return n, err
+		}
+		for _, da := range accesses {
+			_, cred, err := m.AccessCreds(ctx, da.ID)
+			if err != nil {
+				return n, fmt.Errorf("acesso %q do storage %q: %w", da.Label, acc.Name, err)
+			}
+			if cred.Folder != "" {
+				continue
+			}
+			cred.Folder = eq.BasePath
+			sealed, err := m.sealJSON(cred)
+			if err != nil {
+				return n, err
+			}
+			if err := m.Store.UpdateAccess(ctx, da.ID, da.Label, cred.Summary(eq.Type), sealed); err != nil {
+				return n, err
+			}
+		}
+		folder := eq.BasePath
+		eq.BasePath = ""
+		sealedEq, err := m.sealJSON(*eq)
+		if err != nil {
+			return n, err
+		}
+		if err := m.Store.SetCloudConfig(ctx, acc.ID, sealedEq, eq.EquipmentLabel()); err != nil {
+			return n, err
+		}
+		m.Invalidate(acc.ID)
+		slog.Info("pasta do storage SFTP passada para os acessos", "storage", acc.Name, "pasta", folder, "acessos", len(accesses))
+		n++
+	}
+	return n, nil
 }
 
 func (m *Manager) sealJSON(v any) (string, error) {

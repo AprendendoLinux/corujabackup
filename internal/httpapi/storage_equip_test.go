@@ -269,3 +269,60 @@ func TestHistoricoGuardaStorage(t *testing.T) {
 		t.Fatalf("execução só no agente: %v", r)
 	}
 }
+
+// 0.0.55: no SFTP, cada acesso tem a sua pasta; a pasta dos storages da 0.0.54 (no equipamento) passa para os acessos.
+func TestPastaPorAcessoSFTP(t *testing.T) {
+	e := newEnv(t)
+	m := realClouds(e)
+	adm := setupAdmin(e)
+	ctx := context.Background()
+	id := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "storage5", "config": map[string]any{"type": "sftp", "host": "nas.local", "host_key": "SHA256:x"},
+		"label": "snake", "access": map[string]any{"user": "root", "password": "p", "folder": "/mnt/dados/snake"},
+	})["id"].(float64))
+	outro := int64(adm.mustOK("POST", "/api/destinations/"+itoa(int(id))+"/accesses", map[string]any{"label": "teste", "access": map[string]any{"user": "root", "password": "p", "folder": "/mnt/dados/teste/"}})["id"].(float64))
+	eq, _ := m.DestConfig(ctx, id)
+	if eq.BasePath != "" {
+		t.Fatalf("a pasta não fica no equipamento: %+v", eq)
+	}
+	accs, _ := e.api.Store.ListAccesses(ctx, id)
+	if len(accs) != 2 || accs[0].Summary != "root › /mnt/dados/snake" || accs[1].Summary != "root › /mnt/dados/teste" {
+		t.Fatalf("resumos: %+v", accs)
+	}
+	c, err := m.Compose(ctx, id, outro, netdest.Location{Base: "matriz"})
+	if err != nil || c.BasePath != "/mnt/dados/teste/matriz" {
+		t.Fatalf("job dentro da pasta do acesso: %v %+v", err, c)
+	}
+	// troca só a pasta (senha vazia mantém a atual)
+	adm.mustOK("PUT", "/api/destinations/"+itoa(int(id))+"/accesses/"+itoa(int(outro)), map[string]any{"label": "teste", "access": map[string]any{"user": "root", "folder": "backups"}})
+	if _, cred, _ := m.AccessCreds(ctx, outro); cred.Password != "p" || cred.Folder != "backups" {
+		t.Fatalf("troca da pasta: %+v", cred)
+	}
+
+	// storage como a 0.0.54 gravava: pasta no equipamento, acessos sem pasta
+	old := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "antigo", "config": map[string]any{"type": "sftp", "host": "velho.local", "host_key": "SHA256:y"},
+		"label": "acesso-u", "access": map[string]any{"user": "u", "password": "p"},
+	})["id"].(float64))
+	adm.mustOK("POST", "/api/destinations/"+itoa(int(old))+"/accesses", map[string]any{"label": "acesso-v", "access": map[string]any{"user": "v", "password": "p", "folder": "/propria"}})
+	eqOld, _ := m.DestConfig(ctx, old)
+	eqOld.BasePath = "/mnt/dados/snake"
+	b, _ := json.Marshal(eqOld)
+	sealed, _ := e.api.Box.Seal(string(b))
+	if err := e.api.Store.SetCloudConfig(ctx, old, sealed, "velho.local:22 › /mnt/dados/snake"); err != nil {
+		t.Fatal(err)
+	}
+	m.Invalidate(old)
+	if n, err := m.MoveSFTPFolders(ctx); err != nil || n != 1 {
+		t.Fatalf("conversão: %d %v", n, err)
+	}
+	if n, _ := m.MoveSFTPFolders(ctx); n != 0 {
+		t.Fatal("a conversão roda uma vez só")
+	}
+	eqOld, _ = m.DestConfig(ctx, old)
+	accs, _ = e.api.Store.ListAccesses(ctx, old)
+	acc, _ := e.api.Store.GetCloud(ctx, old)
+	if eqOld.BasePath != "" || acc.AccountLabel != "velho.local:22" || accs[0].Summary != "u › /mnt/dados/snake" || accs[1].Summary != "v › /propria" {
+		t.Fatalf("depois da conversão: %+v %q %+v", eqOld, acc.AccountLabel, accs)
+	}
+}

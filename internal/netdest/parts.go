@@ -27,6 +27,9 @@ type Access struct {
 	Domain     string `json:"domain,omitempty"`      // SMB
 	UID        *int   `json:"uid,omitempty"`         // NFS
 	GID        *int   `json:"gid,omitempty"`         // NFS
+	// Folder é a pasta deste acesso no SFTP (0.0.55), escolhida e testada com o usuário dele: a pasta base dos jobs
+	// fica dentro dela. Vazia = a pasta inicial do usuário.
+	Folder string `json:"folder,omitempty"`
 }
 
 // Location é onde, dentro do equipamento, um job grava: o compartilhamento SMB ou a exportação NFS, e a pasta base.
@@ -71,7 +74,11 @@ func Join(equip Config, acc Access, loc Location) Config {
 	c.User, c.Password, c.PrivateKey, c.Domain, c.UID, c.GID = acc.User, acc.Password, acc.PrivateKey, acc.Domain, acc.UID, acc.GID
 	c.BasePath, c.Share, c.Export = loc.Base, "", ""
 	if c.Type == TypeSFTP {
-		c.BasePath = JoinBase(equip.BasePath, loc.Base)
+		folder := acc.Folder
+		if folder == "" {
+			folder = equip.BasePath // storage da 0.0.54, com a pasta no equipamento (convertido ao iniciar o Server)
+		}
+		c.BasePath = JoinBase(folder, loc.Base)
 	}
 	switch c.Type {
 	case TypeSMB:
@@ -84,8 +91,8 @@ func Join(equip Config, acc Access, loc Location) Config {
 	return c
 }
 
-// JoinBase junta a pasta do storage (SFTP, escolhida no cadastro) com a pasta base do job: a do job fica dentro da do
-// storage, a menos que comece com "/" (caminho absoluto no servidor, como antes da pasta do storage existir).
+// JoinBase junta a pasta do acesso (SFTP, escolhida no cadastro) com a pasta base do job: a do job fica dentro da do
+// acesso, a menos que comece com "/" (caminho absoluto no servidor, como antes da pasta do acesso existir).
 func JoinBase(storage, job string) string {
 	storage, job = strings.TrimSpace(storage), strings.TrimSpace(job)
 	if storage == "" || strings.HasPrefix(job, "/") {
@@ -97,7 +104,7 @@ func JoinBase(storage, job string) string {
 	return path.Join(storage, job)
 }
 
-// FolderLabel mostra a pasta do storage SFTP: absoluta como está, relativa a partir da pasta do usuário (~).
+// FolderLabel mostra a pasta do acesso SFTP: absoluta como está, relativa a partir da pasta do usuário (~).
 func FolderLabel(base string) string {
 	switch {
 	case base == "":
@@ -126,9 +133,6 @@ func (c Config) EquipmentLabel() string {
 		}
 		return c.Host + " (S3)"
 	}
-	if c.Type == TypeSFTP && c.BasePath != "" {
-		return c.Host + ":" + strconv.Itoa(c.Port) + " › " + FolderLabel(c.BasePath)
-	}
 	return c.Host + ":" + strconv.Itoa(c.Port)
 }
 
@@ -152,7 +156,10 @@ func (a Access) Summary(typ string) string {
 		u = a.Domain + `\` + u
 	}
 	if typ == TypeSFTP && a.PrivateKey != "" {
-		return u + " (chave)"
+		u += " (chave)"
+	}
+	if typ == TypeSFTP && a.Folder != "" {
+		u += " › " + FolderLabel(a.Folder)
 	}
 	return u
 }
@@ -160,7 +167,7 @@ func (a Access) Summary(typ string) string {
 // Same diz se dois acessos têm as mesmas credenciais.
 func (a Access) Same(b Access) bool {
 	eq := func(x, y *int) bool { return (x == nil && y == nil) || (x != nil && y != nil && *x == *y) }
-	return a.User == b.User && a.Password == b.Password && a.PrivateKey == b.PrivateKey && a.Domain == b.Domain && eq(a.UID, b.UID) && eq(a.GID, b.GID)
+	return a.User == b.User && a.Password == b.Password && a.PrivateKey == b.PrivateKey && a.Domain == b.Domain && a.Folder == b.Folder && eq(a.UID, b.UID) && eq(a.GID, b.GID)
 }
 
 // AccessResult é o resultado do teste de um acesso: o login funcionou e estes são os compartilhamentos (SMB) ou as

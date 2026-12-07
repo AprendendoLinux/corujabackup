@@ -432,7 +432,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
           )}
         </div>
         {netAcc && (dest?.type === 'sftp' || dest?.type === 'ftp' || !!f.dest_base) && (
-          <Field label="Pasta base (opcional)" hint={dest?.type === 'sftp' ? 'Dentro da pasta do storage (ou da pasta do usuário, nos storages sem pasta); comece com / para caminho absoluto. A pasta do job fica dentro dela.' : dest?.type === 'ftp' ? 'Pasta dentro do servidor; a pasta do job fica dentro dela.' : `Pasta dentro do ${shareWord}, vinda do storage antigo; a pasta do job fica dentro dela.`}>
+          <Field label="Pasta base (opcional)" hint={dest?.type === 'sftp' ? 'Dentro da pasta do acesso (ou da pasta do usuário, se o acesso não tiver pasta); comece com / para caminho absoluto. A pasta do job fica dentro dela.' : dest?.type === 'ftp' ? 'Pasta dentro do servidor; a pasta do job fica dentro dela.' : `Pasta dentro do ${shareWord}, vinda do storage antigo; a pasta do job fica dentro dela.`}>
             <Input className="font-mono" value={f.dest_base} onChange={(e) => setF({ ...f, dest_base: e.target.value, cloud_folder: '' })} placeholder="backups" />
           </Field>
         )}

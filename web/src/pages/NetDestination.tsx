@@ -154,7 +154,7 @@ function parentOf(p: string) {
 const childOf = (p: string, n: string) => (p === '' ? n : p === '/' ? `/${n}` : `${p}/${n}`)
 
 /**
- * Pasta do storage SFTP (0.0.54): depois do login aprovado, o agente navega pelas pastas do servidor com o acesso
+ * Pasta de um acesso SFTP (0.0.55; na 0.0.54 era do storage): depois do login aprovado, o agente navega pelas pastas do servidor com o acesso
  * informado; a pasta escolhida passa pelo teste de gravação (grava, renomeia, relê e apaga um arquivo) antes de salvar.
  */
 function SftpFolder({ body, value, onChange, ok, onOK }: {
@@ -184,8 +184,8 @@ function SftpFolder({ body, value, onChange, ok, onOK }: {
   const t = typed.trim()
   return (
     <fieldset className="rounded-lg border border-border p-3">
-      <legend className="px-1 font-medium">Pasta no servidor</legend>
-      <p className="mb-3 text-muted">Onde os backups ficam. Cada job grava numa subpasta dela. O teste de gravação usa o acesso acima: se o usuário não puder gravar aqui, o storage não é salvo.</p>
+      <legend className="px-1 font-medium">Pasta deste acesso</legend>
+      <p className="mb-3 text-muted">Onde este acesso grava os backups: cada job grava numa subpasta dela. Cada acesso tem a sua pasta. O teste de gravação usa o usuário deste acesso: se ele não puder gravar aqui, o acesso não é salvo.</p>
       <div className="flex flex-wrap items-center gap-2">
         <FolderIcon />
         <code className="min-w-0 flex-1 break-all" aria-label="Pasta escolhida">{sftpFolderLabel(value)}</code>
@@ -223,7 +223,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   const [acc, setAcc] = useState<AccessCfg>(emptyAccess())
   const [tested, setTested] = useState<TestResult | null>(null)
   const [trusted, setTrusted] = useState(false)
-  // SFTP: a pasta do storage e o teste de gravação nela (qualquer mudança na pasta pede outro teste)
+  // SFTP: a pasta do primeiro acesso e o teste de gravação nela (qualquer mudança na pasta pede outro teste)
   const [folder, setFolder] = useState('')
   const [wrote, setWrote] = useState<TestResult | null>(null)
   const [err, setErr] = useState('')
@@ -248,14 +248,14 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy('save')
     try {
-      await api('POST', '/api/destinations', isLocal ? { name, config: equip() } : { name, config: { ...equip(), host_key: tested?.host_key ?? '', base_path: type === 'sftp' ? folder : '' }, label: acc.label, access: accessPayload(type, acc) })
+      await api('POST', '/api/destinations', isLocal ? { name, config: equip() } : { name, config: { ...equip(), host_key: tested?.host_key ?? '' }, label: acc.label, access: { ...accessPayload(type, acc), ...(type === 'sftp' ? { folder } : {}) } })
       onSaved()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
   const canSave = !!tested && !!name.trim() && (isLocal || !!acc.label.trim()) && (type !== 'sftp' || (trusted && !!wrote))
 
   const nameField = (
-    <Field label={isLocal || isS3 ? 'Nome do storage' : 'Nome do equipamento'} hint={isLocal ? 'Como aparece nos jobs. Ex.: Disco USB' : isS3 ? 'Ex.: AWS da empresa. O bucket e a pasta são escolhidos em cada job.' : type === 'sftp' ? 'O servidor. Ex.: NAS da matriz. A pasta é escolhida abaixo, depois do teste.' : 'O NAS ou servidor. Ex.: NAS da matriz. Os compartilhamentos são escolhidos em cada job.'}><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} required /></Field>
+    <Field label={isLocal || isS3 ? 'Nome do storage' : 'Nome do equipamento'} hint={isLocal ? 'Como aparece nos jobs. Ex.: Disco USB' : isS3 ? 'Ex.: AWS da empresa. O bucket e a pasta são escolhidos em cada job.' : type === 'sftp' ? 'O servidor. Ex.: NAS da matriz. A pasta é de cada acesso: a do primeiro é escolhida abaixo, depois do teste.' : 'O NAS ou servidor. Ex.: NAS da matriz. Os compartilhamentos são escolhidos em cada job.'}><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} required /></Field>
   )
   const verifyField = (
     <Field label="Conferência após o envio" hint={isS3 ? 'Reler baixa o arquivo de novo: na AWS isso é tráfego de saída, cobrado.' : 'Completa relê o arquivo (dobra o tráfego).'}>
@@ -275,7 +275,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   )
   const testBlock = (
     <div className="rounded-lg border border-border bg-bg p-3">
-      {!isLocal && <Field label="Testar a partir do agente" hint={type === 'smb' ? 'Quem acessa o storage é o agente. O teste entra com o usuário e lista os compartilhamentos do equipamento.' : type === 'nfs' ? 'Quem acessa o storage é o agente. O teste lista as exportações do servidor.' : isS3 ? 'Quem acessa o S3 é o agente (0.0.45 ou mais novo). O teste confere a chave e lista os buckets.' : type === 'sftp' ? 'Quem acessa o storage é o agente. O teste entra com o usuário; depois você escolhe a pasta e testa a gravação nela.' : 'Quem acessa o storage é o agente. O teste entra com o usuário e lista a pasta inicial.'}><AgentSelect agents={agents} value={agent} min={MIN_AGENT[type]} onChange={(v) => { setAgent(v); reset() }} /></Field>}
+      {!isLocal && <Field label="Testar a partir do agente" hint={type === 'smb' ? 'Quem acessa o storage é o agente. O teste entra com o usuário e lista os compartilhamentos do equipamento.' : type === 'nfs' ? 'Quem acessa o storage é o agente. O teste lista as exportações do servidor.' : isS3 ? 'Quem acessa o S3 é o agente (0.0.45 ou mais novo). O teste confere a chave e lista os buckets.' : type === 'sftp' ? 'Quem acessa o storage é o agente. O teste entra com o usuário; depois você escolhe a pasta deste acesso e testa a gravação nela.' : 'Quem acessa o storage é o agente. O teste entra com o usuário e lista a pasta inicial.'}><AgentSelect agents={agents} value={agent} min={MIN_AGENT[type]} onChange={(v) => { setAgent(v); reset() }} /></Field>}
       {isLocal && <p className="text-muted">O teste grava, relê e apaga um arquivo pequeno na pasta escolhida.</p>}
       {agents.length === 0 && <p className="mt-2 text-muted">Nenhum agente cadastrado ainda. Cadastre um em Agentes antes de criar um storage de rede.</p>}
       <div className="mt-3"><Button type="button" variant="ghost" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Testando…' : 'Testar storage'}</Button></div>
@@ -289,7 +289,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
     </div>
   )
   const folderBlock = type === 'sftp' && tested && trusted && (
-    <SftpFolder body={{ agent_id: agent, config: { ...equip(), host_key: tested.host_key ?? '' }, access: accessPayload(type, acc) }}
+    <SftpFolder body={{ agent_id: agent, config: { ...equip(), host_key: tested.host_key ?? '' }, access: { ...accessPayload(type, acc), folder: '' } }}
       value={folder} onChange={(v) => { setFolder(v); setWrote(null) }} ok={wrote} onOK={setWrote} />
   )
   const footer = (<>
@@ -385,62 +385,91 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
 }
 
 /** Cadastro ou edição de um acesso de um storage já salvo. */
+/** A pasta do acesso SFTP, lida do resumo ("usuário › pasta"): "~" = a pasta inicial; "~/x" = x; "/x" = /x. */
+function folderOfSummary(summary: string) {
+  const i = summary.indexOf(' › ')
+  if (i < 0) return ''
+  const f = summary.slice(i + 3)
+  return f === '~' ? '' : f.startsWith('~/') ? f.slice(2) : f
+}
+
 export function AccessForm({ account, access, onSaved }: { account: CloudAccount; access?: DestAccess; onSaved: () => void }) {
   const type = account.type
+  const isSftp = type === 'sftp'
   const agents = useAgents()
   const [agent, setAgent] = useDefaultAgent(agents, MIN_AGENT[type])
   const [a, setA0] = useState<AccessCfg>(() => {
     const x = emptyAccess()
     if (!access) return x
     x.label = access.label
-    if (type === 'nfs') { const m = /UID (\d+), GID (\d+)/.exec(access.summary); if (m) { x.uid = m[1]; x.gid = m[2] } }
+    const who = access.summary.split(' › ')[0]
+    if (type === 'nfs') { const m = /UID (\d+), GID (\d+)/.exec(who); if (m) { x.uid = m[1]; x.gid = m[2] } }
     else if (type === 's3') { /* a chave aparece mascarada: digite de novo para trocar */ }
-    else { const u = access.summary.replace(/ \(chave\)$/, ''); const i = u.indexOf('\\'); if (i >= 0 && type === 'smb') { x.domain = u.slice(0, i); x.user = u.slice(i + 1) } else x.user = u; x.useKey = access.summary.endsWith(' (chave)') }
+    else { const u = who.replace(/ \(chave\)$/, ''); const i = u.indexOf('\\'); if (i >= 0 && type === 'smb') { x.domain = u.slice(0, i); x.user = u.slice(i + 1) } else x.user = u; x.useKey = who.endsWith(' (chave)') }
     return x
   })
+  const initialFolder = access && isSftp ? folderOfSummary(access.summary) : ''
+  const [folder, setFolder] = useState(initialFolder)
+  const [picking, setPicking] = useState(!access) // na edição, a pasta só é navegada se pedir para trocar
+  const [wrote, setWrote] = useState<TestResult | null>(null)
   const [credsChanged, setCredsChanged] = useState(!access)
   const [tested, setTested] = useState<TestResult | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
-  const setA = (p: Partial<AccessCfg>) => { setA0((v) => ({ ...v, ...p })); if (Object.keys(p).some((k) => k !== 'label')) { setCredsChanged(true); setTested(null) } }
+  const setA = (p: Partial<AccessCfg>) => { setA0((v) => ({ ...v, ...p })); if (Object.keys(p).some((k) => k !== 'label')) { setCredsChanged(true); setTested(null); setWrote(null) } }
+  const folderChanged = isSftp && folder !== initialFolder
 
   async function test() {
-    setErr(''); setTested(null)
+    setErr(''); setTested(null); setWrote(null)
     if (!agent) { setErr('Escolha um agente online: é ele que vai acessar o storage.'); return }
     setBusy('test')
-    try { setTested(await api<TestResult>('POST', '/api/destinations/test', { agent_id: agent, id: account.id, access_id: access?.id ?? 0, access: accessPayload(type, a), write: type === 'sftp' })) }
+    try { setTested(await api<TestResult>('POST', '/api/destinations/test', { agent_id: agent, id: account.id, access_id: access?.id ?? 0, access: { ...accessPayload(type, a), folder: '' } })) }
     catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy('save')
     try {
-      const body = { label: a.label, access: credsChanged ? accessPayload(type, a) : undefined }
+      // senha vazia mantém a atual: trocar só a pasta não pede a senha de novo
+      const send = credsChanged || folderChanged
+      const body = { label: a.label, access: send ? { ...accessPayload(type, a), ...(isSftp ? { folder } : {}) } : undefined }
       if (access) await api('PUT', `/api/destinations/${account.id}/accesses/${access.id}`, body)
       else await api('POST', `/api/destinations/${account.id}/accesses`, body)
       onSaved()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
   const needTest = credsChanged
-  const canSave = !!a.label.trim() && (!needTest || !!tested)
+  const showPicker = isSftp && (picking || credsChanged) && (!credsChanged || !!tested) && !!agent
+  const canSave = !!a.label.trim() && (isSftp ? (!(credsChanged || folderChanged) || !!wrote) : (!needTest || !!tested))
   return (
     <form onSubmit={save} className="space-y-4 text-sm">
-      <p className="text-muted">Acesso ao equipamento <b>{account.name}</b> ({account.account_label}).{access && access.jobs > 0 ? ` ${access.jobs} job(s) usam este acesso: credenciais novas valem para eles no próximo backup.` : ''}</p>
+      <p className="text-muted">Acesso ao equipamento <b>{account.name}</b> ({account.account_label}).{access && access.jobs > 0 ? ` ${access.jobs} job(s) usam este acesso: credenciais e pasta novas valem para eles no próximo backup.` : ''}</p>
       <AccessFields type={type} value={a} onChange={setA} editing={!!access} />
-      {needTest && (
+      {(needTest || (isSftp && picking)) && (
         <div className="rounded-lg border border-border bg-bg p-3">
-          <Field label="Testar a partir do agente" hint={type === 'sftp' ? 'O teste entra com este usuário e grava, relê e apaga um arquivo pequeno na pasta do storage.' : undefined}><AgentSelect agents={agents} value={agent} min={MIN_AGENT[type]} onChange={(v) => { setAgent(v); setTested(null) }} /></Field>
-          <div className="mt-3"><Button type="button" variant="ghost" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Testando…' : 'Testar acesso'}</Button></div>
+          <Field label={needTest ? 'Testar a partir do agente' : 'Agente que acessa o storage'} hint={isSftp ? 'O teste entra com este usuário; depois você escolhe a pasta deste acesso e testa a gravação nela.' : undefined}><AgentSelect agents={agents} value={agent} min={MIN_AGENT[type]} onChange={(v) => { setAgent(v); setTested(null); setWrote(null) }} /></Field>
+          {needTest && <div className="mt-3"><Button type="button" variant="ghost" onClick={test} disabled={!!busy}>{busy === 'test' ? 'Testando…' : 'Testar acesso'}</Button></div>}
           {tested && <TestOK type={type} r={tested} />}
         </div>
+      )}
+      {isSftp && !picking && !credsChanged && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
+          <FolderIcon /><span>Pasta deste acesso:</span><code className="min-w-0 flex-1 break-all">{sftpFolderLabel(folder)}</code>
+          <Button type="button" variant="ghost" onClick={() => setPicking(true)}>Trocar a pasta</Button>
+        </div>
+      )}
+      {showPicker && (
+        <SftpFolder key={agent} body={{ agent_id: agent, id: account.id, access_id: access?.id ?? 0, access: { ...accessPayload(type, a), folder: '' } }}
+          value={folder} onChange={(v) => { setFolder(v); setWrote(null) }} ok={wrote} onOK={setWrote} />
       )}
       <ErrorBox message={err} />
       <Button disabled={!canSave || !!busy}>{busy === 'save' ? 'Salvando…' : 'Salvar acesso'}</Button>
       {needTest && !tested && <p className="text-xs text-muted">O botão de salvar libera depois de um teste aprovado.</p>}
+      {isSftp && (credsChanged || folderChanged) && (!needTest || tested) && !wrote && <p className="text-xs text-muted">Passe no teste de gravação da pasta para salvar.</p>}
     </form>
   )
 }
 
-/** Teste de um storage já salvo: na pasta local e no SFTP, grava e relê (no SFTP, na pasta do storage); nos outros, o acesso escolhido entra e lista os compartilhamentos. */
+/** Teste de um storage já salvo: na pasta local e no SFTP, grava e relê (no SFTP, na pasta do acesso); nos outros, o acesso escolhido entra e lista os compartilhamentos. */
 export function TestDestination({ account, access }: { account: CloudAccount; access?: DestAccess }) {
   const agents = useAgents()
   const [agent, setAgent] = useState(0)

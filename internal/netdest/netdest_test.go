@@ -327,16 +327,32 @@ func TestPastaDoStorageSFTP(t *testing.T) {
 			t.Fatalf("JoinBase(%q, %q) = %q, esperado %q", c[0], c[1], got, c[2])
 		}
 	}
-	eq := Config{Type: TypeSFTP, Host: "h", Port: 22, HostKey: "SHA256:z", BasePath: "/srv/backups"}
-	got := Join(eq, Access{User: "u", Password: "p"}, Location{Base: "matriz"})
+	eq := Config{Type: TypeSFTP, Host: "h", Port: 22, HostKey: "SHA256:z"}
+	got := Join(eq, Access{User: "u", Password: "p", Folder: "/srv/backups"}, Location{Base: "matriz"})
 	if err := got.Normalize(); err != nil || got.BasePath != "/srv/backups/matriz" {
-		t.Fatalf("pasta do job dentro da do storage: %v %+v", err, got)
+		t.Fatalf("pasta do job dentro da do acesso: %v %+v", err, got)
 	}
-	if l := eq.EquipmentLabel(); l != "h:22 › /srv/backups" {
+	// cada acesso com a sua pasta, no mesmo equipamento
+	if got := Join(eq, Access{User: "outro", Password: "p", Folder: "backups"}, Location{}); got.BasePath != "backups" {
+		t.Fatal(got.BasePath)
+	}
+	// storage da 0.0.54 ainda não convertido: vale a pasta do equipamento
+	old := eq
+	old.BasePath = "/mnt/dados"
+	if got := Join(old, Access{User: "u"}, Location{Base: "x"}); got.BasePath != "/mnt/dados/x" {
+		t.Fatal(got.BasePath)
+	}
+	if got := Join(old, Access{User: "u", Folder: "/outra"}, Location{}); got.BasePath != "/outra" {
+		t.Fatal(got.BasePath)
+	}
+	if l := eq.EquipmentLabel(); l != "h:22" {
 		t.Fatal(l)
 	}
-	if l := (Config{Type: TypeSFTP, Host: "h", Port: 22, BasePath: "upload"}).EquipmentLabel(); l != "h:22 › ~/upload" {
-		t.Fatal(l)
+	if s := (Access{User: "root", PrivateKey: "k", Folder: "/mnt/dados/snake"}).Summary(TypeSFTP); s != "root (chave) › /mnt/dados/snake" {
+		t.Fatal(s)
+	}
+	if s := (Access{User: "u", Folder: "upload"}).Summary(TypeSFTP); s != "u › ~/upload" {
+		t.Fatal(s)
 	}
 	// FTP não tem pasta no storage: vale só a do job
 	if got := Join(Config{Type: TypeFTP, Host: "h", BasePath: "x"}, Access{}, Location{Base: "y"}); got.BasePath != "y" {

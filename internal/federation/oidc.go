@@ -554,9 +554,16 @@ func (c *Client) userInfo(ctx context.Context, u, access string) (map[string]any
 func identity(p Provider, claims map[string]any) *Identity {
 	id := &Identity{Claims: claims}
 	id.Subject = str(claims["sub"])
-	id.Email = strings.ToLower(firstStr(claims, "email", "upn", "unique_name"))
+	// o e-mail de verdade vem da declaração "email"; o UPN só serve quando é de um domínio que recebe e-mail (no AD é
+	// comum o UPN ser de um domínio interno, como empresa.intra ou empresa.local)
+	id.Email = strings.ToLower(firstStr(claims, "email", "emailaddress", "mail"))
 	if !strings.Contains(id.Email, "@") {
 		id.Email = ""
+	}
+	if id.Email == "" {
+		if u := strings.ToLower(firstStr(claims, "upn", "unique_name")); strings.Contains(u, "@") && !InternalDomain(u) {
+			id.Email = u
+		}
 	}
 	switch v := claims["email_verified"].(type) {
 	case bool:
@@ -571,9 +578,13 @@ func identity(p Provider, claims map[string]any) *Identity {
 	if p.UsernameClaim == "email" || p.Kind == KindGoogle {
 		id.Username = strings.ToLower(id.Username)
 	}
-	id.FirstName = firstStr(claims, "given_name")
-	id.LastName = firstStr(claims, "family_name")
-	id.DisplayName = firstStr(claims, "name")
+	id.FirstName = firstStr(claims, "given_name", "givenname")
+	id.LastName = firstStr(claims, "family_name", "surname")
+	id.DisplayName = firstStr(claims, "name", "display_name", "displayname", "commonname")
+	// AD FS: a regra "Display-Name → Name" chega como unique_name; só vale como nome se não for um login
+	if un := firstStr(claims, "unique_name"); id.DisplayName == "" && strings.Contains(un, " ") && !strings.ContainsAny(un, "@\\") {
+		id.DisplayName = un
+	}
 	if p.GroupsClaim != "" {
 		id.Groups = strs(claims[p.GroupsClaim])
 	}
@@ -674,4 +685,14 @@ func msgOf(err error) string {
 		return e.Msg
 	}
 	return err.Error()
+}
+
+// internalTLDs são terminações de domínios que não recebem e-mail da internet (comuns no AD).
+var internalTLDs = map[string]bool{"intra": true, "local": true, "lan": true, "corp": true, "internal": true, "intranet": true, "home": true,
+	"localdomain": true, "private": true, "ad": true, "test": true, "invalid": true, "localhost": true, "example": true}
+
+// InternalDomain diz se o endereço é de um domínio interno (empresa.intra, empresa.local…), que não serve como e-mail.
+func InternalDomain(addr string) bool {
+	d := strings.ToLower(strings.TrimSpace(addr[strings.LastIndex(addr, "@")+1:]))
+	return internalTLDs[d[strings.LastIndex(d, ".")+1:]]
 }

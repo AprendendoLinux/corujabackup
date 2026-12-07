@@ -906,6 +906,20 @@ func (s *Server) fedAdmit(r *http.Request, p federation.Provider, id *federation
 			mail = a
 		}
 	}
+	// o provedor não mandou o nome ou o e-mail: com o AD configurado (LDAP), busca no AD pelo login
+	if first == "" || mail == "" {
+		if pf := s.adProfile(r.Context(), firstNonEmpty(id.Username, id.Email)); pf != nil {
+			if first == "" {
+				first, last = pf.FirstName, pf.LastName
+				if first == "" && last == "" {
+					first = pf.DisplayName
+				}
+			}
+			if mail == "" {
+				mail = adMail(pf.Mail)
+			}
+		}
+	}
 	u, err := s.Store.UpsertFedUser(r.Context(), p.ID, clip(id.Subject, 255), username, clip(first, 60), clip(last, 60), mail, role)
 	if errors.Is(err, store.ErrDuplicate) {
 		s.Store.Audit(r.Context(), 0, username, "login.denied", "OIDC "+p.Name+": o login já é de outro usuário do Coruja", ip)

@@ -112,7 +112,7 @@ function Connection({ cfg, onSaved }: { cfg: Cfg; onSaved: () => void }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold">Conexão com o Active Directory</h2>
-            <p className="max-w-3xl text-sm text-muted">Os usuários entram com o login do Windows (<span className="font-mono">usuario</span>, <span className="font-mono">DOMINIO\usuario</span> ou <span className="font-mono">usuario@dominio</span>) e recebem o perfil das permissões abaixo. Os usuários locais continuam entrando, mesmo se o AD estiver fora do ar.</p>
+            <p className="max-w-3xl text-sm text-muted">Os usuários entram com o login do Windows (<span className="font-mono">usuario</span>, <span className="font-mono">DOMINIO\usuario</span> ou <span className="font-mono">usuario@dominio</span>) e recebem o perfil das permissões abaixo. Os usuários locais continuam entrando, mesmo se o AD estiver fora do ar. A conexão também completa o <b>nome</b> e o <b>e-mail</b> de quem entra pelo login da empresa (AD FS, Entra ID) quando o provedor não manda esses dados, mesmo com o login pelo AD desligado.</p>
           </div>
           <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Permitir login pelo AD</label>
         </div>

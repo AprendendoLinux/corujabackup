@@ -148,6 +148,13 @@ func TestADReal(t *testing.T) {
 	if _, err := Authenticate(ctx, cfg, "ana.souza@empresa.local", pass); err != nil {
 		t.Fatalf("login com UPN: %v", err)
 	}
+	// perfil pela conta de consulta (login federado sem nome ou e-mail)
+	if pf, err := Profile(ctx, cfg, "ana.souza@empresa.local"); err != nil || pf.Login != "ana.souza" || pf.DisplayName == "" {
+		t.Fatalf("perfil: %+v %v", pf, err)
+	}
+	if _, err := Profile(ctx, cfg, "ninguem"); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("perfil de quem não existe: %v", err)
+	}
 	if _, err := Authenticate(ctx, cfg, "ana.souza", "errada"); err == nil || !strings.Contains(err.Error(), "usuário ou senha incorretos") {
 		t.Fatalf("senha errada: %v", err)
 	}

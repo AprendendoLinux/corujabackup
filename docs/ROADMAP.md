@@ -37,6 +37,7 @@
 - [x] **Reconexão dos agentes (0.0.50):** depois de uma queda de rede que deixa as conexões mortas sem fechar, o Server fecha a conexão junto com a sessão e volta a discar em segundos (antes, até 30 minutos); keepalive a cada 30 s. Repositório YUM com a lista de pacotes renovada a cada 5 minutos.
 - [x] **Faxina dos jobs excluídos (0.0.51):** o agente apaga os catálogos e o retrato de um job 7 dias depois de ele sumir da lista do Server (um job que volta não perde nada; os backups não são tocados).
 - [x] **Destinatários (0.0.52):** cada destinatário com e-mail e/ou Telegram no mesmo cadastro (o bot fica só com o token), e destinatários próprios em cada agente, que recebem, além dos da estratégia, os avisos a cada job dos jobs dele e o aviso de agente offline dele.
+- [x] **Nome e e-mail do AD (0.0.53):** no login da empresa (AD FS, Entra ID), o nome completo e o e-mail que o provedor não mandar vêm do AD; um UPN de domínio interno não vira e-mail.
 - [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

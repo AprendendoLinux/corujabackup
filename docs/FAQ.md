@@ -46,3 +46,5 @@
 
 **Onde cadastro quem recebe pelo Telegram?** Em **Notificações › Destinatários**, no mesmo cadastro do e-mail (0.0.52): um destinatário pode ter e-mails, IDs do Telegram ou os dois. Em **Remetentes** fica só o token do bot.
 
+**Quem entra pelo AD FS aparece sem nome, ou com um e-mail `@empresa.intra`. Como resolver?** O AD FS, por padrão, só manda o login (`upn`) e os grupos. Configure a conexão em **Usuários › Active Directory** (o login pelo AD pode ficar desligado): a cada login, o Coruja busca no AD o nome completo e o e-mail da pessoa. Outra saída é o AD FS mandar esses dados, com uma regra de emissão "Send LDAP Attributes as Claims". Um UPN de domínio interno não é usado como e-mail.
+

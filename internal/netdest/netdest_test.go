@@ -316,3 +316,30 @@ func TestPartesDoStorage(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestPastaDoStorageSFTP(t *testing.T) {
+	for _, c := range [][3]string{
+		{"", "", ""}, {"", "backups", "backups"}, {"", "/abs", "/abs"},
+		{"/srv/backups", "", "/srv/backups"}, {"/srv/backups", "matriz/x", "/srv/backups/matriz/x"},
+		{"/srv/backups", "/outro", "/outro"}, {"upload", "job", "upload/job"}, {"/", "a", "/a"}, {"/srv", "/", "/"},
+	} {
+		if got := JoinBase(c[0], c[1]); got != c[2] {
+			t.Fatalf("JoinBase(%q, %q) = %q, esperado %q", c[0], c[1], got, c[2])
+		}
+	}
+	eq := Config{Type: TypeSFTP, Host: "h", Port: 22, HostKey: "SHA256:z", BasePath: "/srv/backups"}
+	got := Join(eq, Access{User: "u", Password: "p"}, Location{Base: "matriz"})
+	if err := got.Normalize(); err != nil || got.BasePath != "/srv/backups/matriz" {
+		t.Fatalf("pasta do job dentro da do storage: %v %+v", err, got)
+	}
+	if l := eq.EquipmentLabel(); l != "h:22 › /srv/backups" {
+		t.Fatal(l)
+	}
+	if l := (Config{Type: TypeSFTP, Host: "h", Port: 22, BasePath: "upload"}).EquipmentLabel(); l != "h:22 › ~/upload" {
+		t.Fatal(l)
+	}
+	// FTP não tem pasta no storage: vale só a do job
+	if got := Join(Config{Type: TypeFTP, Host: "h", BasePath: "x"}, Access{}, Location{Base: "y"}); got.BasePath != "y" {
+		t.Fatal(got.BasePath)
+	}
+}

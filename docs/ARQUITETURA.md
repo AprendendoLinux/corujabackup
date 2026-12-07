@@ -195,3 +195,9 @@
 
 - `federation.identity` lê o nome de `name`, `display_name`, `given_name`/`family_name` (e variações) e de `unique_name` quando ele não é um login; o e-mail vem de `email` (ou `emailaddress`, `mail`). O UPN só vira e-mail quando não é de um domínio interno (`InternalDomain`: `.intra`, `.local`, `.lan`, `.corp`…).
 - As declarações do token valem sempre primeiro. Se faltar o nome ou o e-mail, `adProfile` usa a conexão do AD (mesmo com o login pelo AD desligado) e `directory.Profile` procura o usuário pelo login/UPN com a conta de consulta (`displayName`, `givenName`, `sn`, `mail`), com limite de 8 s; sem AD ou sem resposta, o login segue sem esses dados.
+
+## Pasta do storage SFTP (0.0.54)
+
+- No cadastro do SFTP, depois do login e da impressão digital confirmada, `POST /api/destinations/browse` monta a configuração como o teste (`composeTest`) e pede ao agente a RPC `dest_folders`, que já existia: os agentes atuais servem, sem atualização.
+- A pasta escolhida passa pelo teste de gravação (`dest_test`: grava, renomeia, relê, lista e apaga) e fica em `BasePath` do equipamento (só no SFTP). `netdest.Join` junta a pasta do storage com a pasta base do job por `JoinBase`: a do job fica dentro da do storage; começando por `/`, vale a do job (storages e jobs antigos não mudam).
+- Acesso novo, troca de senha e o **Testar** de um storage SFTP salvo usam o teste de gravação na pasta do storage, em vez de só o login.

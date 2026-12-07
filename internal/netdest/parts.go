@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ func Join(equip Config, acc Access, loc Location) Config {
 	}
 	c.User, c.Password, c.PrivateKey, c.Domain, c.UID, c.GID = acc.User, acc.Password, acc.PrivateKey, acc.Domain, acc.UID, acc.GID
 	c.BasePath, c.Share, c.Export = loc.Base, "", ""
+	if c.Type == TypeSFTP {
+		c.BasePath = JoinBase(equip.BasePath, loc.Base)
+	}
 	switch c.Type {
 	case TypeSMB:
 		c.Share = loc.Share
@@ -78,6 +82,30 @@ func Join(equip Config, acc Access, loc Location) Config {
 		c.Bucket = loc.Share
 	}
 	return c
+}
+
+// JoinBase junta a pasta do storage (SFTP, escolhida no cadastro) com a pasta base do job: a do job fica dentro da do
+// storage, a menos que comece com "/" (caminho absoluto no servidor, como antes da pasta do storage existir).
+func JoinBase(storage, job string) string {
+	storage, job = strings.TrimSpace(storage), strings.TrimSpace(job)
+	if storage == "" || strings.HasPrefix(job, "/") {
+		return job
+	}
+	if strings.Trim(job, "/") == "" {
+		return storage
+	}
+	return path.Join(storage, job)
+}
+
+// FolderLabel mostra a pasta do storage SFTP: absoluta como está, relativa a partir da pasta do usuário (~).
+func FolderLabel(base string) string {
+	switch {
+	case base == "":
+		return "~"
+	case strings.HasPrefix(base, "/"):
+		return base
+	}
+	return "~/" + base
 }
 
 // EquipmentLabel é o resumo do equipamento (sem usuário).
@@ -97,6 +125,9 @@ func (c Config) EquipmentLabel() string {
 			return "Amazon S3 (AWS)"
 		}
 		return c.Host + " (S3)"
+	}
+	if c.Type == TypeSFTP && c.BasePath != "" {
+		return c.Host + ":" + strconv.Itoa(c.Port) + " › " + FolderLabel(c.BasePath)
 	}
 	return c.Host + ":" + strconv.Itoa(c.Port)
 }

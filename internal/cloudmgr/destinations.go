@@ -52,6 +52,9 @@ func (m *Manager) CreateDestination(ctx context.Context, name string, equip netd
 		return 0, 0, errors.New("teste o storage antes de salvar: a impressão digital do servidor SFTP precisa ser confirmada")
 	}
 	eq, a, _ := full.Split()
+	if eq.Type == netdest.TypeSFTP {
+		eq.BasePath = full.BasePath // a pasta escolhida (e testada) no cadastro: a dos jobs fica dentro dela
+	}
 	sealedEq, err := m.sealJSON(eq)
 	if err != nil {
 		return 0, 0, err

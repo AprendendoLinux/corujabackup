@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
 	"github.com/AprendendoLinux/corujabackup/internal/directory"
@@ -510,4 +511,24 @@ func (s *Server) adChanged(ctx context.Context, cu *ctxUser) {
 	case role != cu.User.Role:
 		_ = s.Store.UpdateUser(ctx, cu.User.ID, cu.User.FirstName, cu.User.LastName, role, cu.User.Disabled)
 	}
+}
+
+// adProfile busca no AD (LDAP) o nome e o e-mail de quem entrou por um provedor federado; nil se a conexão com o AD
+// não estiver configurada ou se não achar (o login segue sem esses dados). Vale mesmo com o login pelo AD desligado na
+// tela: a conexão configurada serve só para consultar.
+func (s *Server) adProfile(ctx context.Context, login string) *directory.Identity {
+	cfg, ok, err := s.adConfig(ctx)
+	if err != nil || !ok || cfg.Host == "" || login == "" {
+		return nil
+	}
+	if cfg, err = cfg.Normalize(); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	pf, err := directory.Profile(ctx, cfg, login)
+	if err != nil {
+		return nil
+	}
+	return pf
 }

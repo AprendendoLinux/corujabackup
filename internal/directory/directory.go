@@ -594,6 +594,32 @@ func userFilter(cfg Config, login string) (string, bool) {
 	return fmt.Sprintf("(&(objectCategory=person)(objectClass=user)(|(sAMAccountName=%s)(userPrincipalName=%s)))", u, upn), true
 }
 
+// Profile busca no AD, com a conta de consulta, o nome e o e-mail de um usuário pelo login ou UPN (sem senha). Serve
+// para completar o login federado (AD FS, Entra ID) quando o provedor não manda essas declarações.
+func Profile(ctx context.Context, cfg Config, login string) (*Identity, error) {
+	f, ok := userFilter(cfg, login)
+	if !ok {
+		return nil, ErrNoUser
+	}
+	c, err := Open(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	res, err := c.l.Search(ldap.NewSearchRequest(cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false, f,
+		[]string{"sAMAccountName", "userPrincipalName", "displayName", "givenName", "sn", "mail"}, nil))
+	if err != nil {
+		return nil, searchErr(err)
+	}
+	if len(res.Entries) != 1 {
+		return nil, ErrNoUser
+	}
+	e := res.Entries[0]
+	return &Identity{DN: e.DN, Login: strings.ToLower(e.GetAttributeValue("sAMAccountName")), UPN: e.GetAttributeValue("userPrincipalName"),
+		DisplayName: e.GetAttributeValue("displayName"), FirstName: e.GetAttributeValue("givenName"), LastName: e.GetAttributeValue("sn"),
+		Mail: e.GetAttributeValue("mail")}, nil
+}
+
 // Authenticate confere login e senha no AD: acha o usuário com a conta de consulta, confere se está ativo, entra com a
 // senha dele e lê os grupos (inclusive os aninhados, pela regra LDAP_MATCHING_RULE_IN_CHAIN).
 func Authenticate(ctx context.Context, cfg Config, login, password string) (*Identity, error) {

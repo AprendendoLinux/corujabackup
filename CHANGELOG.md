@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.53] - Nome e e-mail do AD no login da empresa
+- **Nome completo e e-mail de quem entra pelo login da empresa:** quando o provedor (AD FS, Entra ID) não manda o nome ou o e-mail, o Coruja busca o que faltou no Active Directory, pela conexão de **Usuários › Active Directory** (`displayName`, `givenName`, `sn` e `mail`). Vale mesmo com o login pelo AD desligado na tela: a conexão serve só para consultar. O nome aparece no menu e em **Minha conta**, e o e-mail é o usado no 2FA por e-mail. Os dados são atualizados a cada login.
+- **O UPN de domínio interno não vira e-mail:** um UPN como `usuario@empresa.intra` ou `usuario@empresa.local` não recebe e-mail e deixou de ser usado como endereço. O e-mail vem da declaração `email` do provedor ou do AD.
+- **Mais declarações de nome:** além de `name`, `given_name` e `family_name`, o Coruja aceita as variações que o AD FS manda conforme as regras de emissão (inclusive `unique_name` com o nome de exibição, quando não é um login).
+- O login pelo AD (LDAP) já trazia o nome completo e o e-mail do AD; continua igual.
+
 ## [0.0.52] - Destinatários com e-mail e Telegram, e por agente
 - **Um cadastro só para quem recebe:** em **Notificações › Destinatários**, cada destinatário (pessoa, equipe, cliente ou grupo) tem um nome e, juntos, os **e-mails** e/ou os **IDs do Telegram** dele, digitados ali mesmo. **Testar os IDs do Telegram** manda uma mensagem a cada ID antes de salvar, e **Enviar teste** manda um relatório de exemplo pelos dois caminhos. A estratégia, o job e o agente escolhem destinatários, e cada um recebe por tudo o que tem cadastrado. Se só um caminho falhar, o envio fica anotado no histórico e não se repete (não duplica no que chegou).
 - **Remetentes só com quem envia:** o bot do Telegram fica só com o token; os destinatários saíram de lá.

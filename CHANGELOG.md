@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.57] - Restaurar banco com outro nome, com views de outros usuários
+- **Restaurar como banco novo funciona com views de outros usuários:** no MySQL e no MariaDB, restaurar um banco com outro nome (ex.: `clubenaval12` → `clubenaval12_rest`) falhava com `ERROR 1356 ... references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them` quando as views eram de um usuário com permissão só no banco original. Agora, na cópia com outro nome, as views, triggers, rotinas e eventos passam a pertencer ao usuário que faz a restauração (`DEFINER=CURRENT_USER`), e o log da restauração diz quantos objetos mudaram de dono.
+- **O original não muda:** sobrescrever o próprio banco (mesmo nome) restaura o dump exatamente como está, com os donos originais. As linhas de dados nunca são alteradas.
+
 ## [0.0.56] - Teste de restauração com views de outros usuários
 - **O teste de restauração não falha mais por causa do DEFINER:** bancos MySQL e MariaDB com views, triggers, rotinas ou eventos criados por outro usuário (`DEFINER=` no dump) davam `ERROR 1449 ... The user specified as a definer does not exist` no teste, porque o servidor descartável nasce só com o `root`. O backup em si estava íntegro, mas a execução terminava **com aviso**. Agora, antes de restaurar cada banco, o agente lê as contas usadas como `DEFINER` no dump e as cria **só no servidor descartável** (sem rede, apagado no fim), com uma senha aleatória. A restauração num servidor de verdade não cria contas.
 - O log do teste mostra quantas contas foram criadas para cada banco.

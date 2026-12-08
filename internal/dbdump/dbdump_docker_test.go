@@ -136,6 +136,25 @@ func restoreIntoServer(t *testing.T, r Runner, cfg Config, out *Output, want map
 		if n != want[f.DB] {
 			t.Fatalf("%s: %d tabela(s) restaurada(s), esperado %d", target, n, want[f.DB])
 		}
+		if cfg.Engine == EngineMySQL || cfg.Engine == EngineMariaDB {
+			// as views da cópia funcionam e são de quem restaurou (o dono original só tem permissão no banco original)
+			me := mysqlEngine{}
+			v, err := me.query(ctx, r, cfg, "SELECT COUNT(*) FROM information_schema.views WHERE table_schema='"+target+"'")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(v) != "0" {
+				if o, err := me.query(ctx, r, cfg, "SELECT COUNT(*) FROM information_schema.views WHERE table_schema='"+target+"' AND definer <> CURRENT_USER()"); err != nil || strings.TrimSpace(o) != "0" {
+					t.Fatalf("views da cópia com outro dono: %q %v", o, err)
+				}
+				if _, err := me.query(ctx, r, cfg, "SELECT COUNT(*) FROM `"+target+"`.v2"); err != nil {
+					t.Fatalf("view da cópia não funciona: %v", err)
+				}
+				if o, _ := me.query(ctx, r, cfg, "SELECT COUNT(*) FROM information_schema.views WHERE table_schema='"+f.DB+"' AND definer LIKE 'root@%'"); strings.TrimSpace(o) != "0" {
+					t.Fatalf("as views do banco original mudaram de dono: %q", o)
+				}
+			}
+		}
 		if _, err := RestoreInto(ctx, r, cfg, f, target, false, lg.hooks()); err == nil || !strings.Contains(err.Error(), "já existe") {
 			t.Fatalf("restaurar por cima sem permissão deveria ser recusado: %v", err)
 		}
@@ -172,14 +191,31 @@ func restoreIntoServer(t *testing.T, r Runner, cfg Config, out *Output, want map
 }
 
 func TestRenomearDumpMySQL(t *testing.T) {
-	in := "-- MySQL dump\nCREATE DATABASE /*!32312 IF NOT EXISTS*/ `app` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\n\nUSE `app`;\nINSERT INTO t VALUES ('USE `app`;');\n"
+	in := "-- MySQL dump\nCREATE DATABASE /*!32312 IF NOT EXISTS*/ `app` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\n\nUSE `app`;\n" +
+		"INSERT INTO t VALUES ('USE `app`;'),('DEFINER=`x`@`%`');\n" +
+		"/*!50013 DEFINER=`clubenaval12`@`%` SQL SECURITY DEFINER */\n" +
+		"/*!50003 CREATE*/ /*!50017 DEFINER=`app`@`%`*/ /*!50003 TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 1 */;;\n" +
+		"CREATE DEFINER=`o``brien`@`localhost` PROCEDURE `p`()\n" +
+		"/*!50106 CREATE*/ /*!50117 DEFINER=`app`@`%`*/ /*!50106 EVENT `ev` ON SCHEDULE EVERY 1 DAY DO SELECT 1 */ ;;\n"
 	var b strings.Builder
-	if err := renameMySQLDump(strings.NewReader(in), &b, "app", "app_rest"); err != nil {
+	owned := 0
+	if err := renameMySQLDump(strings.NewReader(in), &b, "app", "app_rest", &owned); err != nil {
 		t.Fatal(err)
 	}
-	want := "-- MySQL dump\nCREATE DATABASE /*!32312 IF NOT EXISTS*/ `app_rest` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\n\nUSE `app_rest`;\nINSERT INTO t VALUES ('USE `app`;');\n"
-	if b.String() != want {
-		t.Fatalf("%q", b.String())
+	want := "-- MySQL dump\nCREATE DATABASE /*!32312 IF NOT EXISTS*/ `app_rest` /*!40100 DEFAULT CHARACTER SET utf8mb4 */;\n\nUSE `app_rest`;\n" +
+		"INSERT INTO t VALUES ('USE `app`;'),('DEFINER=`x`@`%`');\n" +
+		"/*!50013 DEFINER=CURRENT_USER SQL SECURITY DEFINER */\n" +
+		"/*!50003 CREATE*/ /*!50017 DEFINER=CURRENT_USER*/ /*!50003 TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.v = 1 */;;\n" +
+		"CREATE DEFINER=CURRENT_USER PROCEDURE `p`()\n" +
+		"/*!50106 CREATE*/ /*!50117 DEFINER=CURRENT_USER*/ /*!50106 EVENT `ev` ON SCHEDULE EVERY 1 DAY DO SELECT 1 */ ;;\n"
+	if b.String() != want || owned != 4 {
+		t.Fatalf("%d %q", owned, b.String())
+	}
+	// com o mesmo nome (sobrescrever o original), o dump vai como está: os donos originais têm permissão nele
+	b.Reset()
+	owned = 0
+	if err := renameMySQLDump(strings.NewReader(in), &b, "app", "app", &owned); err != nil || b.String() != in || owned != 0 {
+		t.Fatalf("mesmo nome: %v %d", err, owned)
 	}
 }
 
@@ -190,7 +226,7 @@ func TestMySQLContainerDumpEDeRestauracao(t *testing.T) {
 	r := DockerRunner{C: dk, Container: id}
 	sql := "CREATE DATABASE app; CREATE DATABASE outro; USE app; CREATE TABLE t1 (id INT PRIMARY KEY, v VARCHAR(20)); CREATE TABLE t2 (id INT PRIMARY KEY); INSERT INTO t1 VALUES (1,'um'),(2,'dois'); USE outro; CREATE TABLE x (id INT);" +
 		// views de uma conta que não existe no servidor descartável: a segunda lê a primeira (erro 1449 sem a conta)
-		"CREATE USER 'sistema'@'%' IDENTIFIED BY 'x'; GRANT ALL ON `app%`.* TO 'sistema'@'%'; USE app;" +
+		"CREATE USER 'sistema'@'%' IDENTIFIED BY 'x'; GRANT ALL ON app.* TO 'sistema'@'%'; USE app;" +
 		"CREATE DEFINER='sistema'@'%' SQL SECURITY DEFINER VIEW v1 AS SELECT * FROM t1;" +
 		"CREATE DEFINER='sistema'@'%' SQL SECURITY DEFINER VIEW v2 AS SELECT * FROM v1;"
 	run(t, r, wrap("mysql", "-u", "@@USER@@"), []string{"CB_USER=root", "MYSQL_PWD=segredo-mysql"}, sql)
@@ -204,7 +240,7 @@ func TestMariaDBContainerDumpEDeRestauracao(t *testing.T) {
 	r := DockerRunner{C: dk, Container: id}
 	run(t, r, wrap("mariadb|mysql", "-u", "@@USER@@"), []string{"CB_USER=root", "MYSQL_PWD=segredo-maria"},
 		"CREATE DATABASE loja; USE loja; CREATE TABLE produtos (id INT PRIMARY KEY, nome TEXT); CREATE TABLE pedidos (id INT PRIMARY KEY); INSERT INTO produtos VALUES (1,'caneta');"+
-			"CREATE USER 'loja'@'%' IDENTIFIED BY 'x'; GRANT ALL ON `loja%`.* TO 'loja'@'%';"+
+			"CREATE USER 'loja'@'%' IDENTIFIED BY 'x'; GRANT ALL ON loja.* TO 'loja'@'%';"+
 			"CREATE DEFINER='loja'@'%' SQL SECURITY DEFINER VIEW v1 AS SELECT * FROM produtos;"+
 			"CREATE DEFINER='loja'@'%' SQL SECURITY DEFINER VIEW v2 AS SELECT * FROM v1;")
 	cfg := Config{Engine: EngineMariaDB, Mode: ModeDocker, Container: id, Databases: []string{"loja"}}

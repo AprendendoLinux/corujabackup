@@ -126,7 +126,7 @@ header.top nav a{padding:10px 12px}
 <input type="checkbox" id="menu-abre" class="menu-chk" aria-label="Abrir o menu"><label for="menu-abre" class="menu-btn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label>
 <nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
 <main class="doc"><div class="card"><h1>Instalação</h1><p>O <b>Server</b> roda em Docker e já traz o banco e o agente da própria máquina. Os <b>agentes</b>, um em cada máquina protegida, vão em Docker ou, nas máquinas sem Docker, pelo <b>repositório de pacotes</b> (<code>apt-get install</code> / <code>yum install</code>).</p>
-<ul class="indice"><li><a href="#server">Server</a></li><li><a href="#agente-docker">Agente em Docker</a></li><li><a href="#apt">Agente: Debian e Ubuntu</a></li><li><a href="#yum">Agente: Oracle, Alma, Rocky e CentOS</a></li><li><a href="#configurar">Token e porta</a></li><li><a href="#atualizar">Atualizar e remover</a></li></ul>
+<ul class="indice"><li><a href="#server">Server</a></li><li><a href="#agente-docker">Agente em Docker</a></li><li><a href="#apt">Agente: Debian e Ubuntu</a></li><li><a href="#yum">Agente: Oracle, Alma, Rocky e CentOS</a></li><li><a href="#configurar">Token e porta</a></li><li><a href="#atualizar">Atualizar e remover</a></li><li><a href="#rematricular">Matricular de novo</a></li></ul>
 
 <h2 id="server">1. Server</h2>
 <p>Precisa de Docker com Compose v2 (amd64 ou arm64). O compose traz o MySQL e o agente da própria máquina.</p>
@@ -188,6 +188,21 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <pre>sudo apt-get remove -y coruja-agent</pre>
 <pre>sudo yum remove -y coruja-agent</pre>
 <p>Prefere baixar o pacote? Os <code>.deb</code> e <code>.rpm</code> estão em cada <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">release</a>. Guia completo, com todas as opções: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p>
+
+<h2 id="rematricular">7. Matricular o agente de novo</h2>
+<p>Excluiu o agente no painel e cadastrou de novo, o Server foi reinstalado ou o agente veio de outro Server (de testes, por exemplo)? Na matrícula, o agente guarda no arquivo <code>agent.json</code> a credencial e a impressão digital do certificado do Server. <b>Enquanto esse arquivo existir, ele ignora o token novo</b> e só aceita o Server antigo. No log aparece:</p>
+<pre>conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)</pre>
+<p>Para matricular de novo, apague só o <code>agent.json</code> e suba o agente com o token novo, gerado em <b>Agentes</b>. Agente em Docker:</p>
+<pre>docker stop corujabackup-agent
+sudo rm /srv/coruja-agente/agent.json
+# troque o CORUJA_TOKEN da stack pelo token novo
+docker compose up -d</pre>
+<p>Agente sem Docker:</p>
+<pre>sudo systemctl stop coruja-agent
+sudo rm /var/lib/coruja-agent/agent.json
+sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
+sudo systemctl start coruja-agent</pre>
+<p>Em poucos segundos o Server conecta e o agente aparece online. Apague <b>só</b> o <code>agent.json</code>: o resto da pasta (fila local e catálogos) não atrapalha. O token é de uso único: se ele já foi usado numa tentativa que falhou, gere outro. Confira também se a porta do agente é a mesma cadastrada no painel.</p>
 </div></main>
 <footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.57 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>

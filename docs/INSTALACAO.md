@@ -83,6 +83,8 @@ O compose do Server já traz o serviço **`agent`**: o agente da máquina do Ser
 - **Excluiu o agente `coruja-server` na interface?** A próxima subida do Server gera outro token. Para o agente aceitar, apague também a
   pasta `/srv/coruja-server/agente` (a credencial antiga) e recrie o contêiner do agente.
 
+- **Matricular um agente de novo:** veja [Matricular o agente de novo](#matricular-o-agente-de-novo), no fim deste guia.
+
 ## 2. Agente
 Na interface: **Agentes > Novo agente** pede o nome, o **IP e a porta** da máquina do agente e gera a stack pronta (com o token de uso único). Depois que o agente sobe, o Server conecta nele sozinho. Em resumo:
 
@@ -168,3 +170,29 @@ sudo systemctl restart coruja-agent
 | `CORUJA_ALLOWED_CONTAINERS` | vazio (todos) | Contêineres de banco permitidos (padrões `*` e `?`) |
 | `CORUJA_THREADS` | metade dos núcleos (de 1 a 8) | Núcleos usados na compressão e na conferência dos backups (0.0.48); aumente numa máquina dedicada, diminua num servidor apertado |
 | `CORUJA_DOCKER_SOCKET` | `/var/run/docker.sock` | Caminho do socket do Docker |
+
+## Matricular o agente de novo
+
+Na matrícula, o agente grava em `agent.json` (na pasta de dados dele) a credencial e a impressão digital do certificado do Server. **Enquanto esse arquivo existir, o agente ignora o token novo** (de `CORUJA_TOKEN` ou do `TOKEN` do `.conf`) e só aceita o Server antigo. Isso acontece quando:
+
+- o agente foi excluído no painel e cadastrado de novo;
+- o Server foi reinstalado sem a pasta `/data` antiga (o certificado mudou);
+- o agente foi matriculado antes em outro Server (um ambiente de testes, por exemplo).
+
+No log do agente aparece `conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)` quando o certificado é outro, ou o Server mostra que o agente não concluiu a autenticação quando a credencial foi apagada. Nos dois casos, apague só o `agent.json` e suba o agente com o token novo gerado em **Agentes**:
+
+```bash
+# agente em Docker
+docker stop corujabackup-agent
+sudo rm /srv/coruja-agente/agent.json
+# troque o CORUJA_TOKEN da stack pelo token novo
+docker compose up -d
+
+# agente por pacote (.deb/.rpm)
+sudo systemctl stop coruja-agent
+sudo rm /var/lib/coruja-agent/agent.json
+sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
+sudo systemctl start coruja-agent
+```
+
+Em poucos segundos o Server conecta e o agente aparece online. O resto da pasta (fila local e catálogos) pode ficar. O token é de uso único: se ele já foi gasto numa tentativa que falhou, gere outro. A porta do agente precisa ser a mesma cadastrada no painel.

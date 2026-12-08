@@ -1,3 +1,5 @@
+<p align="center"><a href="https://corujabackup.com.br"><img src="docs/img/coruja-backup-banner.png" alt="Coruja Backup: backups conferidos, do jeito que você precisa. Arquivos, bancos de dados, MikroTik, nuvem e rede." width="100%"></a></p>
+
 # 🦉 Coruja Backup
 
 Sistema de backup **centralizado**, em Docker, gerenciado por **interface web**. Um **Server** orquestra tudo; **Agentes** leves rodam

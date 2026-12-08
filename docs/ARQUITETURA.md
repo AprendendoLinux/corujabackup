@@ -76,7 +76,7 @@
   agente não disparam de novo); o detector de perdidos também notifica. Regras casam por evento e job; o par (regra, canal, evento)
   é único, então nada é enviado duas vezes. O despachante roda a cada 15 s; os agendamentos (relatório diário, agente offline) a cada minuto.
 - **Relatório diário:** só sai dentro de 6 h do horário configurado (um Server que voltou tarde não manda relatório velho).
-- **PDF nativo (go-pdf/fpdf):** fonte padrão do PDF com acentos do português (cp1252); logo PNG/JPEG/GIF (SVG/WebP caem para o nome).
+- **PDF nativo (go-pdf/fpdf):** fonte Inter embutida em UTF-8 desde a 0.0.57 (antes, a fonte padrão do PDF em cp1252); logo PNG/JPEG/GIF (SVG/WebP caem para o nome).
 - **Segurança:** configuração dos canais cifrada (AES-GCM); a senha SMTP só é enviada após TLS (ou sem TLS se escolhido); erros passam por
   um filtro que remove senha/token.
 
@@ -130,7 +130,7 @@
 ## Remetentes, estratégia e relatórios (0.0.43)
 - Remetentes únicos (`notify.mail`, `notify.telegram`, cifrados) e canais como listas de destinatários; os canais antigos são convertidos na subida. Na 0.0.52 os canais viram destinatários (veja abaixo).
 - Estratégia = três regras gerenciadas (`notification_rules.managed` em `job`, `summary` e `offline`) + ajuste por job (`job_notify`). O resumo roda em horários fixos; o ciclo vai do horário anterior ao atual e pode esperar os jobs ainda rodando.
-- Gráficos do e-mail em PNG (`golang.org/x/image`, fonte Go embutida), embutidos por `cid:` porque os clientes de e-mail não mostram SVG. Anexos: PDF (com o detalhe de cada execução), `.log` e `.zip` de logs (limites de 4 MiB por log e 20 MiB por zip), nomes em RFC 2231.
+- Gráficos do e-mail em PNG (`golang.org/x/image`, fonte Inter embutida desde a 0.0.57), embutidos por `cid:` porque os clientes de e-mail não mostram SVG. Anexos: PDF (com o detalhe de cada execução), `.log` e `.zip` de logs (limites de 4 MiB por log e 20 MiB por zip), nomes em RFC 2231.
 - Toda mensagem curta (teste do remetente, código do 2FA) usa o mesmo invólucro do relatório: logo e cores do tema.
 
 ## Login federado (0.0.44)
@@ -212,3 +212,9 @@
 ## Restaurar com outro nome, com views de outros usuários (0.0.57)
 
 - `RestoreInto` com outro nome passa o dump por `renameMySQLDump`, que, além de trocar o nome nas linhas `CREATE DATABASE`/`USE`, troca o primeiro `DEFINER=` das linhas de definição (começando por `/*!` ou `CREATE `: views, triggers, rotinas e eventos) por `DEFINER=CURRENT_USER`. Linhas de dados (`INSERT`) nunca são tocadas. Com o mesmo nome, nada muda.
+
+## Visual dos e-mails e PDFs (0.0.57)
+
+- **Fontes:** `internal/report/fonts.go` embute Inter Regular, SemiBold e Bold (`assets/fonts`, SIL OFL 1.1, licença em `OFL.txt`) e usa a Go Mono para o log. No PDF entram com `AddUTF8FontFromBytes` (só os glifos usados vão para o arquivo); o estilo `"B"` de `doc.text` é a SemiBold e `"X"` a Bold.
+- **E-mail:** topo claro (faixa de 4 px da cor primária, logo e nome), bloco de estado com símbolo (`shellKind`), indicadores em cartões de fundo suave, log em painel escuro (`logBg`/`logInk`, as mesmas cores do PDF) e botão para o sistema. Continua em tabelas com CSS inline, para os clientes de e-mail.
+- **Prévia:** `REPORT_OUT=<pasta> go test -run PDFA4 ./internal/report` grava os HTML, PDFs e gráficos de exemplo.

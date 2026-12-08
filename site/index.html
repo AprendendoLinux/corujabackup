@@ -120,11 +120,19 @@ header.top nav a{padding:10px 12px}
 .aviso{font-size:13px;padding:8px 14px;line-height:1.45}.aviso .longo{display:none}.aviso .curto{display:inline}
 .marca{font-size:17px}.marca img{width:34px;height:34px}
 .bloco pre{padding-right:16px;padding-top:48px}
-}</style></head><body>
+}
+#video .wrap{display:grid;grid-template-columns:1fr 360px;gap:48px;align-items:center}
+.video-tela{justify-self:center;width:100%;max-width:360px;aspect-ratio:9/16;border-radius:28px;overflow:hidden;border:1px solid #3a321d;background:#000;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 60px rgba(227,179,65,.12)}
+.video-tela video{display:block;width:100%;height:100%;object-fit:cover;background:#000}
+.video-lista{list-style:none;padding:0;margin:0 0 24px;display:grid;gap:10px}
+.video-lista li{display:flex;gap:12px;align-items:baseline;color:#d4d4d8}
+.video-lista b{color:var(--gold);font-variant-numeric:tabular-nums;min-width:58px;font-size:14px}
+@media (max-width:900px){#video .wrap{grid-template-columns:1fr}.video-tela{max-width:320px}}
+</style></head><body>
 <div class="aviso"><b>Projeto em desenvolvimento.</b> <span class="longo">O Coruja Backup ainda está sendo construído e testado: use-o em paralelo a uma rotina de backup que você já confia.</span><span class="curto">Use em paralelo a um backup em que você já confia.</span></div>
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
 <input type="checkbox" id="menu-abre" class="menu-chk" aria-label="Abrir o menu"><label for="menu-abre" class="menu-btn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label>
-<nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
+<nav><a href="/#video">Vídeo</a><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/#estado">Estado do projeto</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
 
 <main>
 <div class="hero"><div class="wrap"><div>
@@ -134,6 +142,21 @@ header.top nav a{padding:10px 12px}
 <div class="botoes"><a class="btn pri" href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Ver no GitHub</a><a class="btn sec" href="/instalacao">Como instalar</a></div>
 <div class="numeros"><span><b>8</b>tipos de storage</span><span><b>4</b>bancos de dados</span><span><b>SHA-256</b>em cada cópia</span><span><b>MIT</b>código aberto</span></div>
 </div><div class="coruja"><img src="/coruja-256.png" alt="A coruja, símbolo do Coruja Backup"></div></div></div>
+
+<section id="video"><div class="wrap"><div>
+<span class="rotulo">Vídeo</span><h2>Conheça o Coruja Backup em 1 minuto</h2>
+<p class="sub">Do problema à restauração: o que o Coruja protege, para onde ele envia e como você acompanha tudo, com telas reais do sistema.</p>
+<ul class="video-lista">
+<li><b>0:00</b>E se o servidor parasse agora?</li>
+<li><b>0:15</b>Arquivos, bancos de dados, MikroTik, nuvem e rede</li>
+<li><b>0:22</b>Compacta, envia e confere cada cópia pelo SHA-256</li>
+<li><b>0:26</b>Painel, jobs com várias etapas, regra 3-2-1, restauração, avisos e login da empresa</li>
+<li><b>0:49</b>Auto-hospedado e de código aberto</li>
+</ul>
+<div class="botoes"><a class="btn sec" href="/video/coruja-backup-1-minuto.mp4" download>Baixar o vídeo (MP4, 4,7 MB)</a></div>
+</div>
+<div class="video-tela"><video controls preload="none" playsinline poster="/video/coruja-backup-1-minuto.jpg" aria-label="Vídeo de apresentação do Coruja Backup, 1 minuto"><source src="/video/coruja-backup-1-minuto.mp4" type="video/mp4">Seu navegador não reproduz vídeo: <a href="/video/coruja-backup-1-minuto.mp4">baixe o MP4</a>.</video></div>
+</div></section>
 
 <section id="recursos"><div class="wrap">
 <span class="rotulo">Recursos</span><h2>Tudo o que um backup sério precisa</h2>

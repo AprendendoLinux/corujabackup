@@ -123,7 +123,7 @@ Qualquer pasta da máquina do agente: outro disco, um volume **iSCSI** ou um **H
 Storages "pasta local" antigos (criados antes da 0.0.19, dentro de `/destinos`) continuam funcionando.
 
 ## Cópias em outros storages (0.0.47)
-Um job pode mandar o mesmo backup para até **3 storages além do principal** (regra 3-2-1: por exemplo, o NAS da empresa como principal e uma nuvem ou um bucket S3 como cópia fora do prédio). Na etapa **Storage** do editor, em **Cópias em outros storages**, escolha o storage de cada cópia (e o acesso e o compartilhamento ou bucket, nos de rede e no S3), a pasta e a retenção.
+Um job pode mandar o mesmo backup para até **3 storages além do principal** (regra 3-2-1: por exemplo, o NAS da empresa como principal e uma nuvem ou um bucket S3 como cópia fora do prédio). No passo **Outras cópias** do editor (até a 0.0.58, dentro do passo **Storage**), escolha o storage de cada cópia (e o acesso e o compartilhamento ou bucket, nos de rede e no S3), a pasta e a retenção.
 
 - O backup é gerado no agente, vai ao principal e depois a cada cópia, uma por vez. Cada cópia é conferida como o principal e tem a própria retenção, aplicada só depois do envio conferido.
 - Se uma cópia falha, a execução termina **com aviso** (o principal está bom) e o arquivo do agente fica guardado, mesmo com "não guardar no agente". O detalhe da execução mostra cada cópia com o caminho, ou o erro.

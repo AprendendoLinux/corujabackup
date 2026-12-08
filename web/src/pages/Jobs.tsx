@@ -4,7 +4,7 @@ import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal
 import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
-import { Wizard } from '../Wizard'
+import { Step, Wizard } from '../Wizard'
 import { ScheduleEditor, describeSched } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
@@ -264,59 +264,64 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const zones = [...new Set([f.timezone, ...allZones.filter((z) => z.startsWith('America/') && /Sao_Paulo|Manaus|Recife|Fortaleza|Belem|Bahia|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Noronha|Maceio|Araguaina|Santarem|Eirunepe/.test(z)), ...allZones])]
 
   const [step, setStep] = useState(0)
-  const [reached, setReached] = useState(job ? 5 : 0)
-  const STEPS = [
-    { title: 'Identificação', hint: 'Dê um nome ao job, escolha o agente onde ele roda e o que será salvo.' },
-    { title: 'Origem', hint: isGroup ? 'As etapas do job, executadas em sequência: pastas e arquivos, bancos de dados (em contêiner ou na rede) e roteadores MikroTik.' : f.kind === 'files' ? 'Marque as pastas e os arquivos do agente que entram no backup, e o que fica de fora.' : f.kind === 'mikrotik' ? 'O roteador, o acesso SSH e o que salvar dele.' : 'Onde está o banco de dados e quais bancos salvar.' },
-    { title: 'Agenda', hint: 'Quando o backup roda e de que tipo ele é.' },
-    { title: 'Storage', hint: 'Para qual storage o backup é enviado, em que pasta e por quanto tempo fica lá.' },
-    { title: 'Cópia local', hint: filesLike ? 'Em que formato o backup é gerado, onde ele fica no agente e quantas cópias ficam lá.' : 'Onde o backup é gerado no agente e quantas cópias ficam lá.' },
-    { title: 'Revisão', hint: job ? 'Confira e salve as alterações.' : 'Confira tudo antes de criar o job.' },
+  const [reached, setReached] = useState(job ? 99 : 0)
+  const STEPS: (Step & { id: StepId })[] = [
+    { id: 'ident', title: 'Identificação', hint: 'Dê um nome ao job, escolha o agente onde ele roda e o que será salvo.' },
+    { id: 'origem', title: 'Origem', hint: isGroup ? 'As etapas do job, executadas em sequência: pastas e arquivos, bancos de dados (em contêiner ou na rede) e roteadores MikroTik.' : f.kind === 'files' ? 'Marque as pastas e os arquivos do agente que entram no backup, e o que fica de fora.' : f.kind === 'mikrotik' ? 'O roteador, o acesso SSH e o que salvar dele.' : 'Onde está o banco de dados e quais bancos salvar.' },
+    { id: 'agenda', title: 'Agenda', hint: 'Quando o backup roda e de que tipo ele é.' },
+    { id: 'storage', title: 'Storage', hint: isGroup ? 'O storage padrão das etapas: para onde vão, em que pasta e por quanto tempo ficam lá. No próximo passo, cada etapa pode ir para outro lugar.' : 'Para qual storage o backup é enviado, em que pasta e por quanto tempo fica lá.' },
+    ...(isGroup ? [{ id: 'etapas' as StepId, title: 'Por etapa', hint: 'Cada etapa vai para o storage padrão, para outro storage ou fica só no agente. Tudo no mesmo lugar? Deixe todas no padrão.' }] : []),
+    { id: 'copias', title: 'Outras cópias', hint: isGroup ? 'Opcional (regra 3-2-1): o backup das etapas vai também para até 3 outros storages, conferido em cada um e com a retenção de cada cópia. Em cada cópia, escolha as etapas que ela leva.' : 'Opcional (regra 3-2-1): o mesmo backup vai também para até 3 outros storages, conferido em cada um e com a retenção de cada cópia.' },
+    { id: 'local', title: 'Cópia local', hint: filesLike ? 'Em que formato o backup é gerado, onde ele fica no agente e quantas cópias ficam lá.' : 'Onde o backup é gerado no agente e quantas cópias ficam lá.' },
+    { id: 'revisao', title: 'Revisão', hint: job ? 'Confira e salve as alterações.' : 'Confira tudo antes de criar o job.' },
   ]
   // mensagem de erro (ou '') das regras de cada etapa
-  function check(i: number): string {
-    if (i === 0) {
+  const sid = STEPS[Math.min(step, STEPS.length - 1)].id
+  function check(i: StepId): string {
+    if (i === 'ident') {
       if (f.name.trim().length < 2) return 'Dê um nome ao job (pelo menos 2 caracteres).'
       if (!f.agent_id) return 'Escolha o agente.'
     }
-    if (i === 1) {
+    if (i === 'origem') {
       if (f.kind === 'files' && f.paths.length === 0) return 'Selecione pelo menos uma pasta ou arquivo para salvar.'
       if (isGroup) { const m = stepsCheck(steps); if (m) return m }
       if (f.kind === 'mikrotik') { const m = mtCheck(mt); if (m) return m }
       if (f.kind === 'database' && db.mode === 'docker' && !db.container.trim()) return 'Escolha o contêiner do banco.'
       if (f.kind === 'database' && db.mode === 'network' && !db.host.trim()) return 'Informe o endereço do servidor de banco.'
     }
-    if (i === 2 && !f.cron.trim()) return 'Escolha quando o backup roda.'
-    if (i === 4) {
+    if (i === 'agenda' && !f.cron.trim()) return 'Escolha quando o backup roda.'
+    if (i === 'local') {
       const alone = isGroup ? steps.find((x) => !stepDest(x)) : undefined
       if (alone && Number(f.keep) === 0) return `A etapa "${alone.label.trim()}" não tem storage: o backup dela fica só no agente. Mantenha pelo menos 1 cópia local.`
       // job novo (ou que trocou de agente): a pasta local é escolhida no painel; jobs antigos podem continuar na pasta padrão
       const mustChoose = !job || job.agent_id !== Number(f.agent_id)
       if (!direct && mustChoose && agentHasDiskPicker(agentVersion) && noWriteAgent !== Number(f.agent_id) && !f.dest_subdir.startsWith('/')) return 'Escolha a pasta do backup local no agente.'
     }
-    if (i === 3) {
+    if (i === 'storage') {
       if (f.cloud_account_id && !f.cloud_keep && !f.cloud_keep_days) return 'Defina a retenção no destino: quantidade de cópias e/ou número de dias.'
       if (netAcc && accesses.length > 1 && !accessId) return 'Escolha o acesso ao storage que o job usa.'
       if (hasShare && !f.dest_share.trim()) return `Escolha o ${shareWord} onde o job grava.`
-      if (isGroup) for (const x of steps) {
+    }
+    if (i === 'etapas' && isGroup) {
+      for (const x of steps) {
         if (x.store.mode !== 'own') continue
         const m = locCheck(x.store, clouds)
         if (m) return `Storage da etapa "${x.label.trim()}": ${m}`
         const d = stepDest(x)
         if (x.kind === 'files' && f.format === 'dir' && d && CLOUDY.includes(d.type)) return `Etapa "${x.label.trim()}": nas nuvens, só o formato .tar.gz (o backup em pasta vai para storages de rede ou pasta local).`
       }
-      if (useCopies) { const m = copiesCheck(copies, clouds, copySteps); if (m) return m }
     }
+    if (i === 'copias' && useCopies) { const m = copiesCheck(copies, clouds, copySteps); if (m) return m }
     return ''
   }
   function go(i: number) { setErr(''); setStep(i) }
   function next() {
-    const m = check(step)
+    const m = check(sid)
     if (m) return setErr(m)
     setErr(''); setStep(step + 1); setReached(Math.max(reached, step + 1))
   }
   async function finish() {
-    for (let i = 0; i < 5; i++) { const m = check(i); if (m) { setStep(i); setErr(m); return } }
+    for (let i = 0; i < STEPS.length - 1; i++) { const m = check(STEPS[i].id); if (m) { setStep(i); setErr(m); return } }
     setErr(''); setBusy(true)
     const body: Record<string, unknown> = { name: f.name, agent_id: Number(f.agent_id), kind: f.kind, paths: f.paths, excludes: f.excludes, cron: f.cron, timezone: f.timezone, dest_subdir: f.dest_subdir, keep: Number(f.keep), enabled: f.enabled, backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday }
     if (f.kind === 'files') body.format = asDir ? 'dir' : 'tar'
@@ -366,7 +371,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   return (
     <Wizard steps={STEPS} current={step} maxReached={reached} onGo={go} onBack={() => go(step - 1)} onNext={next} onFinish={finish}
       finishLabel={job ? 'Salvar alterações' : 'Criar job'} busy={busy} err={err} freeJump={!!job}>
-      {step === 0 && (<>
+      {sid === 'ident' && (<>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nome do job"><Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Agente">
@@ -385,7 +390,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         </div>
         {job && <p className="text-xs text-muted">O tipo do job não pode ser alterado depois de criado.</p>}
       </>)}
-      {step === 1 && (isGroup ? <StepsEditor steps={steps} setSteps={(v) => { setSteps(v); setErr('') }} agentId={Number(f.agent_id)} agentName={agentName} /> : f.kind === 'files' ? (<>
+      {sid === 'origem' && (isGroup ? <StepsEditor steps={steps} setSteps={(v) => { setSteps(v); setErr('') }} agentId={Number(f.agent_id)} agentName={agentName} /> : f.kind === 'files' ? (<>
         <PathList agentId={Number(f.agent_id)} label="Pastas e arquivos a salvar" items={f.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
           typeLabel="digitar um caminho" placeholder="/srv/dados" onPick={() => setTree('paths')}
           onChange={(paths) => setF((v) => ({ ...v, paths, excludes: v.excludes.filter((e) => !isExactPath(e) || paths.some((p) => e.startsWith(p === '/' ? '/' : p + '/'))) }))}
@@ -401,7 +406,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             onConfirm={(paths, ex) => { setF((v) => ({ ...v, paths, excludes: [...v.excludes.filter((p) => !isExactPath(p)), ...ex] })); setTree(null) }} />
         )}
       </>) : f.kind === 'mikrotik' ? <MikrotikSection mt={mt} setMt={(m) => { setMt(m); setErr('') }} agentId={Number(f.agent_id)} jobId={job?.id} /> : <DbSection db={db} setDb={setDb} agentId={Number(f.agent_id)} job={job} />)}
-      {step === 2 && (<>
+      {sid === 'agenda' && (<>
         <ScheduleEditor cron={f.cron} onChange={(cron) => setF((v) => ({ ...v, cron }))} />
         <Field label="Fuso horário">
           <select className={sel} value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>
@@ -444,9 +449,9 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Job ativo (roda sozinho na agenda)</label>
       </>)}
-      {step === 3 && (<>
+      {sid === 'storage' && (<>
         <div className={netAcc ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
-          <Field label={isGroup ? 'Storage padrão das etapas' : 'Storage'} hint={clouds.length === 0 ? 'Nenhum storage cadastrado. Cadastre um na página Storages.' : isGroup ? 'Vale para as etapas que não têm storage próprio (abaixo).' : undefined}>
+          <Field label={isGroup ? 'Storage padrão das etapas' : 'Storage'} hint={clouds.length === 0 ? 'Nenhum storage cadastrado. Cadastre um na página Storages.' : isGroup ? 'Vale para as etapas no padrão; no próximo passo, cada etapa pode ir para outro storage.' : undefined}>
             <select className={sel} value={f.cloud_account_id} onChange={(e) => {
               const id = Number(e.target.value)
               const c = clouds.find((x) => x.id === id)
@@ -531,11 +536,11 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             <p className="mt-2 rounded-lg bg-bg px-3 py-2 text-sm"><b>Resumo:</b> {retentionText(f.cloud_keep, f.cloud_keep_days, dest?.name ?? 'storage', chains)} {chains ? 'A semana mais recente nunca é apagada.' : 'A cópia mais recente nunca é apagada.'} A limpeza só roda depois do envio conferido.</p>
           </div>
         </>)}
-        {isGroup && <StepStorages steps={steps} setSteps={setSteps} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName} defaultName={dest?.name ?? ''} unit={chains ? 'semanas' : 'cópias'} />}
-        <CopiesEditor copies={copies} setCopies={setCopies} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName}
-          primaryId={Number(f.cloud_account_id)} blocked={copiesBlocked} chains={chains} steps={isGroup ? copySteps : undefined} />
       </>)}
-      {step === 4 && (<>
+      {sid === 'etapas' && <StepStorages steps={steps} setSteps={setSteps} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName} defaultName={dest?.name ?? ''} unit={chains ? 'semanas' : 'cópias'} />}
+      {sid === 'copias' && <CopiesEditor copies={copies} setCopies={setCopies} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName}
+        primaryId={Number(f.cloud_account_id)} blocked={copiesBlocked} chains={chains} steps={isGroup ? copySteps : undefined} />}
+      {sid === 'local' && (<>
         {filesLike && (
           <div>
             <span className="mb-1.5 block text-sm font-medium">Formato do backup</span>
@@ -581,7 +586,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         </div>
         </>)}
       </>)}
-      {step === 5 && (<>
+      {sid === 'revisao' && (<>
         <dl className="divide-y divide-border rounded-xl border border-border text-sm">
           {review.map(([k, v]) => (
             <div key={k} className="grid gap-1 px-4 py-2.5 sm:grid-cols-[10rem_1fr]">
@@ -614,6 +619,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
 // ---------------------------------------------------------------- jobs com várias etapas
 
 type StepKind = 'files' | 'database' | 'mikrotik'
+type StepId = 'ident' | 'origem' | 'agenda' | 'storage' | 'etapas' | 'copias' | 'local' | 'revisao'
 /** Storage de uma etapa (0.0.58): o padrão do job, o próprio ou nenhum (só a cópia local). */
 type StepStore = StoreLoc & { mode: 'default' | 'own' | 'none' }
 const blankStore = (): StepStore => ({ mode: 'default', cloud_account_id: 0, cloud_folder: '', cloud_keep: 7, cloud_keep_days: 0, dest_access_id: 0, dest_share: '', dest_base: '' })
@@ -855,32 +861,56 @@ function WriteTest({ accountId, storageName, body, blocked }: { accountId: numbe
   )
 }
 
-/** Storage de cada etapa de um job com várias etapas (0.0.58): o padrão do job, outro storage ou nenhum. */
+/** Storage de cada etapa de um job com várias etapas (0.0.58): o padrão do job, outro storage ou nenhum. Uma linha por
+ *  etapa; os campos do storage só aparecem nas etapas com "Outro". */
 function StepStorages({ steps, setSteps, clouds, agentId, agentName, defaultName, unit }: {
   steps: StepState[]; setSteps: (s: StepState[]) => void; clouds: CloudAccount[]; agentId: number; agentName: string; defaultName: string; unit: string
 }) {
   const upd = (key: string, p: Partial<StepStore>) => setSteps(steps.map((s) => (s.key === key ? { ...s, store: { ...s.store, ...p } } : s)))
+  const n = { default: 0, own: 0, none: 0 }
+  steps.forEach((x) => n[x.store.mode]++)
+  const def = defaultName || 'só no agente'
+  const parts = [n.default && `${n.default} no padrão (${def})`, n.own && `${n.own} em outro storage`, n.none && `${n.none} só no agente`].filter(Boolean)
+  const modes: [StepStore['mode'], string, string][] = [
+    ['default', 'Padrão', `Grava no storage padrão do job (${def}), na mesma pasta e com a mesma retenção.`],
+    ['own', 'Outro', 'Grava em outro storage, com pasta e retenção próprias.'],
+    ['none', 'Nenhum', 'Não envia a storage nenhum: o backup fica só no agente (cópia local).'],
+  ]
   return (
-    <div className="rounded-xl border border-border p-4">
-      <span className="block text-sm font-medium">Storage de cada etapa</span>
-      <span className="block text-xs text-muted">Cada etapa pode ir para o storage padrão, para outro storage ou ficar só no agente. Tudo no mesmo lugar? Deixe todas no padrão.</span>
-      {steps.map((x) => (
-        <div key={x.key} className="mt-3 space-y-3 rounded-lg border border-border bg-bg/50 p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-muted"><Icon name={STEP_KIND[x.kind].icon} size={16} /></span>
-            <b className="text-sm">{x.label.trim() || 'Etapa sem nome'}</b>
-            <span className="text-xs text-muted">{STEP_KIND[x.kind].label}</span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span className="text-muted">{steps.length} {steps.length === 1 ? 'etapa' : 'etapas'}: {parts.join(', ')}</span>
+        {n.default < steps.length && (
+          <Button variant="ghost" onClick={() => setSteps(steps.map((x) => ({ ...x, store: { ...x.store, mode: 'default' } })))}>Todas no padrão</Button>
+        )}
+      </div>
+      <div className="divide-y divide-border rounded-xl border border-border">
+        {steps.map((x) => (
+          <div key={x.key} className="px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="text-muted"><Icon name={STEP_KIND[x.kind].icon} size={16} /></span>
+              <div className="min-w-[10rem] flex-1">
+                <b className="block truncate text-sm">{x.label.trim() || 'Etapa sem nome'}</b>
+                <span className="block truncate text-xs text-muted">
+                  {x.store.mode === 'default' ? `${STEP_KIND[x.kind].label} · ${def}` : x.store.mode === 'none' ? `${STEP_KIND[x.kind].label} · só no agente` : `${STEP_KIND[x.kind].label} · ${x.store.cloud_account_id ? copyLabel(x.store, clouds) : 'escolha o storage'}`}
+                </span>
+              </div>
+              <div role="radiogroup" aria-label={`Storage da etapa ${x.label}`} className="flex w-full rounded-lg border border-border p-0.5 sm:inline-flex sm:w-auto sm:shrink-0">
+                {modes.map(([k, l, t]) => (
+                  <button key={k} type="button" role="radio" aria-checked={x.store.mode === k} title={t} onClick={() => upd(x.key, { mode: k })}
+                    className={`flex-1 rounded-md px-3 py-1 text-sm transition sm:flex-none ${x.store.mode === k ? 'bg-primary font-medium text-primary-contrast' : 'text-muted hover:text-text'}`}>{l}</button>
+                ))}
+              </div>
+            </div>
+            {x.store.mode === 'own' && (
+              <div className="mt-3 rounded-lg bg-bg/50 p-3">
+                <StorageFields value={x.store} onChange={(p) => upd(x.key, p)} clouds={clouds} agentId={agentId} agentName={agentName} unit={unit} name={`etapa ${x.label}`} />
+              </div>
+            )}
           </div>
-          <div role="radiogroup" aria-label={`Storage da etapa ${x.label}`} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <Choice on={x.store.mode === 'default'} onClick={() => upd(x.key, { mode: 'default' })}>Padrão{defaultName ? ` (${defaultName})` : ': só a cópia local'}</Choice>
-            <Choice on={x.store.mode === 'own'} onClick={() => upd(x.key, { mode: 'own' })}>Outro storage</Choice>
-            <Choice on={x.store.mode === 'none'} onClick={() => upd(x.key, { mode: 'none' })}>Nenhum: só a cópia local</Choice>
-          </div>
-          {x.store.mode === 'own' && (
-            <StorageFields value={x.store} onChange={(p) => upd(x.key, p)} clouds={clouds} agentId={agentId} agentName={agentName} unit={unit} name={`etapa ${x.label}`} />
-          )}
-        </div>
-      ))}
+        ))}
+      </div>
+      <p className="text-xs text-muted">"Nenhum" deixa o backup da etapa só no agente: no passo <b>Cópia local</b>, mantenha pelo menos 1 cópia.</p>
     </div>
   )
 }

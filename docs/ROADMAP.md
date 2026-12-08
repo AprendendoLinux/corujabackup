@@ -42,6 +42,7 @@
 - [x] **DEFINER no teste de restauração (0.0.56):** bancos MySQL/MariaDB com views, triggers e rotinas de outros usuários passam no teste de restauração (as contas são criadas só no servidor descartável).
 - [x] **Restaurar com outro nome e visual novo dos avisos (0.0.57):** bancos MySQL/MariaDB com views de outros usuários restaurados como banco novo; na cópia, os objetos passam a ser de quem restaura. E-mails e PDFs com visual novo (fonte Inter embutida no PDF).
 - [x] **Storage por etapa (0.0.58):** num job com várias etapas, cada etapa no storage padrão, em outro ou só no agente, e cada cópia em outro storage escolhe as etapas que leva.
+- [x] **Rematrícula automática (0.0.59):** com um token novo, o agente troca a matrícula antiga sozinho (Server reinstalado, agente excluído e cadastrado de novo), sem apagar o `agent.json`.
 - [ ] **Fase 12 – Piloto:** instalação em ambiente real, só com autorização e em paralelo ao backup existente; validação com contas reais de nuvem e Telegram. Telegram e AD FS (login, grupos, nome e e-mail pelo token) já validados em produção.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

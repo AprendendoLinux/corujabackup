@@ -73,21 +73,31 @@ func FingerprintDER(der []byte) string {
 }
 
 // PinnedConfig devolve a configuração TLS do cliente: ignora a cadeia/nome (autoassinado) e exige que a
-// impressão digital do certificado comece com fp. Sem ela, nenhuma conexão é aceita.
-func PinnedConfig(fp string) *tls.Config {
+// impressão digital do certificado comece com uma das fps. Sem ela, nenhuma conexão é aceita.
+func PinnedConfig(fps ...string) *tls.Config {
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS13,
 		InsecureSkipVerify: true, //nolint:gosec // a verificação é feita por pinning em VerifyPeerCertificate
 		NextProtos:         []string{"h2"},
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			if fp == "" || len(raw) == 0 {
-				return errors.New("sem impressão digital para conferir")
+			if len(raw) == 0 {
+				return errors.New("sem certificado do Server")
 			}
 			got := FingerprintDER(raw[0])
-			if len(fp) > len(got) || got[:len(fp)] != fp {
-				return errors.New("o certificado do Server não confere com a impressão digital do token")
+			for _, fp := range fps {
+				if MatchFingerprint(got, fp) {
+					return nil
+				}
 			}
-			return nil
+			if len(fps) == 0 {
+				return errors.New("sem impressão digital para conferir")
+			}
+			return errors.New("o certificado do Server não confere com a impressão digital do token")
 		},
 	}
+}
+
+// MatchFingerprint diz se a impressão digital completa got começa com fp (a do token tem só os primeiros caracteres).
+func MatchFingerprint(got, fp string) bool {
+	return fp != "" && len(fp) <= len(got) && got[:len(fp)] == fp
 }

@@ -33,7 +33,7 @@ func main() {
 		}
 	}
 	listen := flag.String("listen", envOr("CORUJA_LISTEN", ":23847"), "porta onde o agente espera a conexão do Server")
-	token := flag.String("token", os.Getenv("CORUJA_TOKEN"), "token de matrícula (gerado na interface web; uso único)")
+	token := flag.String("token", os.Getenv("CORUJA_TOKEN"), "token de matrícula (gerado na interface web; uso único; um token novo matricula o agente de novo)")
 	tokenFile := flag.String("token-file", os.Getenv("CORUJA_TOKEN_FILE"), "arquivo de onde ler o token de matrícula (agente local do Server: ele grava o token ali)")
 	dataDir := flag.String("data", envOr("CORUJA_DATA_DIR", "/var/lib/coruja-agent"), "pasta onde o agente guarda a própria credencial e a fila local")
 	hostRoot := flag.String("host-root", envOr("CORUJA_HOST_ROOT", "/"), "raiz da máquina vista pelo agente (use /host se montar a máquina nesse caminho)")

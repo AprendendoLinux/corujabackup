@@ -149,19 +149,16 @@ export function CopiesEditor({ copies, setCopies, clouds, agentId, agentName, pr
   }
   const unit = chains ? 'semanas' : 'cópias'
   const group = !!steps && steps.length > 0
+  const addBtn = (label: string) => <Button type="button" variant="ghost" onClick={add} disabled={ready.length === 0}>{label}</Button>
   return (
-    <div className="rounded-xl border border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span className="block text-sm font-medium">Cópias em outros storages</span>
-          <span className="block text-xs text-muted">{group
-            ? 'Depois do storage de cada etapa, o arquivo dela vai também para cada cópia que a inclui, conferido lá e com a retenção da cópia (regra 3-2-1).'
-            : 'Depois do storage principal, o mesmo arquivo vai também para cada cópia, conferido lá e com a retenção dela (regra 3-2-1).'}</span>
+    <div className="space-y-3">
+      {blocked && <p className="rounded-lg bg-bg px-3 py-2 text-sm text-muted">{blocked}</p>}
+      {!blocked && copies.length === 0 && (
+        <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-4 py-8 text-center">
+          <span className="text-sm text-muted">Nenhuma cópia: o backup vai só para o {group ? 'storage de cada etapa' : 'storage principal'}.</span>
+          {ready.length > 0 ? addBtn('+ Adicionar cópia') : <span className="text-xs text-muted">Nenhum storage conectado para a cópia.</span>}
         </div>
-        {!blocked && copies.length < MAX_COPIES && <Button type="button" variant="ghost" onClick={add} disabled={ready.length === 0}>+ Adicionar cópia</Button>}
-      </div>
-      {blocked && <p className="mt-2 rounded-lg bg-bg px-3 py-2 text-xs text-muted">{blocked}</p>}
-      {!blocked && copies.length === 0 && <p className="mt-2 text-xs text-muted">Nenhuma cópia: o backup vai só para o {group ? 'storage de cada etapa' : 'storage principal'}.</p>}
+      )}
       {!blocked && copies.map((c, i) => {
         const all = c.stepKeys.length === 0
         const toggle = (k: string) => {
@@ -171,7 +168,7 @@ export function CopiesEditor({ copies, setCopies, clouds, agentId, agentName, pr
           upd(c.key, { stepKeys: next.length === steps!.length ? [] : next })
         }
         return (
-          <div key={c.key} className="mt-3 space-y-3 rounded-lg border border-border bg-bg/50 p-3">
+          <div key={c.key} className="space-y-3 rounded-xl border border-border p-4">
             <div className="flex items-center justify-between">
               <b className="text-sm">Cópia {i + 1}</b>
               <IconButton icon="excluir" tone="danger" label={`Remover a cópia ${i + 1}`} onClick={() => setCopies((l) => l.filter((x) => x.key !== c.key))} />
@@ -194,6 +191,7 @@ export function CopiesEditor({ copies, setCopies, clouds, agentId, agentName, pr
           </div>
         )
       })}
+      {!blocked && copies.length > 0 && copies.length < MAX_COPIES && <div>{addBtn('+ Adicionar outra cópia')}</div>}
     </div>
   )
 }

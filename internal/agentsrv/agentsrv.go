@@ -336,6 +336,15 @@ func closeDialed(ctx context.Context) {
 	}
 }
 
+// closeDialedAfter fecha a conexão discada depois de d (o tempo de o gRPC entregar o status ao agente).
+func closeDialedAfter(ctx context.Context, d time.Duration) {
+	if p, ok := peer.FromContext(ctx); ok {
+		if da, ok := p.Addr.(*DialedAddr); ok && da.close != nil {
+			time.AfterFunc(d, da.close)
+		}
+	}
+}
+
 // markConnected avisa o discador que a conexão deste contexto virou uma sessão autenticada.
 func (s *Server) markConnected(ctx context.Context) {
 	if s.Dialer == nil {
@@ -436,9 +445,17 @@ func (s *Server) Connect(stream pb.AgentService_ConnectServer) error {
 	// numa conexão discada pelo Server, a sessão é a razão de ela existir: quando a sessão acaba (sem sinal, substituída,
 	// recusada), a conexão é fechada junto, e o discador volta a discar. Sem isso, depois de uma queda de rede, a conexão
 	// morta continuava "aberta" até o TCP desistir, e o agente ficava offline esse tempo todo.
-	defer closeDialed(ctx)
+	refused := false
+	defer func() {
+		if refused { // a recusa precisa chegar ao agente (é por ela que ele se matricula de novo): fecha depois do status
+			closeDialedAfter(ctx, 2*time.Second)
+			return
+		}
+		closeDialed(ctx)
+	}()
 	a, err := s.authenticate(ctx)
 	if err != nil {
+		refused = true
 		return err
 	}
 	ip := peerIP(ctx)

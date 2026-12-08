@@ -190,21 +190,32 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p>Prefere baixar o pacote? Os <code>.deb</code> e <code>.rpm</code> estão em cada <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">release</a>. Guia completo, com todas as opções: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p>
 
 <h2 id="rematricular">7. Matricular o agente de novo</h2>
-<p>Excluiu o agente no painel e cadastrou de novo, o Server foi reinstalado ou o agente veio de outro Server (de testes, por exemplo)? Na matrícula, o agente guarda no arquivo <code>agent.json</code> a credencial e a impressão digital do certificado do Server. <b>Enquanto esse arquivo existir, ele ignora o token novo</b> e só aceita o Server antigo. No log aparece:</p>
-<pre>conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)</pre>
-<p>Para matricular de novo, apague só o <code>agent.json</code> e suba o agente com o token novo, gerado em <b>Agentes</b>. Agente em Docker:</p>
+<p>Excluiu o agente no painel e cadastrou de novo, o Server foi reinstalado ou o agente veio de outro Server (de testes, por exemplo)? Desde a versão 0.0.59, <b>o agente se matricula de novo sozinho</b>: gere o agente em <b>Agentes › Novo agente</b> e entregue o token novo a ele.</p>
+<p>Agente em Docker: troque o <code>CORUJA_TOKEN</code> da stack pelo token novo e recrie o contêiner.</p>
+<pre>docker compose up -d</pre>
+<p>Agente sem Docker: troque o <code>TOKEN</code> no arquivo de configuração. O agente relê o arquivo a cada conexão, então nem precisa reiniciar.</p>
+<pre>sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf</pre>
+<p>Em poucos segundos o Server conecta e o agente aparece online. No log do agente:</p>
+<pre>matriculado de novo com o token novo: a matrícula anterior foi substituída</pre>
+<p>O agente é cuidadoso com isso:</p>
+<ul>
+<li><b>Server reinstalado</b> (certificado novo): o agente aceita o Server do token novo e se matricula na hora.</li>
+<li><b>Mesmo Server</b>: o agente usa a matrícula que tem e só recorre ao token novo quando o Server a recusa (agente excluído ou revogado). Um token antigo esquecido na stack nunca mexe num agente que está funcionando.</li>
+<li><b>Token já usado, vencido ou cancelado</b>: o agente avisa no log, não insiste e continua com a matrícula atual. Gere outro token.</li>
+</ul>
+<p>Depois de excluir o agente, a rematrícula precisa do Server e do agente na 0.0.59; com o Server reinstalado, basta o agente. A porta do agente precisa ser a mesma cadastrada no painel.</p>
+<p><b>Agente anterior à 0.0.59?</b> Ele ignora o token novo enquanto existir o arquivo <code>agent.json</code>, e no log aparece <code>conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)</code>. Atualize o agente (recomendado) ou apague só o <code>agent.json</code> e suba com o token novo:</p>
 <pre>docker stop corujabackup-agent
 sudo rm /srv/coruja-agente/agent.json
 # troque o CORUJA_TOKEN da stack pelo token novo
 docker compose up -d</pre>
-<p>Agente sem Docker:</p>
+<p>Sem Docker:</p>
 <pre>sudo systemctl stop coruja-agent
 sudo rm /var/lib/coruja-agent/agent.json
 sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
 sudo systemctl start coruja-agent</pre>
-<p>Em poucos segundos o Server conecta e o agente aparece online. Apague <b>só</b> o <code>agent.json</code>: o resto da pasta (fila local e catálogos) não atrapalha. O token é de uso único: se ele já foi usado numa tentativa que falhou, gere outro. Confira também se a porta do agente é a mesma cadastrada no painel.</p>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.58 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.59 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

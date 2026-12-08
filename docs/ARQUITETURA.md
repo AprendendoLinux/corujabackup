@@ -110,6 +110,17 @@
 - **Cópias por etapa (0.0.58):** `job_copies.steps` (JSON com os ids das etapas; vazio = todas, inclusive as futuras). A API recebe os **nomes** das etapas (`copyIn.steps`), porque etapas novas ainda não têm id; `buildCopies` valida cada cópia contra o storage das etapas que ela leva (`copyStepOK`: com storage, `.tar.gz`, sem gravação direta; `sameStorage` com a etapa), e `saveGroup` troca os nomes pelos ids depois de gravar as etapas. Marcar todas as etapas grava "todas". `Store.CopiesOf(etapa)` devolve só as cópias que valem para ela (`JobCopy.ForStep`), e é isso que vai no `JobSpec` de cada etapa: o agente não muda.
 - **Histórico, Painel e notificações:** contam só a execução do principal (as das etapas ficam dentro dela); só o principal notifica. A tela Restaurar lista as etapas (`Job - Etapa`) como jobs, com a mesma restauração de sempre.
 
+## Rematrícula automática (0.0.59)
+
+- **Credencial:** `agent.json` guarda, além da credencial e da impressão digital do Server, o `token_hash` do token usado na matrícula. Um token cujo hash é outro é um token **novo** (`plan`: `fresh`). Matrículas antigas não têm `token_hash`; para elas, qualquer token conta como novo, mas a regra abaixo impede que o token já gasto atrapalhe.
+- **TLS:** o agente aceita o certificado da matrícula e, com um token novo, também o do token (`tlsutil.PinnedConfig(fps...)`); depois do handshake, a impressão digital de quem conectou decide o caminho (`enrollNow`):
+  - certificado só do token (Server reinstalado, outro Server): `Enroll` na hora;
+  - certificado da matrícula: sessão com a credencial; se o Server a recusa (`Unauthenticated`, `PermissionDenied` ou a mensagem `Revoked`), o agente marca `rejected` e faz o `Enroll` na conexão seguinte.
+- **Token recusado** (`PermissionDenied`/`InvalidArgument` no `Enroll`): o hash vai para `refused` (em memória) e não é tentado de novo enquanto o token não mudar; um erro transitório (`ResourceExhausted`, rede) tenta de novo. Revogado e sem token novo, o agente recusa as conexões, como antes.
+- **Server:** quando `authenticate` recusa a credencial no `Connect`, a conexão discada é fechada só 2 s depois (`closeDialedAfter`), para o status chegar ao agente; antes ela fechava junto com o handler e o agente via só um `EOF`. No agente, um `Send` com `io.EOF` busca o motivo no `Recv`.
+- **Token relido:** o token vem do ambiente (`CORUJA_TOKEN`, fixo até recriar o contêiner), do `TOKEN` do `.conf` do pacote ou do arquivo do agente local do Server, e os dois últimos são relidos a cada conexão, também depois da matrícula.
+- Teste de ponta a ponta em `internal/agentsrv/rematricula_test.go` (Server que disca num agente real; seis cenários).
+
 ## Restauração por seleção (0.0.23)
 
 - **Catálogo por backup:** a cada backup de arquivos que termina bem, o agente grava o estado de cada item (tamanho, data, tipo) e o índice do `.tar.gz` da cadeia que guarda o conteúdo dele, em `<dados do agente>/catalogs/<job>/<arquivo>.json.gz` (permissão 600; os 120 mais recentes por job). Num incremental, um arquivo sem mudança aponta para o pacote anterior onde ele está.

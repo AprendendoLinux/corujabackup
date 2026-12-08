@@ -1,8 +1,9 @@
 # Changelog
 
-## [0.0.57] - Restaurar banco com outro nome, com views de outros usuários
+## [0.0.57] - Restaurar banco com outro nome e visual novo dos e-mails e PDFs
 - **Restaurar como banco novo funciona com views de outros usuários:** no MySQL e no MariaDB, restaurar um banco com outro nome (ex.: `clubenaval12` → `clubenaval12_rest`) falhava com `ERROR 1356 ... references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them` quando as views eram de um usuário com permissão só no banco original. Agora, na cópia com outro nome, as views, triggers, rotinas e eventos passam a pertencer ao usuário que faz a restauração (`DEFINER=CURRENT_USER`), e o log da restauração diz quantos objetos mudaram de dono.
 - **O original não muda:** sobrescrever o próprio banco (mesmo nome) restaura o dump exatamente como está, com os donos originais. As linhas de dados nunca são alteradas.
+- **Visual novo dos e-mails e PDFs:** topo claro com uma faixa fina da cor do tema, o logo e o nome; o estado (sucesso, avisos, falha) num bloco com símbolo e cor; indicadores em cartões suaves; log em painel escuro; botão para abrir o sistema; números com separador de milhar (159.019). O PDF passa a usar a fonte Inter embutida (acentos corretos e texto mais nítido, também nos gráficos), com cabeçalho claro, tabelas sem listras e o log num painel escuro página a página.
 
 ## [0.0.56] - Teste de restauração com views de outros usuários
 - **O teste de restauração não falha mais por causa do DEFINER:** bancos MySQL e MariaDB com views, triggers, rotinas ou eventos criados por outro usuário (`DEFINER=` no dump) davam `ERROR 1449 ... The user specified as a definer does not exist` no teste, porque o servidor descartável nasce só com o `root`. O backup em si estava íntegro, mas a execução terminava **com aviso**. Agora, antes de restaurar cada banco, o agente lê as contas usadas como `DEFINER` no dump e as cria **só no servidor descartável** (sem rede, apagado no fim), com uma senha aleatória. A restauração num servidor de verdade não cria contas.

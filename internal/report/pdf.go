@@ -81,7 +81,11 @@ type doc struct {
 
 func newDoc(b Brand, title, sub string) *doc {
 	p := fpdf.New("P", "mm", "A4", "")
-	d := &doc{p: p, b: b, tr: p.UnicodeTranslatorFromDescriptor(""), title: title, sub: sub}
+	d := &doc{p: p, b: b, tr: func(s string) string { return s }, title: title, sub: sub}
+	p.AddUTF8FontFromBytes("Inter", "", interRegular)
+	p.AddUTF8FontFromBytes("Inter", "B", interBold)
+	p.AddUTF8FontFromBytes("InterSB", "", interSemiBold)
+	p.AddUTF8FontFromBytes("Mono", "", monoTTF)
 	p.SetTitle(title, true)
 	p.SetAuthor(b.Name, true)
 	p.SetCreator(b.Name, true)
@@ -110,10 +114,25 @@ func newDoc(b Brand, title, sub string) *doc {
 func (d *doc) fill(c string) { r, g, b := rgb(c); d.p.SetFillColor(r, g, b) }
 func (d *doc) draw(c string) { r, g, b := rgb(c); d.p.SetDrawColor(r, g, b) }
 
+// text escolhe cor e fonte: "" (Inter), "B" (Inter SemiBold, o destaque padrão) ou "X" (Inter Bold, títulos).
 func (d *doc) text(color string, style string, size float64) {
 	r, g, b := rgb(color)
 	d.p.SetTextColor(r, g, b)
-	d.p.SetFont("Helvetica", style, size)
+	switch style {
+	case "B":
+		d.p.SetFont("InterSB", "", size)
+	case "X":
+		d.p.SetFont("Inter", "B", size)
+	default:
+		d.p.SetFont("Inter", "", size)
+	}
+}
+
+// mono é a fonte do log.
+func (d *doc) mono(color string, size float64) {
+	r, g, b := rgb(color)
+	d.p.SetTextColor(r, g, b)
+	d.p.SetFont("Mono", "", size)
 }
 
 // at escreve s em (x, y) numa caixa de largura w.
@@ -138,22 +157,28 @@ func (d *doc) fit(s string, w float64) string {
 func (d *doc) header() {
 	p := d.p
 	d.fill(d.b.Primary)
-	p.Rect(0, 0, 210, 20, "F")
-	d.fill(d.b.Accent)
-	p.Rect(0, 20, 210, 1, "F")
+	p.Rect(0, 0, 210, 1.8, "F")
+	x := left
 	if d.logo {
-		p.ImageOptions("logo", left, 4, 0, 12, false, fpdf.ImageOptions{}, 0, "")
-		if p.Error() != nil {
-			p.ClearError()
+		if info := p.GetImageInfo("logo"); info != nil && info.Height() > 0 {
+			w := 9 * info.Width() / info.Height()
+			p.ImageOptions("logo", left, 6.5, w, 9, false, fpdf.ImageOptions{}, 0, "")
+			if p.Error() != nil {
+				p.ClearError()
+			} else {
+				x += w + 3
+			}
 		}
-	} else {
-		d.text("#ffffff", "B", 14)
-		d.at(left, 6, 100, 8, d.b.Name, "L")
 	}
-	d.text("#ffffff", "B", 10.5)
-	d.at(95, 5, 100, 5, d.title, "R")
-	d.text(mix(d.b.Primary, "#ffffff", 0.75), "", 8)
-	d.at(95, 10.5, 100, 4, d.sub, "R")
+	d.text(d.b.Text, "X", 12)
+	d.at(x, 8, 90, 6, d.b.Name, "L")
+	d.text(d.b.Text, "B", 9.5)
+	d.at(95, 7, 100, 5, d.title, "R")
+	d.text(d.b.Muted, "", 7.5)
+	d.at(95, 12, 100, 4, d.sub, "R")
+	d.draw(d.b.Border)
+	p.SetLineWidth(0.25)
+	p.Line(left, 20.5, left+width, 20.5)
 	p.SetY(30)
 }
 
@@ -162,7 +187,7 @@ func (d *doc) footer() {
 	d.draw(d.b.Border)
 	p.SetLineWidth(0.2)
 	p.Line(left, 283, left+width, 283)
-	d.text(d.b.Muted, "", 7.5)
+	d.text(d.b.Muted, "", 7)
 	d.at(left, 284.5, 140, 4, fmt.Sprintf("%s - Versão %s%s", d.b.Name, d.b.Version, d.b.Credit()), "L")
 	d.at(left+140, 284.5, 40, 4, fmt.Sprintf("Página %d de {nb}", p.PageNo()), "R")
 }
@@ -181,21 +206,24 @@ func (d *doc) section(title, sub string, need float64) {
 	p.Ln(4)
 	y := p.GetY()
 	d.fill(d.b.Primary)
-	p.RoundedRect(left, y+0.6, 1.2, 5, 0.6, "1234", "F")
-	d.text(d.b.Text, "B", 11.5)
-	d.at(left+3.5, y, 120, 6.2, title, "L")
+	p.RoundedRect(left, y+1.6, 2.6, 2.6, 0.8, "1234", "F")
+	d.text(d.b.Text, "X", 11.5)
+	d.at(left+4.6, y, 120, 6.2, title, "L")
 	if sub != "" {
-		d.text(d.b.Muted, "", 7.5)
+		d.text(d.b.Muted, "", 7.3)
 		d.at(left+60, y+0.6, width-60, 5.4, sub, "R")
 	}
-	p.SetY(y + 9)
+	d.draw(d.b.Border)
+	p.SetLineWidth(0.2)
+	p.Line(left, y+7.6, left+width, y+7.6)
+	p.SetY(y + 10.5)
 }
 
 func (d *doc) card(x, y, w, h float64) {
 	d.draw(d.b.Border)
-	d.p.SetLineWidth(0.25)
+	d.p.SetLineWidth(0.22)
 	d.fill("#ffffff")
-	d.p.RoundedRect(x, y, w, h, 2.5, "1234", "FD")
+	d.p.RoundedRect(x, y, w, h, 3, "1234", "FD")
 }
 
 // pill é o selo de estado (texto dentro do preenchimento, no branco ou quase preto conforme o fundo).
@@ -247,9 +275,9 @@ func (d *doc) table(cols []col, rows [][]string) {
 	}
 	head := func() {
 		y := p.GetY()
-		d.fill(mix(d.b.Primary, "#ffffff", 0.92))
-		p.RoundedRect(left, y, total, 6.5, 1.5, "1234", "F")
-		d.text(mix(d.b.Primary, d.b.Text, 0.35), "B", 7.5)
+		d.fill(mix(d.b.Bg, "#ffffff", 0.35))
+		p.RoundedRect(left, y, total, 6.5, 1.8, "1234", "F")
+		d.text(d.b.Muted, "B", 7)
 		x := left
 		for _, c := range cols {
 			d.at(x+1.5, y, c.w-3, 6.5, c.head, c.align)
@@ -291,10 +319,6 @@ func (d *doc) table(cols []col, rows [][]string) {
 			head()
 		}
 		y0 := p.GetY()
-		if n%2 == 1 {
-			d.fill(mix(d.b.Bg, "#ffffff", 0.45))
-			p.Rect(left, y0, total, h, "F")
-		}
 		x := left
 		for i, c := range cols {
 			cell := row[i]
@@ -318,9 +342,11 @@ func (d *doc) table(cols []col, rows [][]string) {
 			}
 			x += c.w
 		}
-		d.draw(mix(d.b.Border, "#ffffff", 0.3))
-		p.SetLineWidth(0.15)
-		p.Line(left, y0+h, left+total, y0+h)
+		if n < len(rows)-1 {
+			d.draw(mix(d.b.Border, "#ffffff", 0.3))
+			p.SetLineWidth(0.15)
+			p.Line(left+1.5, y0+h, left+total-1.5, y0+h)
+		}
 		p.SetY(y0 + h)
 	}
 }
@@ -359,10 +385,8 @@ func (d *doc) statusCard(dl Daily) {
 	y := p.GetY()
 	d.fill(mix(color, "#ffffff", 0.88))
 	p.RoundedRect(left, y, width, 20, 3, "1234", "F")
-	d.fill(color)
-	p.RoundedRect(left, y, 2.2, 20, 1.1, "14", "F")
 	d.icon(left+13, y+10, 5.2, kind, color)
-	d.text(d.b.Text, "B", 14)
+	d.text(d.b.Text, "X", 14)
 	d.at(left+22, y+3.5, 150, 7, dl.OverallLabel(), "L")
 	c := dl.Counts
 	fin := c.OK + c.Warning + c.Failed + c.Missed
@@ -413,7 +437,7 @@ func (d *doc) kpis(items []kpi) {
 			p.Circle(vx+1.3, y+11.6, 1.3, "F")
 			vx += 4
 		}
-		d.text(d.b.Text, "B", 16)
+		d.text(d.b.Text, "X", 16)
 		d.at(vx, y+8, w-8, 7.5, k.value, "L")
 		d.text(d.b.Muted, "", 6.8)
 		d.at(x+4, y+15.5, w-8, 3.5, d.fit(k.sub, w-8), "L")
@@ -442,8 +466,6 @@ func (d *doc) attention(items []string, kind string) {
 	y := p.GetY()
 	d.fill(mix(color, "#ffffff", 0.9))
 	p.RoundedRect(left, y, width, h, 2.5, "1234", "F")
-	d.fill(color)
-	p.RoundedRect(left, y, 1.6, h, 0.8, "14", "F")
 	d.text(d.b.Text, "B", 9.5)
 	d.at(left+6, y+2.5, 100, 5, "Precisa de atenção", "L")
 	cy := y + 9
@@ -705,7 +727,7 @@ func (dl Daily) PDF() ([]byte, error) {
 	p.AddPage()
 	tag := dl.PeriodTag()
 
-	d.text(b.Text, "B", 19)
+	d.text(b.Text, "X", 20)
 	d.at(left, p.GetY(), width, 9, dl.Title(), "L")
 	p.Ln(9)
 	d.text(b.Muted, "", 9)

@@ -14,8 +14,6 @@ import (
 
 	"golang.org/x/image/draw"
 	xfont "golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
@@ -28,9 +26,9 @@ func hexColor(h string) color.RGBA {
 }
 
 func face(bold bool, size float64) xfont.Face {
-	data := goregular.TTF
+	data := interRegular
 	if bold {
-		data = gobold.TTF
+		data = interSemiBold
 	}
 	f, err := opentype.Parse(data)
 	if err != nil {

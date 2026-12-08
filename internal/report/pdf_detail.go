@@ -18,7 +18,7 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 		{"Fim", fmtTime(r.FinishedAt, loc)}, {"Duração", FmtDuration(r.Duration())}, {"Tamanho", FmtBytes(r.BytesOut)},
 	}
 	if r.Files > 0 {
-		fields = append(fields, [2]string{"Itens", fmt.Sprint(r.Files)})
+		fields = append(fields, [2]string{"Itens", fmtInt(r.Files)})
 	}
 	switch r.CloudStatus {
 	case "ok":
@@ -42,7 +42,7 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 		if len(tail) > logLines {
 			tail = tail[len(tail)-logLines:]
 		}
-		p.SetFont("Courier", "", 6.6)
+		d.mono(b.Text, 6.6)
 		for _, l := range tail {
 			logs = append(logs, d.wrap(d.tr(l), width-10)...)
 		}
@@ -60,7 +60,7 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 	d.room(h + 4)
 	y := p.GetY() + 2
 	d.card(left, y, width, h)
-	d.text(b.Text, "B", 9.5)
+	d.text(b.Text, "X", 10)
 	d.at(left+4, y+3, width-40, 5, d.fit(r.Job, width-44), "L")
 	d.pill(left+width-30, y+3.2, 26, r.Status)
 	cy := y + 10
@@ -77,9 +77,7 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 	if len(errLines) > 0 {
 		bh := float64(len(errLines))*3.8 + 3.5
 		d.fill(mix(chartStatusColor(r.Status), "#ffffff", 0.88))
-		p.RoundedRect(left+4, cy, width-8, bh, 1.5, "1234", "F")
-		d.fill(chartStatusColor(r.Status))
-		p.Rect(left+4, cy, 1.1, bh, "F")
+		p.RoundedRect(left+4, cy, width-8, bh, 2, "1234", "F")
 		d.text(b.Text, "", 8)
 		for i, l := range errLines {
 			p.SetXY(left+7, cy+1.7+float64(i)*3.8)
@@ -95,10 +93,9 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 		if cy+bh > y+h {
 			bh = y + h - cy - 2
 		}
-		d.fill(mix(d.b.Bg, "#ffffff", 0.4))
-		p.RoundedRect(left+4, cy, width-8, bh, 1.2, "1234", "F")
-		d.text(d.b.Text, "", 6.6)
-		p.SetFont("Courier", "", 6.6)
+		d.fill(logBg)
+		p.RoundedRect(left+4, cy, width-8, bh, 1.8, "1234", "F")
+		d.mono(logInk, 6.6)
 		for i, l := range logs {
 			ly := cy + 1.2 + float64(i)*2.9
 			if ly+2.9 > cy+bh {
@@ -133,9 +130,9 @@ func (e RunEvent) PDF() ([]byte, error) {
 	d := newDoc(b, "Relatório da execução", "gerado em "+time.Now().In(loc).Format("02/01/2006 às 15:04"))
 	p := d.p
 	p.AddPage()
-	d.text(b.Text, "B", 17)
+	d.text(b.Text, "X", 19)
 	d.at(left, p.GetY(), width, 8, d.fit(r.Job, width), "L")
-	p.Ln(8)
+	p.Ln(9.5)
 	d.text(b.Muted, "", 9)
 	d.at(left, p.GetY(), width, 5, "Backup "+strings.ToLower(StatusLabel(r.Status))+" no agente "+r.Agent, "L")
 	p.Ln(7)
@@ -148,21 +145,41 @@ func (e RunEvent) PDF() ([]byte, error) {
 			lines = lines[len(lines)-400:]
 		}
 		d.section("Log da execução", fmt.Sprintf("%d linha(s)", len(lines)), 20)
-		p.SetFont("Courier", "", 6.8)
-		d.text(d.b.Text, "", 6.8)
-		p.SetFont("Courier", "", 6.8)
+		d.mono(logInk, 6.8)
+		var wl []string
 		for _, l := range lines {
-			for _, w := range d.wrap(d.tr(l), width) {
-				if p.GetY()+3.1 > bottom {
-					p.AddPage()
-					p.SetFont("Courier", "", 6.8)
-					d.text(d.b.Text, "", 6.8)
-					p.SetFont("Courier", "", 6.8)
-				}
-				p.SetX(left)
-				p.CellFormat(width, 3.1, w, "", 1, "L", false, 0, "")
+			wl = append(wl, d.wrap(l, width-8)...)
+		}
+		// cada página leva um painel com as linhas que cabem nela
+		for len(wl) > 0 {
+			y := p.GetY()
+			n := int((bottom - y - 4) / 3.2)
+			if n < 3 {
+				p.AddPage()
+				continue
+			}
+			if n > len(wl) {
+				n = len(wl)
+			}
+			d.fill(logBg)
+			p.RoundedRect(left, y, width, float64(n)*3.2+4, 2, "1234", "F")
+			d.mono(logInk, 6.8)
+			for i, w := range wl[:n] {
+				p.SetXY(left+4, y+2+float64(i)*3.2)
+				p.CellFormat(width-8, 3.2, w, "", 0, "L", false, 0, "")
+			}
+			wl = wl[n:]
+			p.SetY(y + float64(n)*3.2 + 6)
+			if len(wl) > 0 {
+				p.AddPage()
 			}
 		}
 	}
 	return d.bytes()
 }
+
+// cores do painel do log (como um terminal, igual ao do e-mail)
+const (
+	logBg  = "#16171b"
+	logInk = "#e4e4e7"
+)

@@ -50,3 +50,5 @@
 
 
 **No SFTP, como escolho a pasta dos backups e sei que o usuário pode gravar nela?** Cada acesso tem a sua pasta. No cadastro do storage (primeiro acesso) ou em **+ Novo acesso**, depois do teste de login aparece **Pasta deste acesso**: navegue (ou digite o caminho) e clique em **Testar gravação nesta pasta**. O agente grava, relê e apaga um arquivo pequeno com o usuário do acesso; sem permissão, o erro aparece na hora e o acesso não é salvo. Para mudar depois, use o lápis do acesso › **Trocar a pasta**. Os jobs gravam dentro da pasta do acesso que usam (0.0.55).
+
+**Restaurei um banco MySQL/MariaDB com outro nome: por que as views agora são de outro usuário?** Numa cópia com outro nome (ex.: `vendas` → `vendas_rest`), as views, triggers, rotinas e eventos passam a pertencer ao usuário que fez a restauração (o configurado no job). O dono original costuma ter permissão só no banco original, e o MySQL recusaria as views no banco novo (`ERROR 1356`). Ao sobrescrever o próprio banco, os donos originais são mantidos (0.0.57).

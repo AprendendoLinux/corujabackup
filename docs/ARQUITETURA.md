@@ -208,3 +208,7 @@
 
 - O servidor descartável do teste nasce só com o `root`. Antes de restaurar cada dump de MySQL/MariaDB, `dbdump.definers` lê em fluxo (blocos de 1 MiB, com sobreposição) as contas `DEFINER=` do arquivo e `createDefiners` as cria nele com senha aleatória e todos os privilégios. Sem isso, uma view `SQL SECURITY DEFINER` que lê outra view falha com o erro 1449.
 - Só vale para o servidor descartável: `RestoreInto` (restauração num servidor de verdade) não cria contas.
+
+## Restaurar com outro nome, com views de outros usuários (0.0.57)
+
+- `RestoreInto` com outro nome passa o dump por `renameMySQLDump`, que, além de trocar o nome nas linhas `CREATE DATABASE`/`USE`, troca o primeiro `DEFINER=` das linhas de definição (começando por `/*!` ou `CREATE `: views, triggers, rotinas e eventos) por `DEFINER=CURRENT_USER`. Linhas de dados (`INSERT`) nunca são tocadas. Com o mesmo nome, nada muda.

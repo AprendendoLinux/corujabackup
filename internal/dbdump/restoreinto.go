@@ -40,6 +40,7 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 	}
 	defer in.Close()
 	var cmd Cmd
+	owned := 0 // MySQL/MariaDB: objetos que passaram a ser de quem restaura
 	switch cfg.Engine {
 	case EngineMySQL, EngineMariaDB:
 		me := mysqlEngine{}
@@ -49,9 +50,10 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 				return 0, fmt.Errorf("não foi possível apagar o banco %s: %w", target, err)
 			}
 		}
-		// o dump cria o banco e entra nele (CREATE DATABASE / USE): só essas linhas trocam o nome, mantendo o charset
+		// o dump cria o banco e entra nele (CREATE DATABASE / USE): só essas linhas trocam o nome, mantendo o charset. Numa
+		// cópia com outro nome, os objetos com dono (views, triggers, rotinas, eventos) passam a ser de quem restaura
 		pr, pw := io.Pipe()
-		go func() { pw.CloseWithError(renameMySQLDump(in, pw, f.DB, target)) }()
+		go func() { pw.CloseWithError(renameMySQLDump(in, pw, f.DB, target, &owned)) }()
 		cmd = Cmd{Args: wrap("mariadb|mysql", append(me.conn(cfg), "--default-character-set=utf8mb4")...), Env: me.env(cfg), Stdin: pr}
 	case EnginePostgres:
 		pe := pgEngine{}
@@ -91,6 +93,9 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 	if code != 0 {
 		return 0, fmt.Errorf("a restauração falhou (código %d): %s", code, clip(se))
 	}
+	if owned > 0 {
+		h.log("info", "%d view(s), trigger(s), rotina(s) ou evento(s) passaram a pertencer ao usuário da restauração (DEFINER): numa cópia com outro nome, o dono original pode não ter permissão no banco novo", owned)
+	}
 	n, err := e.count(ctx, r, cfg, target)
 	if err != nil {
 		h.log("warn", "restaurado, mas não foi possível contar as tabelas de %s: %v", target, err)
@@ -101,7 +106,12 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 
 // renameMySQLDump copia o dump trocando o nome do banco só nas linhas CREATE DATABASE e USE (as do --databases). As
 // linhas de dados podem ser enormes: a leitura não tem limite de tamanho de linha.
-func renameMySQLDump(in io.Reader, out io.Writer, from, to string) error {
+//
+// Com outro nome (cópia ao lado do original), o DEFINER das views, triggers, rotinas e eventos vira CURRENT_USER (quem
+// restaura): o dono original costuma ter permissão só no banco original, e o MySQL recusaria as views no banco novo
+// (erro 1356). Só as linhas de definição (começando por "/*!" ou "CREATE ") são tocadas, nunca as de dados; owned conta
+// as trocas. Com o mesmo nome, o dump é restaurado como está.
+func renameMySQLDump(in io.Reader, out io.Writer, from, to string, owned *int) error {
 	br := bufio.NewReaderSize(in, 1<<20)
 	bw := bufio.NewWriterSize(out, 1<<20)
 	oldQ, newQ := "`"+from+"`", "`"+to+"`"
@@ -109,6 +119,13 @@ func renameMySQLDump(in io.Reader, out io.Writer, from, to string) error {
 		line, err := br.ReadString('\n')
 		if from != to && (strings.HasPrefix(line, "CREATE DATABASE ") || strings.HasPrefix(line, "USE `")) {
 			line = strings.Replace(line, oldQ, newQ, 1)
+		} else if from != to && (strings.HasPrefix(line, "/*!") || strings.HasPrefix(line, "CREATE ")) {
+			if loc := definerRE.FindStringIndex(line); loc != nil {
+				line = line[:loc[0]] + "DEFINER=CURRENT_USER" + line[loc[1]:]
+				if owned != nil {
+					*owned++
+				}
+			}
 		}
 		if _, werr := bw.WriteString(line); werr != nil {
 			return werr

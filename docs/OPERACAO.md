@@ -34,7 +34,8 @@ docker compose -f docker-compose.server.yml pull && docker compose -f docker-com
 ```
 - Faça o backup do banco antes. As migrações são automáticas e **só avançam**: o Server recusa iniciar com um banco migrado por versão **mais nova** (para voltar, restaure o dump).
 - Atualize o Server **antes** dos agentes. Agentes antigos continuam funcionando com Server mais novo dentro da mesma série `0.0.x`; confira o [CHANGELOG](../CHANGELOG.md).
-- Agentes em Docker: troque a tag da imagem na stack (`corujabackup-agent:X.Y.Z`) e recrie o contêiner; a matrícula continua no volume de dados.
+- As imagens oferecidas no cadastro e nos modelos de `deploy/` usam a tag `:latest`, que sempre aponta para a versão mais nova: para atualizar, basta baixar a imagem de novo e recriar o contêiner, sem editar a stack. Prefere controlar a versão? Use a tag da versão (`corujabackup-agent:0.0.59`, por exemplo), também publicada a cada release.
+- Agentes em Docker: `docker compose pull && docker compose up -d` na pasta da stack, ou, no Portainer, **Update the stack** com **Re-pull image** ligado. Numa stack antiga com a versão na tag, troque-a por `:latest` uma vez. A matrícula continua na pasta de dados.
 - **Agente 0.0.49:** o retrato do incremental e os catálogos passam a ser gravados num formato binário compacto. Os gravados antes continuam valendo: a atualização **não** força um backup full e os backups antigos continuam navegáveis. Já **voltar** o agente para uma versão anterior faz o próximo backup de cada job incremental ser full (o agente antigo não lê o formato novo); os backups em pasta não são afetados. Agentes do pacote `.deb`/`.rpm`: `sudo apt update && sudo apt install --only-upgrade coruja-agent` ou `sudo yum clean expire-cache && sudo yum update -y coruja-agent` (o `clean expire-cache` faz o `yum` buscar a lista de pacotes de novo; sem ele, a versão nova pode demorar horas para aparecer).
 
 ## Recuperação de acesso (perdi a senha ou o autenticador)

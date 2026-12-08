@@ -179,7 +179,10 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p>Acompanhe com <code>sudo journalctl -u coruja-agent -f</code>. Sem Docker na máquina, bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados (<code>mysqldump</code>, <code>pg_dump</code>, <code>mongodump</code>).</p>
 
 <h2 id="atualizar">6. Atualizar e remover</h2>
-<p>Atualizar (o agente continua matriculado), no Debian e no Ubuntu:</p>
+<p>Atualizar (o agente continua matriculado). Agente em Docker: a imagem usa a tag <code>:latest</code>, então basta baixar a imagem de novo e recriar o contêiner, na pasta da stack:</p>
+<pre>docker compose pull &amp;&amp; docker compose up -d</pre>
+<p>No Portainer, use <b>Update the stack</b> com <b>Re-pull image</b> ligado. Stack antiga com a versão na tag (<code>corujabackup-agent:0.0.57</code>, por exemplo)? Troque-a por <code>:latest</code> uma vez.</p>
+<p>No Debian e no Ubuntu:</p>
 <pre>sudo apt-get update &amp;&amp; sudo apt-get install --only-upgrade -y coruja-agent</pre>
 <p>No Oracle Linux, AlmaLinux, Rocky e CentOS:</p>
 <pre>sudo yum clean expire-cache &amp;&amp; sudo yum update -y coruja-agent</pre>

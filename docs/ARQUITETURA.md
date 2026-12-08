@@ -203,3 +203,8 @@
 - Na 0.0.54 a pasta ficava no equipamento (`BasePath`). Ao iniciar, `cloudmgr.MoveSFTPFolders` passa essa pasta para os acessos sem pasta e a tira do equipamento; enquanto isso, `Join` usa a do equipamento quando o acesso não tem a sua.
 - Trocar só a pasta de um acesso manda o acesso com a senha vazia (mantém a atual), como na troca de usuário. A navegação manda o acesso com `folder` vazio, para o caminho navegado não ficar dentro da pasta atual.
 - O **Testar** de um acesso SFTP salvo grava na pasta dele, em vez de só fazer o login.
+
+## DEFINER no teste de restauração (0.0.56)
+
+- O servidor descartável do teste nasce só com o `root`. Antes de restaurar cada dump de MySQL/MariaDB, `dbdump.definers` lê em fluxo (blocos de 1 MiB, com sobreposição) as contas `DEFINER=` do arquivo e `createDefiners` as cria nele com senha aleatória e todos os privilégios. Sem isso, uma view `SQL SECURITY DEFINER` que lê outra view falha com o erro 1449.
+- Só vale para o servidor descartável: `RestoreInto` (restauração num servidor de verdade) não cria contas.

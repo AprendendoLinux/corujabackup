@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.56] - Teste de restauração com views de outros usuários
+- **O teste de restauração não falha mais por causa do DEFINER:** bancos MySQL e MariaDB com views, triggers, rotinas ou eventos criados por outro usuário (`DEFINER=` no dump) davam `ERROR 1449 ... The user specified as a definer does not exist` no teste, porque o servidor descartável nasce só com o `root`. O backup em si estava íntegro, mas a execução terminava **com aviso**. Agora, antes de restaurar cada banco, o agente lê as contas usadas como `DEFINER` no dump e as cria **só no servidor descartável** (sem rede, apagado no fim), com uma senha aleatória. A restauração num servidor de verdade não cria contas.
+- O log do teste mostra quantas contas foram criadas para cada banco.
+
 ## [0.0.55] - Uma pasta para cada acesso do SFTP
 - **A pasta é de cada acesso, não do storage:** no mesmo servidor SFTP, cada acesso (usuário) tem a sua pasta, escolhida navegando pelo servidor e aprovada no teste de gravação com o usuário dele. Ex.: o acesso `snake` grava em `/mnt/dados/snake` e o acesso `teste` em `/mnt/dados/teste`. A lista de storages mostra a pasta ao lado de cada acesso (`root (chave) › /mnt/dados/snake`).
 - **+ Novo acesso no SFTP:** depois de **Testar acesso** (o login), aparece **Pasta deste acesso**. O acesso só é salvo depois de **Testar gravação nesta pasta** aprovado.

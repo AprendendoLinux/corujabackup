@@ -45,6 +45,42 @@ docker exec -it corujabackup-server coruja-server admin create-admin -user novo.
 ```
 A nova senha é lida do terminal (ou de `CORUJA_NEW_PASSWORD`). Todas as sessões do usuário são encerradas e a ação vai para a auditoria.
 
+## Jobs com várias etapas
+Um job com várias etapas junta, numa só agenda, o que normalmente seriam vários jobs: pastas e arquivos, bancos de dados (em contêiner ou na rede) e roteadores MikroTik. Crie em **Jobs › Novo job** e escolha **Várias etapas** no tipo.
+
+- **Ordem:** as etapas rodam em sequência, na ordem da lista (use as setas para reordenar). Uma etapa que falha não impede as seguintes; o job termina com o pior estado entre elas.
+- **O que é de cada etapa:** a origem (pastas, banco ou roteador), o arquivo de backup (`<job>-<etapa>-…`), a cadeia de incrementais, o catálogo, o histórico e a restauração. Na página **Restaurar**, cada etapa aparece como `Job - Etapa`.
+- **O que é do job:** nome, agente, agenda, tipo de backup (full/incremental, para as etapas de arquivos), formato, a pasta do backup local e quantas cópias ficam no agente, e os avisos. "Executar agora" roda todas as etapas.
+
+### Onde cada etapa grava (0.0.58)
+No passo **Storage** do editor:
+
+1. **Storage padrão das etapas** (o do topo): vale para toda etapa que não tem storage próprio. Pode ser "Nenhum", se cada etapa tiver o seu.
+2. **Storage de cada etapa**: para cada etapa, escolha
+   - **Padrão**: grava no storage do topo, na mesma pasta e com a mesma retenção;
+   - **Outro storage**: abre os campos do storage da etapa (storage, acesso, compartilhamento ou bucket, pasta e retenção). A pasta automática é a mesma do job (`Coruja Backup/<agente>/<job>`): os arquivos de cada etapa têm nomes próprios e não se misturam;
+   - **Nenhum: só a cópia local**: o backup da etapa fica só no agente. Nesse caso, no passo **Cópia local**, mantenha pelo menos 1 cópia (com 0, o backup seria apagado logo depois de gerado, e o editor não deixa salvar).
+3. **Cópias em outros storages**: cada cópia tem **Etapas copiadas**. **Todas** vale para todas as etapas que podem ter cópia, inclusive as que forem criadas depois; desmarque **Todas** para escolher etapas específicas.
+
+Tudo no mesmo lugar? Deixe todas as etapas no **Padrão**: é exatamente o comportamento de antes da 0.0.58, e os jobs existentes continuam assim.
+
+**Exemplo:** um job "Servidor web" com as etapas Arquivos (o site), Banco (MySQL) e Configurações (`/etc`):
+
+| Etapa | Storage | Cópia no Dropbox |
+| :--- | :--- | :--- |
+| Arquivos | Padrão (NAS da matriz), 4 semanas | sim |
+| Banco | Outro: Google Drive, `Backups/Bancos`, 30 dias | sim |
+| Configurações | Nenhum: só no agente (as 7 últimas) | não (não tem storage) |
+
+**Regras que o editor e o Server conferem:**
+- uma etapa só pode ter cópia se tiver storage, no formato `.tar.gz` e sem a gravação direta (a cópia sai do arquivo gerado no agente, depois do envio ao storage da etapa);
+- uma cópia não pode gravar no mesmo lugar (storage, local e pasta) que o storage de uma etapa que ela copia, nem no mesmo lugar de outra cópia;
+- trocar o storage padrão leva junto só as etapas no padrão; as com storage próprio ficam como estão;
+- remover uma etapa remove também as cópias que eram só dela (as de **Todas** continuam);
+- o formato em pasta não vale nas nuvens: uma etapa de arquivos em pasta com storage próprio precisa de um storage de rede ou de uma pasta local.
+
+Os agentes não precisam de atualização para isso: cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias.
+
 ## Remetentes (e-mail e Telegram)
 
 Em **Notificações › Remetentes** ficam, para o sistema inteiro, **um** servidor de e-mail (SMTP) e **um** bot do Telegram:
@@ -89,6 +125,9 @@ Cada job pode **seguir a estratégia**, ter **eventos e destinatários próprios
 | Agente "offline" com **tempo esgotado** | firewall bloqueando a porta do agente, IP errado ou máquina desligada | libere a porta do agente para o IP do Server; confira o endereço em **Agentes** (ícone de endereço) |
 | Agente "offline" com **conexão recusada** | o agente não está rodando ou a porta não foi publicada na stack | `docker ps`, `docker logs corujabackup-agent`; confira o `ports:` da stack |
 | "o agente aceitou a conexão, mas não concluiu a autenticação" | token errado ou já usado, ou o certificado do Server mudou (pasta `/data` recriada) | gere um novo agente na interface e use o token novo; se o agente já tinha sido matriculado, apague o `agent.json` dele antes ([Matricular o agente de novo](INSTALACAO.md#matricular-o-agente-de-novo)) |
+| "etapa X: sem storage, o backup fica só no agente; em Cópia local, mantenha pelo menos 1 cópia" | uma etapa sem storage (própria ou o padrão "Nenhum") num job com 0 cópias no agente | no passo **Cópia local**, mantenha pelo menos 1 cópia, ou dê um storage à etapa |
+| "cópia N: a etapa X não tem storage" / "é em pasta" / "grava direto no storage" | a cópia inclui uma etapa que não pode ter cópia | desmarque a etapa em **Etapas copiadas** ou mude o storage, o formato ou o modo de gravação dela |
+| "cópia N: é o mesmo lugar do storage da etapa X" | a cópia grava onde a etapa já grava | escolha outro storage ou outra pasta para a cópia |
 | "o certificado do Server não confere" ou "não é o Server deste agente (ou o certificado do Server mudou)" | a pasta `/data` do Server foi recriada, ou o agente foi matriculado em outro Server (de testes, por exemplo) | restaure `tls/` ou [matricule o agente de novo](INSTALACAO.md#matricular-o-agente-de-novo): apague só o `agent.json` e use um token novo |
 | **Todos** os agentes "offline" ao mesmo tempo, com as portas respondendo | queda de rede entre o Server e os agentes (link, VPN, firewall) que deixou as conexões mortas sem fechar | a partir da 0.0.50, o Server volta a discar sozinho em segundos; nas versões anteriores, reinicie o contêiner do Server |
 | Backup "Perdido" | agente parado/offline no horário | veja o log do agente; o agente recupera horários perdidos em até 6 h |

@@ -9,7 +9,7 @@ import { ScheduleEditor, describeSched } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
 import { EventPicker, ListPicker } from './Strategy'
-import { CopiesEditor, CopyState, copiesCheck, copiesInitial, copiesPayload, copyLabel } from './JobCopies'
+import { CLOUDY, CopiesEditor, CopyState, CopyStep, StorageFields, StoreLoc, accessOf, copiesCheck, copiesInitial, copiesPayload, copyLabel, liveCopies, locCheck } from './JobCopies'
 
 type JobNotify = { mode: 'default' | 'custom' | 'off'; events: string[]; channel_ids: number[] }
 
@@ -208,7 +208,15 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const [db, setDb] = useState<DbState>(() => dbInitial(job))
   const [mt, setMt] = useState(() => mtInitial(job?.mikrotik))
   const [steps, setSteps] = useState<StepState[]>(() => stepsInitial(stepJobs))
-  const [copies, setCopies] = useState<CopyState[]>(() => copiesInitial(job?.copies))
+  const [copies, setCopies] = useState<CopyState[]>(() => copiesInitial(job?.copies, steps))
+  // etapa removida: sai das cópias; a cópia que era só de etapas removidas sai junto (não vira "todas")
+  const stepKeysNow = steps.map((x) => x.key).join(',')
+  useEffect(() => {
+    setCopies((l) => {
+      const next = liveCopies(l, steps).map((c) => ({ ...c, stepKeys: c.stepKeys.filter((k) => steps.some((x) => x.key === k)) }))
+      return JSON.stringify(next) === JSON.stringify(l) ? l : next
+    })
+  }, [stepKeysNow]) // eslint-disable-line react-hooks/exhaustive-deps
   const isGroup = f.kind === 'group'
   const filesLike = f.kind === 'files' || isGroup // backup incremental e formato valem para os arquivos (no grupo, as etapas de arquivos)
   const [err, setErr] = useState('')
@@ -234,10 +242,23 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const chains = inc && !asDir // retenção por semana (full + incrementais); em pasta, cada execução é completa
   const noLinks = !!dest && ['smb', 'ftp'].includes(dest.type) // storages sem links físicos
   // cópias em outros storages: só no .tar.gz gerado no agente (o arquivo de lá é que vai para cada cópia)
-  const stepsDir = isGroup && steps.some((x) => x.kind === 'files' && asDir)
-  const copiesBlocked = !dest ? 'Escolha o storage principal acima para poder ter cópias.' : asDir || stepsDir ? 'O backup em pasta vai só para o storage principal: as cópias valem no formato .tar.gz.'
+  // job com várias etapas (0.0.58): cada etapa vai para o storage padrão (o de cima), para outro ou para nenhum, e as
+  // cópias escolhem as etapas; só as etapas com storage, em .tar.gz e sem gravação direta podem ter cópia
+  const stepDest = (x: StepState) => x.store.mode === 'own' ? clouds.find((c) => c.id === x.store.cloud_account_id) : x.store.mode === 'none' ? undefined : dest
+  const stepDirect = (x: StepState) => { const d = stepDest(x); return !!d && !CLOUDY.includes(d.type) && (f.cloud_direct || f.format === 'dir') }
+  const stepCopyBlock = (x: StepState) => {
+    const d = stepDest(x)
+    if (!d) return 'não tem storage (a cópia é feita depois do envio ao storage da etapa)'
+    if (x.kind === 'files' && f.format === 'dir' && !CLOUDY.includes(d.type)) return 'é em pasta (o backup em pasta vai só para o storage da etapa)'
+    if (stepDirect(x)) return 'grava direto no storage (não há arquivo no agente para copiar)'
+    return ''
+  }
+  const copySteps: CopyStep[] = isGroup ? steps.map((x) => ({ key: x.key, id: x.id, label: x.label.trim(), blocked: stepCopyBlock(x) })) : []
+  const copiesBlocked = isGroup
+    ? (copySteps.some((x) => !x.blocked) ? '' : 'Nenhuma etapa pode ter cópia: a cópia sai do arquivo gerado no agente, depois do envio ao storage da etapa (formato .tar.gz, sem a gravação direta).')
+    : !dest ? 'Escolha o storage principal acima para poder ter cópias.' : asDir ? 'O backup em pasta vai só para o storage principal: as cópias valem no formato .tar.gz.'
     : direct ? 'Com a gravação direta no storage não há arquivo no agente para copiar: escolha "Gerar no agente e depois enviar" para ter cópias.' : ''
-  const useCopies = !copiesBlocked && copies.length > 0
+  const useCopies = !copiesBlocked && liveCopies(copies, isGroup ? steps : []).length > 0
   const allZones: string[] = (Intl as any).supportedValuesOf ? (Intl as any).supportedValuesOf('timeZone') : ['America/Sao_Paulo', 'UTC']
   // fusos do Brasil primeiro; o do job aparece mesmo que o navegador não o conheça
   const zones = [...new Set([f.timezone, ...allZones.filter((z) => z.startsWith('America/') && /Sao_Paulo|Manaus|Recife|Fortaleza|Belem|Bahia|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Noronha|Maceio|Araguaina|Santarem|Eirunepe/.test(z)), ...allZones])]
@@ -267,6 +288,8 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
     }
     if (i === 2 && !f.cron.trim()) return 'Escolha quando o backup roda.'
     if (i === 4) {
+      const alone = isGroup ? steps.find((x) => !stepDest(x)) : undefined
+      if (alone && Number(f.keep) === 0) return `A etapa "${alone.label.trim()}" não tem storage: o backup dela fica só no agente. Mantenha pelo menos 1 cópia local.`
       // job novo (ou que trocou de agente): a pasta local é escolhida no painel; jobs antigos podem continuar na pasta padrão
       const mustChoose = !job || job.agent_id !== Number(f.agent_id)
       if (!direct && mustChoose && agentHasDiskPicker(agentVersion) && noWriteAgent !== Number(f.agent_id) && !f.dest_subdir.startsWith('/')) return 'Escolha a pasta do backup local no agente.'
@@ -275,7 +298,14 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       if (f.cloud_account_id && !f.cloud_keep && !f.cloud_keep_days) return 'Defina a retenção no destino: quantidade de cópias e/ou número de dias.'
       if (netAcc && accesses.length > 1 && !accessId) return 'Escolha o acesso ao storage que o job usa.'
       if (hasShare && !f.dest_share.trim()) return `Escolha o ${shareWord} onde o job grava.`
-      if (useCopies) { const m = copiesCheck(copies, clouds); if (m) return m }
+      if (isGroup) for (const x of steps) {
+        if (x.store.mode !== 'own') continue
+        const m = locCheck(x.store, clouds)
+        if (m) return `Storage da etapa "${x.label.trim()}": ${m}`
+        const d = stepDest(x)
+        if (x.kind === 'files' && f.format === 'dir' && d && CLOUDY.includes(d.type)) return `Etapa "${x.label.trim()}": nas nuvens, só o formato .tar.gz (o backup em pasta vai para storages de rede ou pasta local).`
+      }
+      if (useCopies) { const m = copiesCheck(copies, clouds, copySteps); if (m) return m }
     }
     return ''
   }
@@ -290,10 +320,20 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
     setErr(''); setBusy(true)
     const body: Record<string, unknown> = { name: f.name, agent_id: Number(f.agent_id), kind: f.kind, paths: f.paths, excludes: f.excludes, cron: f.cron, timezone: f.timezone, dest_subdir: f.dest_subdir, keep: Number(f.keep), enabled: f.enabled, backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday }
     if (f.kind === 'files') body.format = asDir ? 'dir' : 'tar'
-    if (isGroup) { delete body.paths; delete body.excludes; body.steps = stepsPayload(steps, { backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday, format: asDir ? 'dir' : 'tar' }) }
+    if (isGroup) {
+      delete body.paths; delete body.excludes
+      body.steps = stepsPayload(steps, { backup_mode: inc ? 'incremental' : 'full', full_weekday: f.full_weekday, format: f.format === 'dir' ? 'dir' : 'tar' }).map((b, i) => {
+        const x = steps[i]
+        const st = x.store
+        const d = stepDest(x)
+        return { ...b, storage: st.mode === 'default' ? { own: false } : st.mode === 'none' || !d ? { own: true, cloud_account_id: 0 }
+          : { own: true, cloud_account_id: st.cloud_account_id, cloud_folder: st.cloud_folder, cloud_keep: st.cloud_keep, cloud_keep_days: st.cloud_keep_days,
+            cloud_direct: stepDirect(x), dest_access_id: accessOf(st, d), dest_share: st.dest_share, dest_base: st.dest_base } }
+      })
+    }
     if (f.cloud_account_id) Object.assign(body, { cloud_account_id: Number(f.cloud_account_id), cloud_folder: f.cloud_folder, cloud_keep: Number(f.cloud_keep), cloud_keep_days: Number(f.cloud_keep_days), cloud_direct: direct, dest_access_id: accessId, dest_share: f.dest_share, dest_base: f.dest_base })
     else Object.assign(body, { clear_cloud: true })
-    body.copies = useCopies ? copiesPayload(copies) : []
+    body.copies = useCopies ? copiesPayload(copies, steps) : []
     if (f.kind === 'database') body.db = dbPayload(db)
     if (f.kind === 'mikrotik') body.mikrotik = mtPayload(mt)
     try {
@@ -319,7 +359,8 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
     ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
     ['Backup local', direct ? 'nenhum: gravado direto no storage' : `${f.dest_subdir.startsWith('/') ? f.dest_subdir : 'pasta padrão do agente'} · ${f.keep === 0 ? 'apagado após o envio' : `mantém ${f.keep} cópia(s)`}`],
     ['Storage', dest ? `${dest.name}${f.dest_share ? ` › ${f.dest_share}` : ''}${f.dest_base ? ` › ${f.dest_base}` : ''} · ${f.cloud_folder || 'pasta automática'} · ${retentionText(f.cloud_keep, f.cloud_keep_days, '', chains)}` : 'só a cópia local'],
-    ...(useCopies ? [['Cópias', <ul className="space-y-0.5">{copies.map((c, i) => <li key={c.key}>{i + 1}. {copyLabel(c, clouds)} <span className="font-normal text-muted">· {c.cloud_folder || 'pasta automática'} · {retentionText(c.cloud_keep, c.cloud_keep_days, '', chains)}</span></li>)}</ul>] as [string, ReactNode]] : []),
+    ...(isGroup && steps.some((x) => x.store.mode !== 'default') ? [['Storage das etapas', <ul className="space-y-0.5">{steps.map((x) => <li key={x.key}><b>{x.label}</b> <span className="font-normal text-muted">· {x.store.mode === 'default' ? `padrão (${dest?.name ?? 'só a cópia local'})` : x.store.mode === 'none' ? 'só a cópia local' : `${copyLabel(x.store, clouds)} · ${x.store.cloud_folder || 'pasta automática'} · ${retentionText(x.store.cloud_keep, x.store.cloud_keep_days, '', chains)}`}</span></li>)}</ul>] as [string, ReactNode]] : []),
+    ...(useCopies ? [['Cópias', <ul className="space-y-0.5">{copies.map((c, i) => <li key={c.key}>{i + 1}. {copyLabel(c, clouds)} <span className="font-normal text-muted">· {c.cloud_folder || 'pasta automática'} · {retentionText(c.cloud_keep, c.cloud_keep_days, '', chains)}{isGroup ? ` · ${c.stepKeys.length ? c.stepKeys.map((k) => steps.find((x) => x.key === k)?.label).join(', ') : 'todas as etapas'}` : ''}</span></li>)}</ul>] as [string, ReactNode]] : []),
     ['Situação', f.enabled ? 'Ativo' : 'Pausado'],
   ]
   return (
@@ -405,7 +446,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       </>)}
       {step === 3 && (<>
         <div className={netAcc ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
-          <Field label="Storage" hint={clouds.length === 0 ? 'Nenhum storage cadastrado. Cadastre um na página Storages.' : undefined}>
+          <Field label={isGroup ? 'Storage padrão das etapas' : 'Storage'} hint={clouds.length === 0 ? 'Nenhum storage cadastrado. Cadastre um na página Storages.' : isGroup ? 'Vale para as etapas que não têm storage próprio (abaixo).' : undefined}>
             <select className={sel} value={f.cloud_account_id} onChange={(e) => {
               const id = Number(e.target.value)
               const c = clouds.find((x) => x.id === id)
@@ -490,8 +531,9 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             <p className="mt-2 rounded-lg bg-bg px-3 py-2 text-sm"><b>Resumo:</b> {retentionText(f.cloud_keep, f.cloud_keep_days, dest?.name ?? 'storage', chains)} {chains ? 'A semana mais recente nunca é apagada.' : 'A cópia mais recente nunca é apagada.'} A limpeza só roda depois do envio conferido.</p>
           </div>
         </>)}
+        {isGroup && <StepStorages steps={steps} setSteps={setSteps} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName} defaultName={dest?.name ?? ''} unit={chains ? 'semanas' : 'cópias'} />}
         <CopiesEditor copies={copies} setCopies={setCopies} clouds={clouds} agentId={Number(f.agent_id)} agentName={agentName}
-          primaryId={Number(f.cloud_account_id)} blocked={copiesBlocked} chains={chains} />
+          primaryId={Number(f.cloud_account_id)} blocked={copiesBlocked} chains={chains} steps={isGroup ? copySteps : undefined} />
       </>)}
       {step === 4 && (<>
         {filesLike && (
@@ -572,7 +614,10 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
 // ---------------------------------------------------------------- jobs com várias etapas
 
 type StepKind = 'files' | 'database' | 'mikrotik'
-type StepState = { key: string; id?: number; label: string; kind: StepKind; paths: string[]; excludes: string[]; db: DbState; mt: ReturnType<typeof mtInitial>; job: Job | null; open: boolean }
+/** Storage de uma etapa (0.0.58): o padrão do job, o próprio ou nenhum (só a cópia local). */
+type StepStore = StoreLoc & { mode: 'default' | 'own' | 'none' }
+const blankStore = (): StepStore => ({ mode: 'default', cloud_account_id: 0, cloud_folder: '', cloud_keep: 7, cloud_keep_days: 0, dest_access_id: 0, dest_share: '', dest_base: '' })
+type StepState = { key: string; id?: number; label: string; kind: StepKind; paths: string[]; excludes: string[]; db: DbState; mt: ReturnType<typeof mtInitial>; job: Job | null; open: boolean; store: StepStore }
 
 const STEP_KIND: Record<StepKind, { label: string; icon: IconName }> = {
   files: { label: 'Pastas e arquivos', icon: 'jobs' }, database: { label: 'Banco de dados', icon: 'destinos' }, mikrotik: { label: 'MikroTik', icon: 'agentes' },
@@ -588,7 +633,9 @@ function dbInitial(job: Job | null): DbState {
 
 function stepsInitial(children: Job[]): StepState[] {
   return children.map((c) => ({ key: `s${c.id}`, id: c.id, label: c.step_label || c.name, kind: c.kind as StepKind, paths: c.paths ?? [], excludes: c.excludes ?? [],
-    db: dbInitial(c), mt: mtInitial(c.mikrotik), job: c, open: false }))
+    db: dbInitial(c), mt: mtInitial(c.mikrotik), job: c, open: false,
+    store: !c.own_storage ? blankStore() : !c.cloud_account_id ? { ...blankStore(), mode: 'none' }
+      : { mode: 'own', cloud_account_id: c.cloud_account_id, cloud_folder: c.cloud_folder, cloud_keep: c.cloud_keep, cloud_keep_days: c.cloud_keep_days, dest_access_id: c.dest_access_id ?? 0, dest_share: c.dest_share ?? '', dest_base: c.dest_base ?? '' } }))
 }
 
 function stepSummary(s: StepState): string {
@@ -634,7 +681,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
     const base = kind === 'files' ? 'Arquivos' : kind === 'database' ? 'Banco' : 'MikroTik'
     let label = base
     for (let n = 2; steps.some((s) => s.label.trim().toLowerCase() === label.toLowerCase()); n++) label = `${base} ${n}`
-    setSteps([...steps.map((s) => ({ ...s, open: false })), { key: `n${Date.now()}`, label, kind, paths: [], excludes: [], db: dbInitial(null), mt: mtInitial(null), job: null, open: true }])
+    setSteps([...steps.map((s) => ({ ...s, open: false })), { key: `n${Date.now()}`, label, kind, paths: [], excludes: [], db: dbInitial(null), mt: mtInitial(null), job: null, open: true, store: blankStore() }])
   }
   const cur = steps.find((s) => s.key === tree)
   return (
@@ -804,6 +851,36 @@ function WriteTest({ accountId, storageName, body, blocked }: { accountId: numbe
       </div>
       {res && <div className="mt-2 rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">Gravação aprovada: {res.detail}.{res.total ? ` Espaço livre: ${fmtBytes(res.free ?? 0)} de ${fmtBytes(res.total)}.` : ''}</div>}
       {err && <div className="mt-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-danger">Falhou: {err}</div>}
+    </div>
+  )
+}
+
+/** Storage de cada etapa de um job com várias etapas (0.0.58): o padrão do job, outro storage ou nenhum. */
+function StepStorages({ steps, setSteps, clouds, agentId, agentName, defaultName, unit }: {
+  steps: StepState[]; setSteps: (s: StepState[]) => void; clouds: CloudAccount[]; agentId: number; agentName: string; defaultName: string; unit: string
+}) {
+  const upd = (key: string, p: Partial<StepStore>) => setSteps(steps.map((s) => (s.key === key ? { ...s, store: { ...s.store, ...p } } : s)))
+  return (
+    <div className="rounded-xl border border-border p-4">
+      <span className="block text-sm font-medium">Storage de cada etapa</span>
+      <span className="block text-xs text-muted">Cada etapa pode ir para o storage padrão, para outro storage ou ficar só no agente. Tudo no mesmo lugar? Deixe todas no padrão.</span>
+      {steps.map((x) => (
+        <div key={x.key} className="mt-3 space-y-3 rounded-lg border border-border bg-bg/50 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted"><Icon name={STEP_KIND[x.kind].icon} size={16} /></span>
+            <b className="text-sm">{x.label.trim() || 'Etapa sem nome'}</b>
+            <span className="text-xs text-muted">{STEP_KIND[x.kind].label}</span>
+          </div>
+          <div role="radiogroup" aria-label={`Storage da etapa ${x.label}`} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <Choice on={x.store.mode === 'default'} onClick={() => upd(x.key, { mode: 'default' })}>Padrão{defaultName ? ` (${defaultName})` : ': só a cópia local'}</Choice>
+            <Choice on={x.store.mode === 'own'} onClick={() => upd(x.key, { mode: 'own' })}>Outro storage</Choice>
+            <Choice on={x.store.mode === 'none'} onClick={() => upd(x.key, { mode: 'none' })}>Nenhum: só a cópia local</Choice>
+          </div>
+          {x.store.mode === 'own' && (
+            <StorageFields value={x.store} onChange={(p) => upd(x.key, p)} clouds={clouds} agentId={agentId} agentName={agentName} unit={unit} name={`etapa ${x.label}`} />
+          )}
+        </div>
+      ))}
     </div>
   )
 }

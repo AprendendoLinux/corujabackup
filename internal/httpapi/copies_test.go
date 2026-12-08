@@ -222,3 +222,114 @@ func TestCopiasNaRestauracaoENoDownload(t *testing.T) {
 		t.Fatalf("histórico: %v", x)
 	}
 }
+
+// Storage por etapa e cópias por etapa (0.0.58): num job com várias etapas, cada etapa usa o storage padrão (o do
+// principal), outro storage ou nenhum; cada cópia vale para as etapas escolhidas (ou todas).
+func TestStorageECopiasPorEtapa(t *testing.T) {
+	e := newEnv(t)
+	fc := &fakeClouds{dests: map[int64]*netdest.Config{}}
+	e.api.Clouds = fc
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-etapas")
+	ctx := context.Background()
+	st := e.api.Store
+	st.DB.Exec("UPDATE agents SET agent_version='0.0.57' WHERE id=?", ag.ID)
+	nfs := addCloud(t, e, "nfs", "connected")
+	fc.dests[nfs] = &netdest.Config{Type: netdest.TypeNFS, Host: "10.0.0.9", Export: "/srv/nfs"}
+	od := addCloud(t, e, "od", "connected")
+	gd := addCloud(t, e, "gd", "connected")
+	cp := func(acc int64, folder string, steps ...string) map[string]any {
+		return map[string]any{"cloud_account_id": acc, "cloud_folder": folder, "cloud_keep": 3, "steps": steps}
+	}
+	steps := func(bStorage map[string]any) []any {
+		return []any{
+			map[string]any{"label": "Arquivos", "kind": "files", "paths": []string{"/srv"}},
+			map[string]any{"label": "Bancos", "kind": "files", "paths": []string{"/var/lib/dumps"}, "storage": bStorage},
+			map[string]any{"label": "Local", "kind": "files", "paths": []string{"/etc"}, "storage": map[string]any{"own": true, "cloud_account_id": 0}},
+		}
+	}
+	own := map[string]any{"own": true, "cloud_account_id": od, "cloud_folder": "bancos", "cloud_keep": 4}
+	body := func(copies ...any) map[string]any {
+		return map[string]any{"name": "Servidor", "agent_id": ag.ID, "kind": "group", "cron": "10 0 * * *", "keep": 2,
+			"cloud_account_id": nfs, "cloud_keep": 5, "steps": steps(own), "copies": copies}
+	}
+	bad := func(b map[string]any, want string) {
+		t.Helper()
+		if code, m := adm.do("POST", "/api/jobs", b); code != 400 || !strings.Contains(m["error"].(string), want) {
+			t.Fatalf("esperava 400 com %q: %d %v", want, code, m)
+		}
+	}
+	bad(body(cp(gd, "x", "Local")), "não tem storage")
+	bad(body(cp(gd, "x", "Nenhuma")), "não existe")
+	bad(body(cp(od, "bancos", "Bancos")), "mesmo lugar do storage da etapa \"Bancos\"")
+	bad(body(cp(nfs, "", "Arquivos")), "mesmo lugar do storage da etapa \"Arquivos\"")
+
+	pid := int64(adm.mustOK("POST", "/api/jobs", body(cp(gd, "copia", "Arquivos"), cp(od, "tudo")))["id"].(float64))
+	s, _ := st.JobSteps(ctx, pid)
+	if len(s) != 3 {
+		t.Fatalf("etapas: %+v", s)
+	}
+	a, b, l := s[0], s[1], s[2]
+	if a.OwnStorage || a.CloudAccountID == nil || *a.CloudAccountID != nfs || a.CloudKeep != 5 {
+		t.Fatalf("etapa no padrão: %+v", a)
+	}
+	if !b.OwnStorage || b.CloudAccountID == nil || *b.CloudAccountID != od || b.CloudFolder != "bancos" || b.CloudKeep != 4 {
+		t.Fatalf("etapa com storage próprio: %+v", b)
+	}
+	if !l.OwnStorage || l.CloudAccountID != nil {
+		t.Fatalf("etapa sem storage: %+v", l)
+	}
+	list, _ := st.JobCopies(ctx, pid)
+	if len(list) != 2 || len(list[0].Steps) != 1 || list[0].Steps[0] != a.ID || len(list[1].Steps) != 0 {
+		t.Fatalf("cópias: %+v", list)
+	}
+	// cada etapa recebe só as cópias dela (a "todas" vale para as que têm storage; a etapa sem storage não envia nada)
+	for _, c := range []struct {
+		j    store.Job
+		want int
+	}{{a, 2}, {b, 1}} {
+		if got, _ := st.CopiesOf(ctx, &c.j); len(got) != c.want {
+			t.Fatalf("cópias da etapa %s: %+v", c.j.StepLabel, got)
+		}
+	}
+
+	// trocar o storage padrão: a etapa no padrão acompanha; a com storage próprio fica como está
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"cloud_account_id": gd, "cloud_keep": 6, "copies": []any{cp(od, "tudo")}})
+	s, _ = st.JobSteps(ctx, pid)
+	if *s[0].CloudAccountID != gd || s[0].CloudKeep != 6 || *s[1].CloudAccountID != od || s[1].CloudFolder != "bancos" || s[2].CloudAccountID != nil {
+		t.Fatalf("depois de trocar o padrão: %+v", s)
+	}
+	// etapas reenviadas sem "storage" mantêm o que tinham; "own": false volta ao padrão
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"steps": []any{
+		map[string]any{"id": a.ID, "label": "Arquivos", "paths": []string{"/srv"}},
+		map[string]any{"id": b.ID, "label": "Bancos", "paths": []string{"/var/lib/dumps"}},
+		map[string]any{"id": l.ID, "label": "Local", "paths": []string{"/etc"}, "storage": map[string]any{"own": false}},
+	}})
+	s, _ = st.JobSteps(ctx, pid)
+	if !s[1].OwnStorage || *s[1].CloudAccountID != od || s[2].OwnStorage || s[2].CloudAccountID == nil || *s[2].CloudAccountID != gd {
+		t.Fatalf("manter e voltar ao padrão: %+v", s)
+	}
+	// a cópia de uma etapa removida sai junto (as de "todas" ficam)
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"copies": []any{cp(od, "tudo"), cp(nfs, "so-arquivos", "Arquivos")}})
+	adm.mustOK("PATCH", "/api/jobs/"+itoa(int(pid)), map[string]any{"steps": []any{
+		map[string]any{"id": b.ID, "label": "Bancos", "paths": []string{"/var/lib/dumps"}},
+	}})
+	if left, _ := st.JobCopies(ctx, pid); len(left) != 1 || left[0].CloudFolder != "tudo" {
+		t.Fatalf("cópias depois de remover a etapa: %+v", left)
+	}
+	// a lista de jobs mostra o storage próprio e as etapas de cada cópia
+	jobs := adm.mustOK("GET", "/api/jobs", nil)["jobs"].([]any)
+	var seenOwn bool
+	for _, x := range jobs {
+		if m := x.(map[string]any); m["own_storage"] == true {
+			seenOwn = true
+		}
+	}
+	if !seenOwn {
+		t.Fatalf("a lista deveria mostrar own_storage: %v", jobs)
+	}
+	_ = json.Marshal
+	_ = io.EOF
+	_ = http.MethodGet
+	_ = agentcore.CheckLocalDir
+}

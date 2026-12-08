@@ -20,7 +20,7 @@
 
 **Como mudo o fuso dos horários?** Cada job tem o seu fuso, e o resumo consolidado também (em **Notificações › Estratégia**; padrão `America/Sao_Paulo`).
 
-**Dá para mandar o mesmo backup para mais de um lugar?** Sim (0.0.47): na etapa **Storage** do job, em **Cópias em outros storages**, acrescente até 3 storages além do principal (outra nuvem, outro storage de rede, um bucket S3). O backup é gerado uma vez no agente e vai ao principal e a cada cópia, conferido em cada um e com a retenção de cada um. Vale no formato `.tar.gz` gerado no agente (o backup em pasta e a gravação direta vão só para o principal) e exige agente 0.0.47.
+**Dá para mandar o mesmo backup para mais de um lugar?** Sim (0.0.47): na etapa **Storage** do job, em **Cópias em outros storages**, acrescente até 3 storages além do principal (outra nuvem, outro storage de rede, um bucket S3). O backup é gerado uma vez no agente e vai ao principal e a cada cópia, conferido em cada um e com a retenção de cada um. Vale no formato `.tar.gz` gerado no agente (o backup em pasta e a gravação direta vão só para o principal) e exige agente 0.0.47. Num job com várias etapas, cada cópia escolhe quais etapas leva (0.0.58).
 
 **E se uma das cópias falhar?** O backup termina **com aviso** (o principal está bom), o motivo aparece no log e no detalhe da execução, e o arquivo continua no agente mesmo com "não guardar no agente". Resolvido o problema, use **Reenviar à cópia** no detalhe da execução: com todas as cópias conferidas, a execução volta a **Sucesso**. Se o principal perder o arquivo, a restauração e o download buscam nas cópias.
 
@@ -54,3 +54,9 @@
 **Restaurei um banco MySQL/MariaDB com outro nome: por que as views agora são de outro usuário?** Numa cópia com outro nome (ex.: `vendas` → `vendas_rest`), as views, triggers, rotinas e eventos passam a pertencer ao usuário que fez a restauração (o configurado no job). O dono original costuma ter permissão só no banco original, e o MySQL recusaria as views no banco novo (`ERROR 1356`). Ao sobrescrever o próprio banco, os donos originais são mantidos (0.0.57).
 
 **Excluí o agente e cadastrei de novo, mas ele não conecta e o log diz que o certificado do Server mudou. E agora?** O agente guarda a matrícula antiga em `agent.json` e, enquanto esse arquivo existir, ignora o token novo. Apague só o `agent.json` (`/srv/coruja-agente/agent.json` no Docker, `/var/lib/coruja-agent/agent.json` no pacote) e suba o agente com o token novo. Passo a passo em [Matricular o agente de novo](INSTALACAO.md#matricular-o-agente-de-novo).
+
+**Num job com várias etapas, dá para mandar cada etapa para um storage diferente?** Sim (0.0.58). No passo **Storage**, o storage do topo é o padrão das etapas, e em **Storage de cada etapa** você escolhe, para cada uma, o padrão, outro storage (com pasta e retenção próprias) ou nenhum (fica só no agente). Exemplo: os arquivos no NAS, o banco no Google Drive e as configurações só no agente. Detalhes em [Jobs com várias etapas](OPERACAO.md#jobs-com-várias-etapas).
+
+**E as cópias em outros storages, valem para todas as etapas?** Você decide (0.0.58): em cada cópia, **Etapas copiadas** fica em **Todas** (inclusive as etapas criadas depois) ou só nas que você marcar. Etapas sem storage, em pasta ou com a gravação direta não podem ter cópia e aparecem desabilitadas, com o motivo.
+
+**Preciso atualizar os agentes para usar storage por etapa?** Não. Cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias; a mudança da 0.0.58 é só no Server e na interface.

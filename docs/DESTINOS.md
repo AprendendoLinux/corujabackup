@@ -132,5 +132,8 @@ Um job pode mandar o mesmo backup para até **3 storages além do principal** (r
 - No detalhe da execução, a cópia que falhou tem **Reenviar à cópia**, e uma cópia criada depois do backup tem **Enviar a esta cópia** (enquanto o arquivo estiver no agente).
 - As cópias valem no formato **.tar.gz** gerado no agente: o backup em pasta e a gravação direta no storage vão só para o principal. Exige agente 0.0.47.
 
+### Num job com várias etapas (0.0.58)
+Cada etapa pode gravar num storage diferente (o padrão do job, outro ou nenhum) e cada cópia escolhe as **Etapas copiadas** (todas ou só algumas). A cópia de uma etapa sai do arquivo gerado no agente depois do envio ao storage **daquela etapa**; por isso só entram etapas com storage, em `.tar.gz` e sem a gravação direta. Uma cópia não pode repetir o lugar do storage de uma etapa que ela copia. Passo a passo e exemplo em [OPERACAO › Jobs com várias etapas](OPERACAO.md#jobs-com-várias-etapas).
+
 ## Restauração
 O Server não acessa storages de rede, então não há download direto pelo navegador. Na execução, use **Trazer do storage para o agente** (o arquivo é conferido pelo SHA-256) e depois **Extrair no agente**, ou copie o arquivo. Isso vale também para backups gravados direto no storage. Num backup em pasta, use **Navegar e restaurar** ou **Copiar a pasta para o agente**: o agente lê os arquivos direto do storage, conferindo cada um pelo catálogo.

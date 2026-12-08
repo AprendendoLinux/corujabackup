@@ -530,7 +530,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, msg)
 		return
 	}
-	copies, msg := s.buildCopies(r.Context(), j, in.Copies)
+	copies, _, msg := s.buildCopies(r.Context(), j, in.Copies, nil)
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
@@ -590,7 +590,7 @@ func (s *Server) updateJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 400, msg)
 		return
 	}
-	copies, msg := s.buildCopies(r.Context(), j, in.Copies)
+	copies, _, msg := s.buildCopies(r.Context(), j, in.Copies, nil)
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return

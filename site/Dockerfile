@@ -4,4 +4,5 @@ LABEL org.opencontainers.image.source="https://github.com/AprendendoLinux/coruja
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html instalacao.html privacidade.html termos.html oauth-callback.html oauth-callback.js site.js coruja-120.png coruja-256.png card.png logo-120.png logo-512.png logo.svg /usr/share/nginx/html/
 COPY telas/ /usr/share/nginx/html/telas/
+COPY video/ /usr/share/nginx/html/video/
 EXPOSE 8080

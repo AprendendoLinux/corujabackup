@@ -3,7 +3,7 @@ package main
 // Arquivo de configuração do agente instalado por pacote (0.0.36): /etc/coruja-agent/coruja-agent.conf, no formato
 // CHAVE=valor (linhas com # são comentários; aspas em volta do valor são opcionais).
 //
-//	TOKEN=cb1....   token de matrícula, gerado no painel (uso único; relido até a matrícula, sem reiniciar)
+//	TOKEN=cb1....   token de matrícula, gerado no painel (uso único; relido a cada conexão, sem reiniciar: um token novo matricula de novo)
 //	PORTA=23847     porta em que o agente espera a conexão do Server (mudou: systemctl restart coruja-agent)
 //
 // As opções avançadas usam os mesmos nomes das variáveis de ambiente (CORUJA_BACKUP_DIR, CORUJA_ALLOWED_PATHS...).

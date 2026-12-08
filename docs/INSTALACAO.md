@@ -173,13 +173,42 @@ sudo systemctl restart coruja-agent
 
 ## Matricular o agente de novo
 
-Na matrícula, o agente grava em `agent.json` (na pasta de dados dele) a credencial e a impressão digital do certificado do Server. **Enquanto esse arquivo existir, o agente ignora o token novo** (de `CORUJA_TOKEN` ou do `TOKEN` do `.conf`) e só aceita o Server antigo. Isso acontece quando:
+Na matrícula, o agente grava em `agent.json` (na pasta de dados dele) a credencial e a impressão digital do certificado do Server. É preciso matricular de novo quando:
 
 - o agente foi excluído no painel e cadastrado de novo;
 - o Server foi reinstalado sem a pasta `/data` antiga (o certificado mudou);
 - o agente foi matriculado antes em outro Server (um ambiente de testes, por exemplo).
 
-No log do agente aparece `conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)` quando o certificado é outro, ou o Server mostra que o agente não concluiu a autenticação quando a credencial foi apagada. Nos dois casos, apague só o `agent.json` e suba o agente com o token novo gerado em **Agentes**:
+### Automático (0.0.59)
+Gere o agente de novo em **Agentes › Novo agente** (mesmo nome e endereço, se quiser) e entregue o token novo ao agente:
+
+```bash
+# agente em Docker: troque o CORUJA_TOKEN da stack pelo token novo e recrie o contêiner
+docker compose up -d
+
+# agente por pacote (.deb/.rpm): troque o TOKEN; o agente relê o arquivo a cada conexão, sem reiniciar
+sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
+```
+
+Em poucos segundos o Server conecta, o agente troca a matrícula antiga pela nova e aparece online. No log do agente:
+
+```
+matriculado de novo com o token novo: a matrícula anterior foi substituída agente_anterior=3 agente=7
+```
+
+Como o agente decide:
+
+| Situação | O que o agente faz |
+| :--- | :--- |
+| Quem conecta tem o certificado do token novo, e não o da matrícula (Server reinstalado, ou outro Server) | Matricula de novo na hora |
+| É o mesmo Server da matrícula | Usa a credencial que tem; só quando o Server a recusa (agente excluído ou revogado) usa o token novo, na conexão seguinte |
+| O token é o mesmo da matrícula atual | Nada: é o token que já foi usado (pode continuar na stack) |
+| O Server recusa o token (já usado, expirado ou cancelado) | Avisa no log, não tenta de novo esse token e continua com a matrícula atual |
+
+Um token antigo esquecido na stack nunca mexe num agente que está funcionando, e um agente revogado só volta com um token novo. A rematrícula depois de **excluir o agente** precisa do Server e do agente na 0.0.59 (é o Server que avisa o agente que a credencial não vale mais); com o **Server reinstalado**, basta o agente na 0.0.59.
+
+### Manual (agentes anteriores à 0.0.59)
+Agentes antigos ignoram o token novo enquanto o `agent.json` existir. No log aparece `conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)` quando o certificado é outro, ou o Server mostra que o agente não concluiu a autenticação quando a credencial foi apagada. Atualize o agente (recomendado) ou apague só o `agent.json` e suba o agente com o token novo:
 
 ```bash
 # agente em Docker
@@ -195,4 +224,4 @@ sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
 sudo systemctl start coruja-agent
 ```
 
-Em poucos segundos o Server conecta e o agente aparece online. O resto da pasta (fila local e catálogos) pode ficar. O token é de uso único: se ele já foi gasto numa tentativa que falhou, gere outro. A porta do agente precisa ser a mesma cadastrada no painel.
+Nos dois jeitos, o resto da pasta de dados (fila local e catálogos) pode ficar, o token é de uso único (gaste-o numa tentativa que falhou e gere outro) e a porta do agente precisa ser a mesma cadastrada no painel.

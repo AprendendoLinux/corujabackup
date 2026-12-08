@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.59] - Rematrícula automática do agente e editor de jobs mais enxuto
+- **O agente se matricula de novo sozinho:** com um token novo (gerado em **Agentes › Novo agente**), basta trocar o `CORUJA_TOKEN` da stack (ou o `TOKEN` do `/etc/coruja-agent/coruja-agent.conf`, sem reiniciar) e o agente troca a matrícula antiga pela nova. Não é mais preciso apagar o `agent.json`.
+- **Server reinstalado** (certificado novo): o agente aceita o Server do token novo e se matricula na hora; até lá, continua aceitando o Server antigo.
+- **Agente excluído e cadastrado de novo** no mesmo Server: o agente tenta a credencial que tem e, quando o Server a recusa, usa o token novo na conexão seguinte. Um token antigo esquecido na stack nunca mexe num agente que está funcionando.
+- **Token recusado** (já usado, expirado ou cancelado): o agente avisa no log, não tenta de novo o mesmo token e continua com a matrícula atual. Um agente revogado só volta com um token novo.
+- **Server:** quando recusa a credencial de um agente, o Server agora espera o motivo chegar ao agente antes de fechar a conexão (antes o agente via só a conexão caindo e não sabia que precisava se matricular de novo).
+- **Mensagens:** o log do agente diz o que fazer em cada caso ("configure o token de um agente novo…"). A matrícula passa a guardar no `agent.json` qual token foi usado (`token_hash`).
+- **Editor de jobs mais enxuto:** o passo **Storage** ficou só com o storage principal e a retenção. As cópias em outros storages ganharam o passo próprio **Outras cópias**, e, nos jobs com várias etapas, o storage de cada etapa foi para o passo **Por etapa**: uma linha por etapa com o seletor **Padrão / Outro / Nenhum** (os campos só abrem na etapa que vai para outro storage) e o botão **Todas no padrão**. No celular, o seletor ocupa a linha inteira.
+- **Atualize o Server e os agentes:** a rematrícula depois de excluir o agente precisa dos dois na 0.0.59; com o Server reinstalado, basta o agente. Agentes antigos continuam com o procedimento manual (apagar o `agent.json`).
+
 ## [0.0.58] - Storage por etapa e cópias por etapa
 - **Cada etapa no seu storage:** num job com várias etapas, o storage escolhido no passo **Storage** passa a ser o **padrão das etapas**, e o novo bloco **Storage de cada etapa** deixa cada uma usar o padrão, **outro storage** (com acesso, compartilhamento ou bucket, pasta e retenção próprios) ou **nenhum** (o backup fica só no agente). Exemplo: os arquivos do site no NAS, o banco no Google Drive e as configurações só no agente, tudo na mesma agenda. Para manter tudo no mesmo lugar, deixe as etapas no padrão: é assim que os jobs existentes continuam.
 - **Cópias por etapa:** cada cópia em outro storage ganha **Etapas copiadas**: **Todas** (inclusive as etapas criadas depois) ou só as marcadas. As etapas que não podem ter cópia (sem storage, em pasta ou com a gravação direta) aparecem desabilitadas, com o motivo.

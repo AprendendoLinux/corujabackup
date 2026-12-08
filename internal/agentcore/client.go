@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -19,9 +20,11 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"github.com/AprendendoLinux/corujabackup/internal/enroll"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
@@ -35,6 +38,9 @@ type Credentials struct {
 	Fingerprint string `json:"fingerprint"`
 	AgentID     int64  `json:"agent_id"`
 	Credential  string `json:"credential"`
+	// TokenHash identifica o token usado nesta matrícula (0.0.59): um token diferente no ambiente ou no arquivo de
+	// configuração é um token novo, que permite a rematrícula automática. Vazio nas matrículas anteriores.
+	TokenHash string `json:"token_hash,omitempty"`
 }
 
 // ListenConfig descreve como o agente espera o Server: ele escuta numa porta e o Server conecta nele.
@@ -64,20 +70,24 @@ func oneShot(c net.Conn) func(context.Context, string) (net.Conn, error) {
 // (impressão digital fixada, vinda do token de matrícula). A primeira conexão faz a matrícula; as seguintes usam a
 // credencial gravada. Uma conexão nova substitui a anterior.
 //
-// Com TokenFile (ou TokenRead), enquanto o agente não está matriculado, o token é relido a cada conexão: se o Server reiniciou antes
-// da matrícula, ele gravou ali um token novo e o antigo deixou de valer.
+// Com TokenFile (ou TokenRead), o token é relido a cada conexão: se o Server reiniciou antes da matrícula, ele gravou
+// ali um token novo e o antigo deixou de valer; depois da matrícula, um token novo ali permite a rematrícula.
+//
+// Rematrícula automática (0.0.59): com uma credencial gravada e um token que este agente ainda não usou,
+//   - se quem conecta tem o certificado do token e não o da credencial (Server reinstalado, ou outro Server), o agente
+//     se matricula de novo na hora;
+//   - se é o mesmo Server, o agente usa a credencial e só recorre ao token quando o Server a recusa (o agente foi
+//     excluído e cadastrado de novo, ou revogado). Assim um token antigo esquecido na stack não mexe num agente que
+//     está funcionando.
+//
+// Um token que o Server recusa (já usado, expirado ou cancelado) não é tentado de novo até mudar.
 func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credentials, core *Core) error {
-	var fp string
-	if st != nil {
-		fp = st.Fingerprint
-	} else {
-		tk, err := enroll.Parse(cfg.Token)
-		if err != nil {
+	if st == nil {
+		if _, err := enroll.Parse(cfg.Token); err != nil {
 			return err
 		}
-		fp = tk.Fingerprint
 	}
-	read, where := cfg.TokenRead, cfg.TokenWhere // de onde reler o token até a matrícula
+	read, where := cfg.TokenRead, cfg.TokenWhere // de onde reler o token
 	if read == nil && cfg.TokenFile != "" {
 		read, where = func() string { return ReadTokenFile(cfg.TokenFile) }, cfg.TokenFile
 	}
@@ -90,9 +100,11 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 
 	var mu sync.Mutex
 	cur := st
-	tok := cfg.Token
+	tok := strings.TrimSpace(cfg.Token)
 	var stopCur context.CancelFunc
-	revoked := false
+	revoked := false                // o Server revogou a credencial atual
+	rejected := false               // o Server recusou a credencial atual (revogada ou o agente não existe mais)
+	refused := ""                   // hash do token que o Server recusou na matrícula (não é tentado de novo)
 	slots := make(chan struct{}, 4) // limita handshakes simultâneos (conexões de estranhos não esgotam o agente)
 	lastWarn := time.Time{}
 	for {
@@ -113,33 +125,40 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 		go func() {
 			defer func() { <-slots }()
 			mu.Lock()
-			if cur == nil && read != nil {
+			if read != nil {
 				if t := read(); t != "" && t != tok {
-					if tk, err := enroll.Parse(t); err == nil {
-						tok, fp = t, tk.Fingerprint
+					if _, err := enroll.Parse(t); err == nil {
+						tok = t
 						log.Info("token de matrícula novo no arquivo: usando o novo", "arquivo", where)
 					}
 				}
 			}
-			pin, isRevoked, token := fp, revoked, tok
-			mu.Unlock()
-			if isRevoked {
+			creds, token := cur, tok
+			p := plan(creds, token, refused)
+			wasRejected := rejected
+			if revoked && !p.fresh {
+				mu.Unlock()
 				_ = raw.Close()
 				return
 			}
+			mu.Unlock()
 			_ = raw.SetDeadline(time.Now().Add(15 * time.Second))
-			tc := tls.Client(raw, tlsutil.PinnedConfig(pin))
+			tc := tls.Client(raw, tlsutil.PinnedConfig(p.pins...))
 			if err := tc.HandshakeContext(ctx); err != nil {
 				_ = raw.Close()
 				mu.Lock()
 				if time.Since(lastWarn) > time.Minute { // conexões de estranhos não enchem o log
 					lastWarn = time.Now()
-					log.Warn("conexão recusada: não é o Server deste agente (ou o certificado do Server mudou)", "de", raw.RemoteAddr().String(), "erro", err.Error())
+					log.Warn("conexão recusada: não é o Server deste agente (ou o certificado do Server mudou: configure o token de um agente novo, gerado no painel, e o agente se matricula de novo sozinho)", "de", raw.RemoteAddr().String(), "erro", err.Error())
 				}
 				mu.Unlock()
 				return
 			}
 			_ = raw.SetDeadline(time.Time{})
+			peer := ""
+			if cs := tc.ConnectionState(); len(cs.PeerCertificates) > 0 {
+				peer = tlsutil.FingerprintDER(cs.PeerCertificates[0].Raw)
+			}
 			cc, err := grpc.NewClient("passthrough:///coruja-server",
 				grpc.WithTransportCredentials(insecure.NewCredentials()), // o TLS (com pinning) já foi feito acima, nesta mesma conexão
 				grpc.WithContextDialer(oneShot(tc)),
@@ -149,26 +168,40 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 				return
 			}
 			defer cc.Close()
-			mu.Lock()
-			creds := cur
-			mu.Unlock()
-			if creds == nil {
-				nc, err := enrollOver(ctx, cc, token, pin)
-				if err != nil {
+			if p.enrollNow(peer, wasRejected) {
+				nc, err := enrollOver(ctx, cc, token, p.tokenFP)
+				switch {
+				case err == nil:
+					nc.TokenHash = p.tokenHash
+					if err := SaveCredentials(cfg.StatePath, nc); err != nil {
+						log.Error("não foi possível gravar a credencial (a pasta de dados é gravável?)", "erro", err.Error())
+						return
+					}
+					if creds == nil {
+						log.Info("matrícula concluída", "agente", nc.AgentID)
+					} else {
+						log.Info("matriculado de novo com o token novo: a matrícula anterior foi substituída", "agente_anterior", creds.AgentID, "agente", nc.AgentID)
+					}
+					mu.Lock()
+					cur, creds = nc, nc
+					revoked, rejected = false, false
+					mu.Unlock()
+				case creds == nil:
 					log.Error("matrícula recusada", "erro", err.Error())
 					return
+				default:
+					if c := status.Code(err); c == codes.PermissionDenied || c == codes.InvalidArgument {
+						mu.Lock()
+						refused = p.tokenHash
+						mu.Unlock()
+						log.Warn("o Server recusou o token configurado (já usado, expirado ou cancelado): ele não será tentado de novo; para matricular de novo, gere um agente novo no painel e use o token dele", "erro", status.Convert(err).Message())
+					} else {
+						log.Error("rematrícula falhou; tento de novo na próxima conexão", "erro", err.Error())
+					}
+					if !tlsutil.MatchFingerprint(peer, creds.Fingerprint) || wasRejected {
+						return
+					}
 				}
-				if err := SaveCredentials(cfg.StatePath, nc); err != nil {
-					log.Error("não foi possível gravar a credencial (a pasta de dados é gravável?)", "erro", err.Error())
-					return
-				}
-				log.Info("matrícula concluída", "agente", nc.AgentID)
-				mu.Lock()
-				if cur == nil {
-					cur = nc
-				}
-				creds = cur
-				mu.Unlock()
 			}
 			sctx, cancel := context.WithCancel(ctx)
 			mu.Lock()
@@ -179,11 +212,22 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 			mu.Unlock()
 			defer cancel()
 			wasRevoked, err := session(sctx, ctx, log, creds, core, cc)
-			if wasRevoked {
+			if c := status.Code(err); wasRevoked || c == codes.Unauthenticated || c == codes.PermissionDenied {
 				mu.Lock()
-				revoked = true
+				rejected = true
+				fresh := plan(cur, tok, refused).fresh
+				if (wasRevoked || c == codes.PermissionDenied) && !fresh {
+					revoked = true
+				}
 				mu.Unlock()
-				log.Error("este agente foi revogado no Server; recusando novas conexões (remova-o ou matricule de novo com um token novo)")
+				switch {
+				case fresh:
+					log.Warn("o Server recusou a credencial deste agente (excluído ou revogado no painel): matriculo de novo com o token configurado na próxima conexão")
+				case wasRevoked || c == codes.PermissionDenied:
+					log.Error("este agente foi revogado no Server; recusando novas conexões (configure o token de um agente novo, gerado no painel, e ele se matricula de novo sozinho)")
+				default:
+					log.Error("o Server não reconhece a credencial deste agente (ele foi excluído no painel?): configure o token de um agente novo, gerado no painel, e ele se matricula de novo sozinho")
+				}
 				return
 			}
 			if err != nil && sctx.Err() == nil {
@@ -191,6 +235,40 @@ func Listen(ctx context.Context, log *slog.Logger, cfg ListenConfig, st *Credent
 			}
 		}()
 	}
+}
+
+// enrollPlan diz, para uma conexão, quais certificados aceitar e quando usar o token.
+type enrollPlan struct {
+	pins      []string // impressões digitais aceitas no TLS
+	fresh     bool     // há um token que este agente ainda não usou (nem teve recusado)
+	tokenFP   string
+	tokenHash string
+	credFP    string
+}
+
+func plan(creds *Credentials, token, refused string) enrollPlan {
+	var p enrollPlan
+	if creds != nil {
+		p.credFP = creds.Fingerprint
+		p.pins = append(p.pins, creds.Fingerprint)
+	}
+	if tk, err := enroll.Parse(token); err == nil {
+		p.tokenFP, p.tokenHash = tk.Fingerprint, tk.Hash()
+		p.fresh = creds == nil || (p.tokenHash != creds.TokenHash && p.tokenHash != refused)
+		if p.fresh && p.tokenFP != p.credFP {
+			p.pins = append(p.pins, p.tokenFP)
+		}
+	}
+	return p
+}
+
+// enrollNow: matricular nesta conexão? Sem credencial, sempre; com ela, só com um token novo e se quem conectou é o
+// Server do token e não o da credencial, ou se esse Server já recusou a credencial.
+func (p enrollPlan) enrollNow(peer string, rejected bool) bool {
+	if !p.fresh || !tlsutil.MatchFingerprint(peer, p.tokenFP) {
+		return false
+	}
+	return p.credFP == "" || rejected || !tlsutil.MatchFingerprint(peer, p.credFP)
 }
 
 // ReadTokenFile lê o token de matrícula entregue pelo Server num arquivo ("" se o arquivo não existe ou está vazio).
@@ -226,6 +304,9 @@ func session(ctx, base context.Context, log *slog.Logger, st *Credentials, core 
 	host, _ := os.Hostname()
 	if err := stream.Send(&pb.AgentMessage{Body: &pb.AgentMessage_Hello{Hello: &pb.Hello{
 		AgentVersion: version.Version, Hostname: host, Os: runtime.GOOS, Arch: runtime.GOARCH, DockerAvailable: dockerAvailable(), ActiveRuns: core.ActiveRuns()}}}); err != nil {
+		if errors.Is(err, io.EOF) { // o Server encerrou o canal (ex.: credencial recusada): o motivo vem no Recv
+			_, err = stream.Recv()
+		}
 		return false, err
 	}
 	var smu sync.Mutex // stream.Send não é seguro em paralelo (batimentos x relatórios de backup)

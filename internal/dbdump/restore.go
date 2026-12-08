@@ -101,6 +101,14 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if cfg.Engine == EngineMySQL || cfg.Engine == EngineMariaDB {
+			n, err := createDefiners(ctx, r, rc, f.Path)
+			if err != nil {
+				h.log("warn", "teste de restauração: %s: não foi possível criar as contas usadas como DEFINER: %v", f.DB, err)
+			} else if n > 0 {
+				h.log("info", "teste de restauração: %s usa %d conta(s) como DEFINER (views, triggers ou rotinas); criadas só no servidor descartável", f.DB, n)
+			}
+		}
 		if err := restoreOne(ctx, r, rc, f); err != nil {
 			return fmt.Errorf("falha ao restaurar %s: %w", f.DB, err)
 		}
@@ -164,6 +172,80 @@ func waitReady(ctx context.Context, r Runner, c Config) error {
 		time.Sleep(2 * time.Second)
 	}
 	return fmt.Errorf("o servidor descartável não ficou pronto a tempo: %s", clip(last))
+}
+
+// definerRE acha as contas que criaram views, triggers, rotinas e eventos no dump (DEFINER=`usuário`@`host`).
+var definerRE = regexp.MustCompile("DEFINER=`((?:[^`]|``){1,80})`@`((?:[^`]|``){1,255})`")
+
+// definers lê, em fluxo, as contas usadas como DEFINER num dump do MySQL/MariaDB (sem repetir, no máximo 500).
+func definers(path string) ([][2]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	const keep = 700 // maior que o maior DEFINER possível: um que caia entre dois blocos aparece inteiro no seguinte
+	seen := map[[2]string]bool{}
+	var out [][2]string
+	buf := make([]byte, 1<<20)
+	var carry []byte
+	for {
+		n, rerr := f.Read(buf)
+		chunk := append(carry, buf[:n]...)
+		for _, m := range definerRE.FindAllSubmatch(chunk, -1) {
+			k := [2]string{strings.ReplaceAll(string(m[1]), "``", "`"), strings.ReplaceAll(string(m[2]), "``", "`")}
+			if !seen[k] && len(out) < 500 {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+		if len(chunk) > keep {
+			chunk = chunk[len(chunk)-keep:]
+		}
+		carry = append([]byte(nil), chunk...)
+		if rerr == io.EOF {
+			return out, nil
+		}
+		if rerr != nil {
+			return out, rerr
+		}
+	}
+}
+
+// sqlString põe um valor entre aspas simples para o MySQL/MariaDB.
+func sqlString(v string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `''`, "\x00", "").Replace(v) + "'"
+}
+
+// createDefiners cria, no servidor DESCARTÁVEL, as contas usadas como DEFINER no dump, com todos os privilégios: sem elas,
+// uma view que lê outra view (SQL SECURITY DEFINER) não é criada (erro 1449), e o teste falharia por uma conta que existe
+// no servidor de origem. Nunca é usada na restauração num servidor de verdade.
+func createDefiners(ctx context.Context, r Runner, c Config, path string) (int, error) {
+	list, err := definers(path)
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	var b strings.Builder
+	n := 0
+	for _, d := range list {
+		if d[0] == "root" || strings.HasPrefix(d[0], "mysql.") || strings.HasPrefix(d[0], "mariadb.") {
+			continue // já existem no servidor novo
+		}
+		acc := sqlString(d[0]) + "@" + sqlString(d[1])
+		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS %s IDENTIFIED BY %s;\nGRANT ALL PRIVILEGES ON *.* TO %s;\n", acc, sqlString(randHex(12)), acc)
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	code, se, err := r.Run(ctx, Cmd{Args: wrap("mariadb|mysql", "-u", "@@USER@@"), Env: mysqlEngine{}.env(c), Stdin: strings.NewReader(b.String()), Stdout: io.Discard})
+	if err != nil {
+		return 0, err
+	}
+	if code != 0 {
+		return 0, fmt.Errorf("código %d: %s", code, clip(se))
+	}
+	return n, nil
 }
 
 func restoreOne(ctx context.Context, r Runner, c Config, f DumpFile) error {

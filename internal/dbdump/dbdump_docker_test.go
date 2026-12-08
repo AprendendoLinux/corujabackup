@@ -188,10 +188,14 @@ func TestMySQLContainerDumpEDeRestauracao(t *testing.T) {
 	cfg := Config{Engine: EngineMySQL, Mode: ModeDocker, Exclude: []string{"mysql"}}
 	id := startSource(t, dk, "mysql:8.0", []string{"MYSQL_ROOT_PASSWORD=segredo-mysql"}, Config{Engine: EngineMySQL, User: "root", Password: "segredo-mysql"})
 	r := DockerRunner{C: dk, Container: id}
-	sql := "CREATE DATABASE app; CREATE DATABASE outro; USE app; CREATE TABLE t1 (id INT PRIMARY KEY, v VARCHAR(20)); CREATE TABLE t2 (id INT PRIMARY KEY); INSERT INTO t1 VALUES (1,'um'),(2,'dois'); USE outro; CREATE TABLE x (id INT);"
+	sql := "CREATE DATABASE app; CREATE DATABASE outro; USE app; CREATE TABLE t1 (id INT PRIMARY KEY, v VARCHAR(20)); CREATE TABLE t2 (id INT PRIMARY KEY); INSERT INTO t1 VALUES (1,'um'),(2,'dois'); USE outro; CREATE TABLE x (id INT);" +
+		// views de uma conta que não existe no servidor descartável: a segunda lê a primeira (erro 1449 sem a conta)
+		"CREATE USER 'sistema'@'%' IDENTIFIED BY 'x'; GRANT ALL ON `app%`.* TO 'sistema'@'%'; USE app;" +
+		"CREATE DEFINER='sistema'@'%' SQL SECURITY DEFINER VIEW v1 AS SELECT * FROM t1;" +
+		"CREATE DEFINER='sistema'@'%' SQL SECURITY DEFINER VIEW v2 AS SELECT * FROM v1;"
 	run(t, r, wrap("mysql", "-u", "@@USER@@"), []string{"CB_USER=root", "MYSQL_PWD=segredo-mysql"}, sql)
 	cfg.Container = id
-	runAndRestore(t, dk, cfg, map[string]int64{"app": 2, "outro": 1}, ".sql")
+	runAndRestore(t, dk, cfg, map[string]int64{"app": 4, "outro": 1}, ".sql")
 }
 
 func TestMariaDBContainerDumpEDeRestauracao(t *testing.T) {
@@ -199,9 +203,12 @@ func TestMariaDBContainerDumpEDeRestauracao(t *testing.T) {
 	id := startSource(t, dk, "mariadb:11.4", []string{"MARIADB_ROOT_PASSWORD=segredo-maria"}, Config{Engine: EngineMariaDB, User: "root", Password: "segredo-maria"})
 	r := DockerRunner{C: dk, Container: id}
 	run(t, r, wrap("mariadb|mysql", "-u", "@@USER@@"), []string{"CB_USER=root", "MYSQL_PWD=segredo-maria"},
-		"CREATE DATABASE loja; USE loja; CREATE TABLE produtos (id INT PRIMARY KEY, nome TEXT); CREATE TABLE pedidos (id INT PRIMARY KEY); INSERT INTO produtos VALUES (1,'caneta');")
+		"CREATE DATABASE loja; USE loja; CREATE TABLE produtos (id INT PRIMARY KEY, nome TEXT); CREATE TABLE pedidos (id INT PRIMARY KEY); INSERT INTO produtos VALUES (1,'caneta');"+
+			"CREATE USER 'loja'@'%' IDENTIFIED BY 'x'; GRANT ALL ON `loja%`.* TO 'loja'@'%';"+
+			"CREATE DEFINER='loja'@'%' SQL SECURITY DEFINER VIEW v1 AS SELECT * FROM produtos;"+
+			"CREATE DEFINER='loja'@'%' SQL SECURITY DEFINER VIEW v2 AS SELECT * FROM v1;")
 	cfg := Config{Engine: EngineMariaDB, Mode: ModeDocker, Container: id, Databases: []string{"loja"}}
-	runAndRestore(t, dk, cfg, map[string]int64{"loja": 2}, ".sql")
+	runAndRestore(t, dk, cfg, map[string]int64{"loja": 4}, ".sql")
 }
 
 func TestPostgresContainerDumpEDeRestauracao(t *testing.T) {

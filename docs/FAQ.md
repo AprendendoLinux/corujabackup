@@ -26,7 +26,7 @@
 
 **O S3 cobra para conferir os backups?** Não por padrão: cada parte é conferida pelo próprio S3 ao chegar (SHA-256 assinado), sem baixar o arquivo de volta. A conferência completa, que relê o arquivo, existe como opção, mas na AWS gera tráfego de saída cobrado.
 
-**Os e-mails e os PDFs seguem a minha marca?** Sim: o nome, o logo e as cores do tema escolhido em **Aparência** valem para os relatórios, os avisos de cada job, o e-mail de teste e o do código do 2FA. Só as cores de estado (verde, amarelo, vermelho) ficam fixas, para não confundir quem lê.
+**Os e-mails e os PDFs seguem a minha marca?** Sim (com visual novo desde a 0.0.57): o nome, o logo e as cores do tema escolhido em **Aparência** valem para os relatórios, os avisos de cada job, o e-mail de teste e o do código do 2FA. Só as cores de estado (verde, amarelo, vermelho) ficam fixas, para não confundir quem lê.
 
 **Dá para usar com Docker Swarm/Kubernetes?** O Server é um contêiner comum com 1 volume e 1 MySQL. O agente precisa de acesso ao sistema de arquivos do nó (DaemonSet). Não há manifestos prontos ainda.
 

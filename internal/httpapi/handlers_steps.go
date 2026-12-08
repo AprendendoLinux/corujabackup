@@ -4,6 +4,9 @@ package httpapi
 // etapa (arquivos, banco de dados ou MikroTik) é um job filho que herda tudo isso, sem agenda própria, com o próprio
 // arquivo de backup, cadeia, catálogo e restauração (o mesmo código dos jobs simples). Salvar o principal reconcilia as
 // etapas: cria as novas, atualiza as existentes e apaga as que saíram (com o histórico delas).
+//
+// Storage por etapa (0.0.58): o storage do principal é o padrão; uma etapa pode ter o próprio (ou nenhum), e cada
+// cópia em outro storage pode valer só para algumas etapas.
 
 import (
 	"context"
@@ -35,6 +38,22 @@ type stepIn struct {
 	Format      *string   `json:"format"`
 	DB          *dbIn     `json:"db"`
 	Mikrotik    *mtIn     `json:"mikrotik"`
+	// Storage: nil = mantém o que a etapa já tinha (o padrão do principal ou o próprio).
+	Storage *stepStorage `json:"storage"`
+}
+
+// stepStorage é o storage de uma etapa: o padrão do job (Own false) ou o próprio (CloudAccountID 0 = nenhum, só a
+// cópia local no agente).
+type stepStorage struct {
+	Own            bool   `json:"own"`
+	CloudAccountID int64  `json:"cloud_account_id"`
+	CloudFolder    string `json:"cloud_folder"`
+	CloudKeep      int    `json:"cloud_keep"`
+	CloudKeepDays  int    `json:"cloud_keep_days"`
+	CloudDirect    bool   `json:"cloud_direct"`
+	DestAccessID   *int64 `json:"dest_access_id"`
+	DestShare      string `json:"dest_share"`
+	DestBase       string `json:"dest_base"`
 }
 
 // saveGroup valida e grava um job com várias etapas (o principal e as etapas). Tudo é validado antes de gravar.
@@ -96,10 +115,19 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 		if child.Kind != "files" && child.Kind != "database" && child.Kind != "mikrotik" {
 			return 0, 400, "etapa \"" + st.Label + "\": tipo inválido (files, database ou mikrotik)"
 		}
-		ci := s.stepJobIn(parent, st)
+		own := child.OwnStorage
+		if st.Storage != nil {
+			own = st.Storage.Own
+		}
+		noStore := (!own && parent.CloudAccountID == nil) || (own && (st.Storage != nil && st.Storage.CloudAccountID == 0 || st.Storage == nil && child.CloudAccountID == nil))
+		if noStore && parent.Keep == 0 {
+			return 0, 400, "etapa \"" + st.Label + "\": sem storage, o backup fica só no agente; em Cópia local, mantenha pelo menos 1 cópia"
+		}
+		ci := s.stepJobIn(parent, st, own, child.ID == 0)
 		if msg := s.applyJobIn(ctx, child, ci); msg != "" {
 			return 0, 400, "etapa \"" + st.Label + "\": " + msg
 		}
+		child.OwnStorage = own
 		child.Enabled = false // quem tem agenda é o principal
 		child.StepLabel, child.StepPos = st.Label, i
 		if child.Kind == "files" && child.BackupMode == "incremental" && !incremental {
@@ -107,16 +135,9 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 		}
 		children = append(children, child)
 	}
-	copies, msg := s.buildCopies(ctx, parent, in.Copies)
+	copies, copySteps, msg := s.buildCopies(ctx, parent, in.Copies, children)
 	if msg != "" {
 		return 0, 400, msg
-	}
-	if len(copies) > 0 {
-		for _, c := range children {
-			if c.Format == "dir" || c.CloudDirect {
-				return 0, 400, "etapa \"" + c.StepLabel + "\": as cópias em outros storages valem só no formato .tar.gz, sem a gravação direta no storage"
-			}
-		}
 	}
 	parent.BackupMode, parent.FullWeekday = "full", 0
 	if incremental { // o botão "Executar agora" oferece full/incremental quando alguma etapa de arquivos é incremental
@@ -143,7 +164,7 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 		c.ParentID = &parent.ID
 		var err error
 		if c.ID == 0 {
-			_, err = s.Store.CreateJob(ctx, c)
+			c.ID, err = s.Store.CreateJob(ctx, c) // o id vale para as etapas das cópias, logo abaixo
 		} else {
 			err = s.Store.UpdateJob(ctx, c)
 		}
@@ -159,6 +180,19 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 			_ = s.Store.DeleteJob(ctx, e.ID)
 		}
 	}
+	// as etapas de cada cópia, agora com os ids (as novas acabaram de ser criadas)
+	ids := map[string]int64{}
+	for _, c := range children {
+		ids[strings.ToLower(c.StepLabel)] = c.ID
+	}
+	for i := range copies {
+		copies[i].Steps = nil
+		if i < len(copySteps) {
+			for _, name := range copySteps[i] {
+				copies[i].Steps = append(copies[i].Steps, ids[strings.ToLower(name)])
+			}
+		}
+	}
 	if err := s.Store.ReplaceJobCopies(ctx, parent.ID, copies); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return 0, 400, "uma das cópias não pertence a este job"
@@ -172,14 +206,32 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 	return parent.ID, 0, ""
 }
 
-// stepJobIn monta a definição de uma etapa: herda do principal nome, agente, agenda, pasta local, cópias e storage.
-func (s *Server) stepJobIn(parent *store.Job, st stepIn) jobIn {
+// stepJobIn monta a definição de uma etapa: herda do principal nome, agente, agenda, pasta local e cópias; o storage é o
+// do principal ou, com own, o da própria etapa (st.Storage; sem ele, fica o que a etapa já tinha).
+func (s *Server) stepJobIn(parent *store.Job, st stepIn, own, isNew bool) jobIn {
 	name := parent.Name + " - " + strings.TrimSpace(st.Label)
 	enabled := false
 	ci := jobIn{Name: &name, AgentID: &parent.AgentID, Enabled: &enabled, Cron: &parent.Cron, Timezone: &parent.Timezone,
 		DestSubdir: &parent.DestSubdir, Keep: &parent.Keep,
 		Paths: st.Paths, Excludes: st.Excludes, BackupMode: st.BackupMode, FullWeekday: st.FullWeekday, Format: st.Format, DB: st.DB, Mikrotik: st.Mikrotik}
-	if parent.CloudAccountID != nil {
+	switch {
+	case own && st.Storage != nil && st.Storage.CloudAccountID > 0:
+		o := st.Storage
+		id, acc := o.CloudAccountID, int64(0)
+		if o.DestAccessID != nil {
+			acc = *o.DestAccessID
+		}
+		folder := strings.TrimSpace(o.CloudFolder)
+		if folder == "" { // pasta automática: a do job principal (os arquivos de cada etapa têm nomes próprios)
+			folder = autoCloudFolder(s.agentName(parent.AgentID), parent.Name)
+		}
+		ci.CloudAccountID, ci.CloudFolder, ci.CloudKeep, ci.CloudKeepDays, ci.CloudDirect = &id, &folder, &o.CloudKeep, &o.CloudKeepDays, &o.CloudDirect
+		ci.DestAccessID, ci.DestShare, ci.DestBase = &acc, &o.DestShare, &o.DestBase
+	case own && st.Storage != nil, own && isNew:
+		ci.ClearCloud = true // nenhum storage: só a cópia local no agente
+	case own:
+		// mantém o storage próprio que a etapa já tinha
+	case parent.CloudAccountID != nil:
 		ci.CloudAccountID = parent.CloudAccountID
 		ci.CloudFolder, ci.CloudKeep, ci.CloudKeepDays, ci.CloudDirect = &parent.CloudFolder, &parent.CloudKeep, &parent.CloudKeepDays, &parent.CloudDirect
 		acc := int64(0)
@@ -187,7 +239,7 @@ func (s *Server) stepJobIn(parent *store.Job, st stepIn) jobIn {
 			acc = *parent.DestAccessID
 		}
 		ci.DestAccessID, ci.DestShare, ci.DestBase = &acc, &parent.DestShare, &parent.DestBase
-	} else {
+	default:
 		ci.ClearCloud = true
 	}
 	if st.Kind != "files" && st.Kind != "" {
@@ -195,4 +247,12 @@ func (s *Server) stepJobIn(parent *store.Job, st stepIn) jobIn {
 		ci.BackupMode = &mode // bancos e roteadores são sempre completos
 	}
 	return ci
+}
+
+// agentName devolve o nome do agente (para a pasta automática), ou "agente".
+func (s *Server) agentName(id int64) string {
+	if a, err := s.Store.AgentByID(context.Background(), id); err == nil {
+		return a.Name
+	}
+	return "agente"
 }

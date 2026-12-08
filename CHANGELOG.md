@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.58] - Storage por etapa e cópias por etapa
+- **Cada etapa no seu storage:** num job com várias etapas, o storage escolhido no passo **Storage** passa a ser o **padrão das etapas**, e o novo bloco **Storage de cada etapa** deixa cada uma usar o padrão, **outro storage** (com acesso, compartilhamento ou bucket, pasta e retenção próprios) ou **nenhum** (o backup fica só no agente). Exemplo: os arquivos do site no NAS, o banco no Google Drive e as configurações só no agente, tudo na mesma agenda. Para manter tudo no mesmo lugar, deixe as etapas no padrão: é assim que os jobs existentes continuam.
+- **Cópias por etapa:** cada cópia em outro storage ganha **Etapas copiadas**: **Todas** (inclusive as etapas criadas depois) ou só as marcadas. As etapas que não podem ter cópia (sem storage, em pasta ou com a gravação direta) aparecem desabilitadas, com o motivo.
+- **Trocar o storage padrão** leva junto só as etapas que o usam; as com storage próprio ficam como estão. Remover uma etapa remove também as cópias que eram só dela.
+- **Novas checagens:** o Server recusa uma cópia no mesmo lugar do storage de uma etapa que ela copia, uma cópia de etapa sem storage e uma etapa sem storage num job que não guarda cópias no agente (o backup seria apagado). A revisão do job mostra o storage de cada etapa e as etapas de cada cópia.
+- **Sem atualizar agentes:** cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias. A mudança é só no Server (migração 025) e na interface.
+
 ## [0.0.57] - Restaurar banco com outro nome e visual novo dos e-mails e PDFs
 - **Restaurar como banco novo funciona com views de outros usuários:** no MySQL e no MariaDB, restaurar um banco com outro nome (ex.: `clubenaval12` → `clubenaval12_rest`) falhava com `ERROR 1356 ... references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them` quando as views eram de um usuário com permissão só no banco original. Agora, na cópia com outro nome, as views, triggers, rotinas e eventos passam a pertencer ao usuário que faz a restauração (`DEFINER=CURRENT_USER`), e o log da restauração diz quantos objetos mudaram de dono.
 - **O original não muda:** sobrescrever o próprio banco (mesmo nome) restaura o dump exatamente como está, com os donos originais. As linhas de dados nunca são alteradas.

@@ -3,13 +3,16 @@ package store
 // Vários storages por job (0.0.47): além do storage principal, o job pode mandar o mesmo arquivo a outros storages.
 // Uma cópia tem os mesmos campos de storage do job (conta, pasta, retenção, acesso e local de rede); Job.WithCopy monta
 // um job "virtual" com o storage da cópia, e assim o envio, a conferência, a retenção e a leitura usam o mesmo código
-// do storage principal. Jobs com várias etapas guardam as cópias no principal; as etapas as herdam.
+// do storage principal. Jobs com várias etapas guardam as cópias no principal; as etapas as herdam, e cada cópia pode
+// valer só para algumas etapas (Steps, 0.0.58).
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // CopyWarnPrefix abre o erro de uma execução cujo único aviso é uma cópia que falhou (igual ao do agente).
@@ -29,6 +32,21 @@ type JobCopy struct {
 	DestAccessID   *int64 `json:"dest_access_id"`
 	DestShare      string `json:"dest_share"`
 	DestBase       string `json:"dest_base"`
+	// Steps: num job com várias etapas, os ids das etapas que vão para esta cópia (vazio = todas, inclusive as novas).
+	Steps []int64 `json:"steps"`
+}
+
+// ForStep diz se a cópia vale para a etapa stepID.
+func (c JobCopy) ForStep(stepID int64) bool {
+	return len(c.Steps) == 0 || slices.Contains(c.Steps, stepID)
+}
+
+func stepsJSON(ids []int64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(ids)
+	return string(b)
 }
 
 // WithCopy devolve o job com o storage da cópia no lugar do principal (sem gravação direta: a cópia sai do arquivo do
@@ -45,12 +63,16 @@ func (j Job) WithCopy(c JobCopy) Job {
 	return j
 }
 
-const copyCols = "id, job_id, pos, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, dest_access_id, dest_share, dest_base"
+const copyCols = "id, job_id, pos, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, dest_access_id, dest_share, dest_base, steps"
 
 func scanCopy(r interface{ Scan(...any) error }) (JobCopy, error) {
 	var c JobCopy
 	var acc sql.NullInt64
-	err := r.Scan(&c.ID, &c.JobID, &c.Pos, &c.CloudAccountID, &c.CloudFolder, &c.CloudKeep, &c.CloudKeepDays, &acc, &c.DestShare, &c.DestBase)
+	var steps string
+	err := r.Scan(&c.ID, &c.JobID, &c.Pos, &c.CloudAccountID, &c.CloudFolder, &c.CloudKeep, &c.CloudKeepDays, &acc, &c.DestShare, &c.DestBase, &steps)
+	if steps != "" {
+		_ = json.Unmarshal([]byte(steps), &c.Steps)
+	}
 	if acc.Valid {
 		v := acc.Int64
 		c.DestAccessID = &v
@@ -94,10 +116,20 @@ func (s *Store) AllJobCopies(ctx context.Context) (map[int64][]JobCopy, error) {
 	return out, rows.Err()
 }
 
-// CopiesOf devolve as cópias que valem para o job: as dele ou, numa etapa, as do job principal.
+// CopiesOf devolve as cópias que valem para o job: as dele ou, numa etapa, as do job principal que valem para ela.
 func (s *Store) CopiesOf(ctx context.Context, j *Job) ([]JobCopy, error) {
 	if j.ParentID != nil {
-		return s.JobCopies(ctx, *j.ParentID)
+		all, err := s.JobCopies(ctx, *j.ParentID)
+		if err != nil {
+			return nil, err
+		}
+		out := []JobCopy{}
+		for _, c := range all {
+			if c.ForStep(j.ID) {
+				out = append(out, c)
+			}
+		}
+		return out, nil
 	}
 	return s.JobCopies(ctx, j.ID)
 }
@@ -137,8 +169,8 @@ func (s *Store) ReplaceJobCopies(ctx context.Context, jobID int64, list []JobCop
 			acc = sql.NullInt64{Int64: *c.DestAccessID, Valid: true}
 		}
 		if c.ID != 0 {
-			res, err := tx.ExecContext(ctx, `UPDATE job_copies SET pos=?, cloud_account_id=?, cloud_folder=?, cloud_keep=?, cloud_keep_days=?, dest_access_id=?, dest_share=?, dest_base=?
-  WHERE id=? AND job_id=?`, i, c.CloudAccountID, c.CloudFolder, c.CloudKeep, c.CloudKeepDays, acc, c.DestShare, c.DestBase, c.ID, jobID)
+			res, err := tx.ExecContext(ctx, `UPDATE job_copies SET pos=?, cloud_account_id=?, cloud_folder=?, cloud_keep=?, cloud_keep_days=?, dest_access_id=?, dest_share=?, dest_base=?, steps=?
+  WHERE id=? AND job_id=?`, i, c.CloudAccountID, c.CloudFolder, c.CloudKeep, c.CloudKeepDays, acc, c.DestShare, c.DestBase, stepsJSON(c.Steps), c.ID, jobID)
 			if err != nil {
 				return err
 			}
@@ -152,8 +184,8 @@ func (s *Store) ReplaceJobCopies(ctx context.Context, jobID int64, list []JobCop
 				}
 			}
 		} else {
-			res, err := tx.ExecContext(ctx, `INSERT INTO job_copies (job_id, pos, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, dest_access_id, dest_share, dest_base)
-  VALUES (?,?,?,?,?,?,?,?,?)`, jobID, i, c.CloudAccountID, c.CloudFolder, c.CloudKeep, c.CloudKeepDays, acc, c.DestShare, c.DestBase)
+			res, err := tx.ExecContext(ctx, `INSERT INTO job_copies (job_id, pos, cloud_account_id, cloud_folder, cloud_keep, cloud_keep_days, dest_access_id, dest_share, dest_base, steps)
+  VALUES (?,?,?,?,?,?,?,?,?,?)`, jobID, i, c.CloudAccountID, c.CloudFolder, c.CloudKeep, c.CloudKeepDays, acc, c.DestShare, c.DestBase, stepsJSON(c.Steps))
 			if err != nil {
 				return err
 			}

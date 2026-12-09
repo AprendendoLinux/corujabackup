@@ -124,6 +124,9 @@ Cada job pode **seguir a estratégia**, ter **eventos e destinatários próprios
   - **CPU:** metade dos núcleos (de 1 a 8), ajustável com `CORUJA_THREADS`.
   - **Memória:** ~100 MB, mais ~0,4 KB por arquivo da origem no pico de um incremental (o retrato anterior e o novo; 0.0.49). 1 milhão de arquivos ≈ 450 MB. No envio, conte também até 64 MiB por pedaço para as nuvens ou 128 MiB de partes para o S3.
 
+## Problemas (0.0.61)
+A página **Problemas** (menu Operação) lista o que deu errado e como foi resolvido. O Server abre um problema quando um job falha, termina com aviso ou perde o horário (um por job, enquanto não for resolvido) e quando um agente fica mais de 15 minutos sem contato. O problema se resolve sozinho no próximo backup que der certo (ou quando o agente volta), e o Coruja registra o que mudou no meio do caminho: atualização do agente ou do Server e alteração no job. Operadores e administradores podem escrever uma nota e marcar um problema como resolvido à mão (por exemplo, um job pausado de vez), contando o que foi feito. As notas ficam na auditoria (`problem.note`, `problem.resolve`).
+
 ## Andamento e falhas (0.0.60)
 Cada execução mostra a fase em curso com barra, percentual, quantidade feita, velocidade e tempo restante (no Histórico e na lista de Jobs). Uma execução que falha ou termina com aviso traz, além do motivo, o bloco **O que fazer**, montado pelo Server a partir do erro. O mesmo bloco vai no e-mail, no Telegram e no PDF.
 

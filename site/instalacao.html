@@ -187,7 +187,7 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <thead><tr><th>Tag</th><th>O que é</th><th>Quando usar</th></tr></thead>
 <tbody>
 <tr><td><code>:latest</code></td><td>Sempre a versão mais nova</td><td>O padrão. Para atualizar: baixar a imagem de novo e recriar o contêiner, sem editar a stack</td></tr>
-<tr><td><code>:0.0.60</code></td><td>Uma versão exata, que nunca muda</td><td>Para controlar a versão de cada máquina, ou para voltar a uma versão anterior</td></tr>
+<tr><td><code>:0.0.61</code></td><td>Uma versão exata, que nunca muda</td><td>Para controlar a versão de cada máquina, ou para voltar a uma versão anterior</td></tr>
 </tbody>
 </table></div>
 <p>Imagens: <code>ghcr.io/aprendendolinux/corujabackup-server</code> e <code>ghcr.io/aprendendolinux/corujabackup-agent</code>, para amd64 e arm64. O que mudou em cada versão está no <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">CHANGELOG</a>.</p>
@@ -278,7 +278,7 @@ sudo rm /var/lib/coruja-agent/agent.json
 sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
 sudo systemctl start coruja-agent</pre>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.60 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.61 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

@@ -251,6 +251,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/jobs/{id}", s.authed(roleOperator, s.deleteJob))
 	mux.HandleFunc("POST /api/jobs/{id}/run", s.authed(roleOperator, s.runJobNow))
 	mux.HandleFunc("GET /api/runs", s.authed(roleAny, s.listRuns))
+	mux.HandleFunc("GET /api/problems", s.authed(roleAny, s.listProblems))
+	mux.HandleFunc("PATCH /api/problems/{id}", s.authed(roleOperator, s.noteProblem))
 	mux.HandleFunc("GET /api/runs/{id}", s.authed(roleAny, s.getRun))
 	mux.HandleFunc("GET /api/runs/{id}/stream", s.authed(roleAny, s.streamRun))
 	mux.HandleFunc("POST /api/runs/{id}/cancel", s.authed(roleOperator, s.cancelRun))

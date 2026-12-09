@@ -187,7 +187,11 @@ func (r *rpcConn) call(ctx context.Context, prog, vers, proc uint32, args []byte
 	select {
 	case rep = <-ch:
 	case <-ctx.Done():
-		r.close(ctx.Err())
+		// só este pedido é abandonado: a resposta, quando chegar, é descartada. Fechar a conexão aqui derrubaria as
+		// outras chamadas (ex.: fechar um leitor com leituras antecipadas em andamento estragava o renomear seguinte)
+		r.mu.Lock()
+		delete(r.pending, x)
+		r.mu.Unlock()
 		return nil, ctx.Err()
 	case <-t.C:
 		err := errors.New("o servidor NFS parou de responder")

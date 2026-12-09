@@ -183,3 +183,8 @@ body { background: var(--bg); color: var(--text); font-family: system-ui, -apple
   /* a caixa em volta da tabela some: os cartões já têm borda e fundo */
   .tabela-cards-caixa:has(> table.tabela-cards) { overflow: visible !important; border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; }
 }
+
+/* barra de andamento sem total conhecido (0.0.60): um trecho que corre de um lado ao outro */
+@keyframes progresso-corre { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.progresso-indeterminado { animation: progresso-corre 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .progresso-indeterminado { animation: none; width: 100%; opacity: .35; } }

@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"github.com/AprendendoLinux/corujabackup/internal/diagnose"
 	"strings"
 	"time"
 )
@@ -28,13 +30,15 @@ type Run struct {
 	Error        string     `json:"error"`
 	CreatedAt    time.Time  `json:"created_at"`
 
-	Phase           string `json:"phase"`
-	ProgressPct     int    `json:"progress_pct"`
-	CloudStatus     string `json:"cloud_status"`
-	CloudPath       string `json:"cloud_path"`
-	CloudHash       string `json:"cloud_hash"`
-	CloudVerifiedBy string `json:"cloud_verified_by"`
-	BackupKind      string `json:"backup_kind"` // full | incremental
+	Phase       string `json:"phase"`
+	ProgressPct int    `json:"progress_pct"`
+	// Progress: o andamento detalhado enquanto roda (0.0.60); nil quando o agente não informa (agentes antigos) ou terminou
+	Progress        *Progress `json:"progress,omitempty"`
+	CloudStatus     string    `json:"cloud_status"`
+	CloudPath       string    `json:"cloud_path"`
+	CloudHash       string    `json:"cloud_hash"`
+	CloudVerifiedBy string    `json:"cloud_verified_by"`
+	BackupKind      string    `json:"backup_kind"` // full | incremental
 	// DestName: o storage em que o backup ficou ("nas-cpd › /volume1/backups"), como era quando a execução terminou
 	DestName string `json:"dest_name"`
 	// CancelRequested: alguém pediu para cancelar e o agente ainda está interrompendo (só faz sentido enquanto roda)
@@ -44,6 +48,21 @@ type Run struct {
 	// CopiesTotal e CopiesOK: as cópias em outros storages desta execução e quantas foram conferidas (0.0.47)
 	CopiesTotal int `json:"copies_total"`
 	CopiesOK    int `json:"copies_ok"`
+	// Hint: o que provavelmente aconteceu e o que fazer, a partir do erro (0.0.60; vazio quando não há dica)
+	Hint string `json:"hint,omitempty"`
+}
+
+// Progress é o andamento detalhado de uma execução em curso (0.0.60). Total 0 = total ainda desconhecido; Unit diz o que
+// Done/Total/Rate contam ("bytes" ou "items"); ETA em segundos (0 = sem estimativa); Step/Steps só nos jobs com etapas.
+type Progress struct {
+	Done   int64  `json:"done"`
+	Total  int64  `json:"total"`
+	Unit   string `json:"unit,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Rate   int64  `json:"rate,omitempty"`
+	ETA    int64  `json:"eta,omitempty"`
+	Step   int    `json:"step,omitempty"`
+	Steps  int    `json:"steps,omitempty"`
 }
 
 type RunLog struct {
@@ -55,16 +74,17 @@ type RunLog struct {
 
 const runSelect = `SELECT r.id, r.uid, r.job_id, j.name, r.agent_id, a.name, r.trigger_kind, r.scheduled_for, r.status, r.started_at, r.finished_at,
   r.bytes_source, r.bytes_output, r.files, r.sha256, r.output_name, COALESCE(r.error,''), r.created_at,
-  r.phase, r.progress_pct, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,''), r.dest_name,
+  r.phase, r.progress_pct, r.progress, r.cloud_status, r.cloud_path, r.cloud_hash, r.cloud_verified_by, r.backup_kind, r.cancel_requested_at IS NOT NULL, COALESCE(r.group_uid,''), r.dest_name,
   (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id), (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id AND rc.status='ok')
   FROM runs r JOIN jobs j ON j.id=r.job_id JOIN agents a ON a.id=r.agent_id `
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
 	var sf, st, fi sql.NullTime
+	var prog string
 	if err := r.Scan(&x.ID, &x.UID, &x.JobID, &x.JobName, &x.AgentID, &x.AgentName, &x.Trigger, &sf, &x.Status, &st, &fi,
 		&x.BytesSource, &x.BytesOutput, &x.Files, &x.SHA256, &x.OutputName, &x.Error, &x.CreatedAt,
-		&x.Phase, &x.ProgressPct, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID, &x.DestName, &x.CopiesTotal, &x.CopiesOK); err != nil {
+		&x.Phase, &x.ProgressPct, &prog, &x.CloudStatus, &x.CloudPath, &x.CloudHash, &x.CloudVerifiedBy, &x.BackupKind, &x.CancelRequested, &x.GroupUID, &x.DestName, &x.CopiesTotal, &x.CopiesOK); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -72,6 +92,15 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	}
 	if sf.Valid {
 		x.ScheduledFor = &sf.Time
+	}
+	if x.Error != "" && x.Status != "ok" {
+		x.Hint = diagnose.Hint(x.Error)
+	}
+	if prog != "" && (x.Status == "running" || x.Status == "queued") {
+		var p Progress
+		if json.Unmarshal([]byte(prog), &p) == nil {
+			x.Progress = &p
+		}
 	}
 	if st.Valid {
 		x.StartedAt = &st.Time
@@ -117,6 +146,7 @@ type Report struct {
 
 	Phase           string
 	ProgressPct     int
+	Progress        *Progress // andamento detalhado (0.0.60)
 	CloudStatus     string
 	CloudPath       string
 	CloudHash       string
@@ -202,7 +232,7 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 		if kind != "incremental" {
 			kind = "full"
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE runs SET phase='', progress_pct=?, cloud_status=?, cloud_path=?, cloud_hash=?, cloud_verified_by=?, backup_kind=? WHERE id=?",
+		if _, err := tx.ExecContext(ctx, "UPDATE runs SET phase='', progress='', progress_pct=?, cloud_status=?, cloud_path=?, cloud_hash=?, cloud_verified_by=?, backup_kind=? WHERE id=?",
 			r.ProgressPct, cloudStatusOrNone(r.CloudStatus), r.CloudPath, r.CloudHash, r.CloudVerifiedBy, kind, id); err != nil {
 			return false, 0, err
 		}
@@ -219,7 +249,13 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 			}
 		}
 		if r.Phase != "" {
-			if _, err := tx.ExecContext(ctx, "UPDATE runs SET phase=?, progress_pct=? WHERE id=? AND status IN ('queued','running')", r.Phase, r.ProgressPct, id); err != nil {
+			prog := ""
+			if r.Progress != nil {
+				if b, err := json.Marshal(r.Progress); err == nil && len(b) <= 1000 {
+					prog = string(b)
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE runs SET phase=?, progress_pct=?, progress=? WHERE id=? AND status IN ('queued','running')", r.Phase, r.ProgressPct, prog, id); err != nil {
 				return false, 0, err
 			}
 		}

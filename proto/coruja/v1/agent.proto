@@ -219,6 +219,16 @@ message RunReport {
   string backup_kind = 23;         // "full" | "incremental"
   string group_uid = 24;           // etapa de um job com várias etapas: run_uid da execução do principal
   repeated CopyResult copies = 25; // FINISHED: o resultado de cada cópia em outro storage (0.0.47)
+  // andamento detalhado (0.0.60): o que está sendo feito agora, quanto já foi e quanto falta. total 0 = ainda sem total
+  // conhecido (a interface mostra só o que já foi); unit diz o que done/total contam: "bytes" ou "items"
+  int64 progress_done = 26;
+  int64 progress_total = 27;
+  string progress_unit = 28;
+  string phase_detail = 29;        // ex.: "banco cadsocio_cn_PD (3 de 29)", "cópia 1 de 2: Amazon"
+  int64 progress_rate = 30;        // por segundo, na unidade de progress_unit (média dos últimos segundos)
+  int64 progress_eta_s = 31;       // segundos estimados para terminar a fase; 0 = sem estimativa
+  int32 step_index = 32;           // job com várias etapas: etapa em andamento (1..step_count)
+  int32 step_count = 33;
 }
 
 // ---- Fase 3: envio para a nuvem ------------------------------------------------------------------------------------

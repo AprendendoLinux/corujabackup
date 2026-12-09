@@ -1,6 +1,7 @@
 package dbdump
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,12 +52,33 @@ type Config struct {
 
 type Hooks struct {
 	Logf func(level, format string, args ...any)
+	// Progress, se informado, recebe o andamento (0.0.60): a fase (PhaseDump ou PhaseRestoreTest), o detalhe (o banco
+	// em curso), a unidade ("bytes" ou "items"), quanto já foi e o total.
+	Progress func(phase, detail, unit string, done, total int64)
 }
+
+// Fases informadas em Hooks.Progress.
+const (
+	PhaseDump        = "dumping"
+	PhaseRestoreTest = "restore_test"
+)
 
 func (h Hooks) log(level, f string, a ...any) {
 	if h.Logf != nil {
 		h.Logf(level, f, a...)
 	}
+}
+
+func (h Hooks) progress(phase, detail, unit string, done, total int64) {
+	if h.Progress != nil {
+		h.Progress(phase, detail, unit, done, total)
+	}
+}
+
+// FailedDB é um banco que não pôde ser salvo (os outros seguem: 0.0.60).
+type FailedDB struct {
+	DB  string `json:"database"`
+	Err string `json:"error"`
 }
 
 var dbNameRE = regexp.MustCompile(`^[A-Za-z0-9_.$@-]{1,64}$`)
@@ -132,6 +154,10 @@ type Output struct {
 	Warnings int
 	Engine   string
 	Notes    []string // linhas de resumo (ex.: resultado do teste de restauração)
+	// Failed: os bancos que não puderam ser salvos. Os outros foram salvos normalmente; quem chama decide o estado final
+	// (um backup parcial nunca é entregue como completo).
+	Failed []FailedDB
+	Total  int // bancos que deveriam ser salvos
 }
 
 type Manifest struct {
@@ -227,8 +253,9 @@ func filterDBs(all []string, cfg Config, e engine) []string {
 	return out
 }
 
-// Run faz o dump de todos os bancos selecionados para workdir e devolve o que foi gerado. Falha se qualquer banco
-// não puder ser salvo e conferido (um backup parcial não é entregue como se estivesse completo).
+// Run faz o dump de todos os bancos selecionados para workdir e devolve o que foi gerado. Um banco que não pode ser
+// salvo não impede os outros (0.0.60): ele vai para Output.Failed, com o motivo, e quem chama marca a execução como
+// falha mesmo assim (um backup parcial nunca é entregue como completo). Run só falha sozinho quando nenhum banco foi salvo.
 func Run(ctx context.Context, cfg Config, r Runner, dk *dockerapi.Client, workdir string, h Hooks) (*Output, error) {
 	e := newEngine(cfg.Engine)
 	if err := os.MkdirAll(workdir, 0o750); err != nil {
@@ -261,29 +288,82 @@ func Run(ctx context.Context, cfg Config, r Runner, dk *dockerapi.Client, workdi
 	if len(dbs) == 0 {
 		return nil, errors.New("nenhum banco para salvar (todos foram excluídos ou o servidor está vazio)")
 	}
-	out := &Output{Dir: workdir, Engine: cfg.Engine, Version: e.version(ctx, r, cfg)}
+	out := &Output{Dir: workdir, Engine: cfg.Engine, Version: e.version(ctx, r, cfg), Total: len(dbs)}
 	h.log("info", "versão do servidor: %s · %d banco(s): %s", out.Version, len(dbs), strings.Join(dbs, ", "))
 
+	// andamento: pelo tamanho de cada banco quando o servidor informa (um banco grande não trava a barra); senão, por banco
+	unit, weights := "items", map[string]int64{}
+	var total int64
+	if sz, ok := e.(interface {
+		sizes(ctx context.Context, r Runner, c Config) (map[string]int64, error)
+	}); ok {
+		if m, err := sz.sizes(ctx, r, cfg); err == nil && len(m) > 0 {
+			unit, weights = "bytes", m
+		}
+	}
 	for _, db := range dbs {
+		if unit == "bytes" {
+			weights[db] = max(weights[db], 1<<10) // banco vazio ainda conta um pouco
+		} else {
+			weights[db] = 1
+		}
+		total += weights[db]
+	}
+	var done int64
+	for i, db := range dbs {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		f, warn, err := dumpOne(ctx, e, cfg, r, db, workdir)
+		detail := fmt.Sprintf("banco %s (%d de %d)", db, i+1, len(dbs))
+		h.progress(PhaseDump, detail, unit, done, total)
+		w := weights[db]
+		on := func(n int64) {
+			if unit == "bytes" {
+				h.progress(PhaseDump, detail, unit, done+min(n, w), total)
+			}
+		}
+		f, warn, forced, err := dumpOne(ctx, e, cfg, r, db, workdir, on, h)
+		done += w
+		if err == nil {
+			if cerr := e.check(ctx, r, cfg, f.Path, db); cerr != nil {
+				err = fmt.Errorf("o dump não passou na conferência estrutural: %w", cerr)
+				os.Remove(f.Path)
+			}
+		}
 		if err != nil {
-			return nil, fmt.Errorf("banco %s: %w", db, err)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			out.Failed = append(out.Failed, FailedDB{DB: db, Err: err.Error()})
+			h.log("error", "banco %s: NÃO FOI SALVO: %v", db, err)
+			continue
 		}
 		if warn != "" {
 			out.Warnings++
 			h.log("warn", "banco %s: %s", db, warn)
 		}
-		if err := e.check(ctx, r, cfg, f.Path, db); err != nil {
-			return nil, fmt.Errorf("banco %s: o dump não passou na conferência estrutural: %w", db, err)
+		var counted bool
+		if forced {
+			// salvo sem os objetos com erro: a conferência da restauração compara com o que está no arquivo, e não
+			// com a origem (que ainda tem os objetos quebrados)
+			if n, err := countDumpObjects(f.Path); err == nil {
+				f.Tables, counted = n, true
+			}
 		}
-		if n, err := e.count(ctx, r, cfg, db); err == nil {
-			f.Tables = n
+		if !counted {
+			if n, err := e.count(ctx, r, cfg, db); err == nil {
+				f.Tables = n
+			}
 		}
 		h.log("info", "banco %s: %s, %d tabela(s)/coleção(ões), conferido", db, humanBytes(f.Bytes), f.Tables)
 		out.Files = append(out.Files, f)
+	}
+	h.progress(PhaseDump, "", unit, total, total)
+	if len(out.Files) == 0 {
+		if len(out.Failed) == 1 {
+			return nil, fmt.Errorf("banco %s: %s", out.Failed[0].DB, out.Failed[0].Err)
+		}
+		return nil, fmt.Errorf("nenhum dos %d bancos pôde ser salvo (o primeiro erro: banco %s: %s)", len(dbs), out.Failed[0].DB, out.Failed[0].Err)
 	}
 	if g, ok := e.(interface {
 		globals(ctx context.Context, r Runner, c Config, w io.Writer) error
@@ -312,30 +392,62 @@ func Run(ctx context.Context, cfg Config, r Runner, dk *dockerapi.Client, workdi
 	return out, nil
 }
 
-func dumpOne(ctx context.Context, e engine, cfg Config, r Runner, db, dir string) (DumpFile, string, error) {
+// forceDumper é um motor que sabe refazer o dump ignorando objetos com erro (MySQL/MariaDB: --force), para quando só
+// algumas views ou rotinas estão quebradas na origem (ex.: uma view que aponta para um banco que não existe mais).
+type forceDumper interface {
+	retryForced(err error) bool
+	dumpForced(ctx context.Context, r Runner, c Config, db string, w io.Writer) (warn string, err error)
+}
+
+func dumpOne(ctx context.Context, e engine, cfg Config, r Runner, db, dir string, on func(int64), h Hooks) (_ DumpFile, _ string, forced bool, _ error) {
 	name := db + e.ext()
 	path := filepath.Join(dir, name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
 	if err != nil {
-		return DumpFile{}, "", err
+		return DumpFile{}, "", false, err
 	}
-	warn, derr := e.dump(ctx, r, cfg, db, f)
+	warn, derr := e.dump(ctx, r, cfg, db, &countWriter{w: f, on: on})
+	if fd, ok := e.(forceDumper); ok && derr != nil && ctx.Err() == nil && fd.retryForced(derr) {
+		// um objeto quebrado na origem (view, rotina) não deve custar o banco inteiro: refaz pulando só o que dá erro
+		h.log("warn", "banco %s: %v", db, derr)
+		h.log("warn", "banco %s: refazendo o dump pulando os objetos com erro (o resto do banco é salvo normalmente)", db)
+		if _, err := f.Seek(0, io.SeekStart); err == nil && f.Truncate(0) == nil {
+			warn, derr = fd.dumpForced(ctx, r, cfg, db, &countWriter{w: f, on: on})
+			forced = true
+		}
+	}
 	cerr := f.Close()
 	if derr != nil {
 		os.Remove(path)
-		return DumpFile{}, "", derr
+		return DumpFile{}, "", false, derr
 	}
 	if cerr != nil {
-		return DumpFile{}, "", cerr
+		return DumpFile{}, "", false, cerr
 	}
 	df, err := fileInfo(path, name, db)
 	if err != nil {
-		return DumpFile{}, "", err
+		return DumpFile{}, "", false, err
 	}
 	if df.Bytes == 0 {
-		return DumpFile{}, "", errors.New("o dump saiu vazio")
+		return DumpFile{}, "", false, errors.New("o dump saiu vazio")
 	}
-	return df, warn, nil
+	return df, warn, forced, nil
+}
+
+// countWriter conta o que passa e informa o total escrito (andamento do dump).
+type countWriter struct {
+	w  io.Writer
+	n  int64
+	on func(int64)
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	if c.on != nil && n > 0 {
+		c.on(c.n)
+	}
+	return n, err
 }
 
 func fileInfo(path, name, db string) (DumpFile, error) {
@@ -363,4 +475,36 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// dumpObjectRE: as tabelas e views criadas num dump do MySQL/MariaDB (a view aparece duas vezes: a estrutura
+// provisória e a definitiva; por isso os nomes são contados sem repetir).
+var dumpObjectRE = regexp.MustCompile("^(?:/\\*!\\d+ )?CREATE (?:TABLE|[^`]*VIEW) `((?:[^`]|``)+)`")
+
+// countDumpObjects conta as tabelas e views que estão no arquivo de um dump do MySQL/MariaDB.
+func countDumpObjects(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	// linha a linha, sem limite de tamanho: os INSERTs podem ser enormes, e só o começo de cada linha interessa
+	seen := map[string]bool{}
+	br := bufio.NewReaderSize(f, 64<<10)
+	start := true
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if start {
+			if m := dumpObjectRE.FindSubmatch(chunk); m != nil {
+				seen[string(m[1])] = true
+			}
+		}
+		start = err == nil // ErrBufferFull: o resto da linha vem no próximo pedaço
+		if err == io.EOF {
+			return int64(len(seen)), nil
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return 0, err
+		}
+	}
 }

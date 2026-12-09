@@ -65,6 +65,9 @@ type Result struct {
 	Files       int64
 	SHA256      string
 	Warnings    int
+	// Partial: o backup foi gerado e enviado, mas falta parte do que devia conter (ex.: bancos que não puderam ser
+	// salvos). A execução termina como falha, com este texto como motivo, mesmo com o arquivo conferido (0.0.60).
+	Partial string
 }
 
 type Hooks struct {
@@ -192,6 +195,15 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 
 	fail := func(err error) (Result, error) { tw.Close(); bg.Close(); out.abort(); return res, err }
 
+	// andamento: o total vem da medição das origens, que corre em paralelo (só metadados)
+	m := MeterFrom(ctx)
+	m.Phase(PhaseArchiving, "", UnitBytes, 0)
+	mctx, stopMeasure := context.WithCancel(ctx)
+	measured := make(chan struct{})
+	go func() { measureSources(mctx, m, UnitBytes, job, hostRoot, backupDir, dest, prefix); close(measured) }()
+	endMeasure := func() { stopMeasure(); <-measured } // a medição nunca sobrevive à compactação (canal fechado: chamar de novo não trava)
+	defer endMeasure()
+
 	// a varredura das pastas e a leitura dos arquivos pequenos correm à frente, em paralelo; o tar é escrito aqui, na ordem
 	walkErr := prefetchWalk(ctx, job, hostRoot, backupDir, dest, prefix, h, &res, inc, func(it *walkItem) error {
 		cur, logical, info, link := it.cur, it.logical, it.info, it.link
@@ -205,8 +217,12 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 			meta.A, meta.B = inc.archiveOf(logical)
 			record()
 			inc.same++
+			if mode.IsRegular() {
+				m.Add(info.Size()) // já está na cadeia: conta como feito
+			}
 			return nil
 		}
+		m.Note(logical)
 		hdr, err := tar.FileInfoHeader(info, link)
 		if err != nil {
 			res.Warnings++
@@ -226,6 +242,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 				if pre.openErr != nil {
 					h.log("warn", "sem permissão para ler %s: %v", logical, pre.openErr)
 					res.Warnings++
+					m.Add(info.Size())
 					return nil
 				}
 				if pre.err != nil {
@@ -239,11 +256,13 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 					return err
 				}
 				n = int64(len(pre.data))
+				m.Add(n)
 			} else {
 				src, err := os.Open(cur)
 				if err != nil {
 					h.log("warn", "sem permissão para ler %s: %v", logical, err)
 					res.Warnings++
+					m.Add(info.Size())
 					return nil
 				}
 				defer src.Close()
@@ -251,7 +270,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 					return err
 				}
 				meta.B = bg.current()
-				if n, err = io.Copy(tw, io.LimitReader(ctxRd(ctx, src), hdr.Size)); err != nil {
+				if n, err = io.Copy(tw, io.LimitReader(ctxRd(ctx, m.Reader(src)), hdr.Size)); err != nil {
 					return err
 				}
 			}
@@ -288,6 +307,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		}
 		return nil
 	})
+	endMeasure() // antes da conferência: a medição não pode mexer na fase seguinte
 	if walkErr != nil {
 		return fail(walkErr)
 	}

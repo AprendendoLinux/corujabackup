@@ -63,6 +63,7 @@ type RunRow struct {
 	CloudPath   string
 	VerifiedBy  string
 	Error       string
+	Hint        string // o que fazer, a partir do erro (0.0.60)
 	OutputName  string
 	BackupKind  string   // full | incremental
 	Dest        string   // storage em que o backup ficou ("nas-cpd › /volume1/backup")

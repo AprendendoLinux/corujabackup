@@ -28,14 +28,14 @@ func dockerOrSkip(t *testing.T) *dockerapi.Client {
 	return dk
 }
 
-func startSource(t *testing.T, dk *dockerapi.Client, image string, env []string, c Config) string {
+func startSource(t *testing.T, dk *dockerapi.Client, image string, env []string, c Config, cmd ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	if err := dk.Pull(ctx, image); err != nil {
 		t.Fatalf("pull %s: %v", image, err)
 	}
-	id, err := dk.Create(ctx, dockerapi.CreateOptions{Image: image, Env: env, Memory: 2 << 30, Labels: map[string]string{"coruja.test": "1"}})
+	id, err := dk.Create(ctx, dockerapi.CreateOptions{Image: image, Env: env, Cmd: cmd, Memory: 2 << 30, Labels: map[string]string{"coruja.test": "1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,4 +280,53 @@ func TestContainerInexistenteEBancoInvalido(t *testing.T) {
 	if err := (Config{Engine: "oracle", Mode: ModeDocker, Container: "x"}).validate(); err == nil {
 		t.Fatal("motor desconhecido deveria falhar")
 	}
+}
+
+// 0.0.60: o caso real do tokio e do dallas, num MySQL com GTID ligado.
+//   - "quebrado" tem uma view que aponta para um banco que não existe mais: o dump normal falha, a nova tentativa com
+//     --force salva o banco sem a view, com aviso, e os outros bancos não são afetados;
+//   - "aaa" tem uma view que lê uma tabela de "zzz" (vem antes na ordem alfabética): o teste de restauração tenta de novo
+//     depois dos outros e passa;
+//   - com GTID, cada dump traz SET @@GLOBAL.GTID_PURGED, que precisa ser ignorado ao restaurar mais de um banco.
+func TestMySQLViewQuebradaDependenciaEGTID(t *testing.T) {
+	dk := dockerOrSkip(t)
+	cfg := Config{Engine: EngineMySQL, Mode: ModeDocker, Exclude: []string{"mysql"}}
+	id := startSource(t, dk, "mysql:8.0", []string{"MYSQL_ROOT_PASSWORD=segredo-gtid"}, Config{Engine: EngineMySQL, User: "root", Password: "segredo-gtid"},
+		"mysqld", "--gtid-mode=ON", "--enforce-gtid-consistency=ON")
+	r := DockerRunner{C: dk, Container: id}
+	sql := "CREATE DATABASE zzz; CREATE TABLE zzz.socio (id INT PRIMARY KEY, nome VARCHAR(20)); INSERT INTO zzz.socio VALUES (1,'a'),(2,'b');" +
+		"CREATE DATABASE aaa; CREATE TABLE aaa.consulta (id INT PRIMARY KEY, socio INT); CREATE VIEW aaa.v_socio AS SELECT c.id, s.nome FROM aaa.consulta c JOIN zzz.socio s ON s.id = c.socio;" +
+		"CREATE DATABASE sumiu; CREATE TABLE sumiu.obra (id INT);" +
+		"CREATE DATABASE quebrado; CREATE TABLE quebrado.t (id INT PRIMARY KEY); INSERT INTO quebrado.t VALUES (1),(2),(3); CREATE VIEW quebrado.v_obras AS SELECT * FROM sumiu.obra;" +
+		"DROP DATABASE sumiu;"
+	run(t, r, wrap("mysql", "-u", "@@USER@@"), []string{"CB_USER=root", "MYSQL_PWD=segredo-gtid"}, sql)
+	cfg.Container = id
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	rr, err := ResolveRunner(ctx, &cfg, dk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lg logs
+	out, err := Run(ctx, cfg, rr, dk, t.TempDir(), lg.hooks())
+	all := strings.Join(lg.lines, "\n")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, all)
+	}
+	got := map[string]int64{}
+	for _, f := range out.Files {
+		if f.DB != "" {
+			got[f.DB] = f.Tables
+		}
+	}
+	if len(out.Failed) != 0 || got["quebrado"] == 0 || got["aaa"] == 0 || got["zzz"] == 0 {
+		t.Fatalf("salvos %v, falhas %+v\n%s", got, out.Failed, all)
+	}
+	if out.Warnings == 0 || !strings.Contains(all, "SEM os objetos com erro") {
+		t.Fatalf("o banco com a view quebrada deveria sair com aviso:\n%s", all)
+	}
+	if err := RestoreTest(ctx, dk, cfg, out, lg.hooks()); err != nil {
+		t.Fatalf("teste de restauração: %v\n%s", err, strings.Join(lg.lines, "\n"))
+	}
+	t.Logf("log:\n%s", strings.Join(lg.lines, "\n"))
 }

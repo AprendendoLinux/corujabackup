@@ -8,6 +8,7 @@ package agentcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -40,7 +41,7 @@ func copyName(cp *pb.CopySpec) string {
 
 // sendCopies envia o arquivo do backup a cada cópia do job, uma depois da outra. Uma cópia que falha não impede as
 // outras (nem muda o storage principal): o resultado de cada uma vai no relatório.
-func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, res Result, logf func(level, f string, a ...any), phase func(string, int)) []*pb.CopyResult {
+func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, res Result, logf func(level, f string, a ...any)) []*pb.CopyResult {
 	var out []*pb.CopyResult
 	for i, cp := range spec.Copies {
 		r := &pb.CopyResult{CopyId: cp.CopyId, Label: copyName(cp)}
@@ -51,13 +52,8 @@ func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, 
 		}
 		cs := copySpec(spec, cp)
 		logf("info", "cópia %d de %d: enviando para %s (%s)", i+1, len(spec.Copies), r.Label, cp.CloudFolder)
-		last := -1
-		info, err := c.upload(ctx, cs, runUID, res, Hooks{Logf: logf}, func(pct int) {
-			if pct/5 != last/5 {
-				last = pct
-				phase("copying", pct)
-			}
-		})
+		MeterFrom(ctx).Phase(PhaseCopying, fmt.Sprintf("cópia %d de %d: %s", i+1, len(spec.Copies), r.Label), UnitBytes, res.BytesOutput)
+		info, err := c.upload(ctx, cs, runUID, res, Hooks{Logf: logf}, nil)
 		if err != nil {
 			r.Status, r.Error = "failed", err.Error()
 			if ctx.Err() == nil {

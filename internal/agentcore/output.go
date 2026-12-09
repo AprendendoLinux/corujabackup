@@ -166,6 +166,7 @@ func verifyBlocks(ctx context.Context, path string, blocks []Block, wantEntries 
 	if pos != st.Size() {
 		return fmt.Errorf("o arquivo tem %d bytes, os blocos somam %d", st.Size(), pos)
 	}
+	MeterFrom(ctx).Phase(PhaseVerifying, filepath.Base(path), UnitBytes, st.Size())
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -214,7 +215,7 @@ func verifyBlocks(ctx context.Context, path string, blocks []Block, wantEntries 
 // verifyBlock relê um bloco: SHA-256 dos bytes comprimidos e os itens do tar (devolve quantos são).
 func verifyBlock(ctx context.Context, f *os.File, b Block) (int64, error) {
 	h := sha256.New()
-	r := io.TeeReader(io.NewSectionReader(f, b.O, b.E-b.O), h)
+	r := io.TeeReader(MeterFrom(ctx).Reader(io.NewSectionReader(f, b.O, b.E-b.O)), h)
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return 0, err
@@ -257,8 +258,11 @@ func VerifyArchive(ctx context.Context, path, wantSHA string, wantEntries int64)
 		return err
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err == nil {
+		MeterFrom(ctx).Phase(PhaseVerifying, filepath.Base(path), UnitBytes, st.Size())
+	}
 	h := sha256.New()
-	r := io.TeeReader(f, h)
+	r := io.TeeReader(MeterFrom(ctx).Reader(f), h)
 	if err := verifyTar(ctx, r, wantEntries); err != nil {
 		return err
 	}

@@ -37,6 +37,9 @@ func (d Daily) Text() string {
 		sb.WriteString("\n")
 		if r.Error != "" && r.Status != "ok" {
 			sb.WriteString("     " + clip(r.Error, 300) + "\n")
+			if r.Hint != "" {
+				sb.WriteString("     O que fazer: " + strings.ReplaceAll(clip(r.Hint, 300), "\n", "\n     ") + "\n")
+			}
 		}
 	}
 	if n := d.attachNote(); n != "" {
@@ -144,6 +147,9 @@ func (e RunEvent) Telegram() string {
 	}
 	if r.Error != "" && r.Status != "ok" {
 		sb.WriteString("\n\nMotivo: <code>" + h(clip(r.Error, 500)) + "</code>")
+		if r.Hint != "" {
+			sb.WriteString("\n\n💡 <b>O que fazer:</b> " + h(clip(r.Hint, 500)))
+		}
 	}
 	if u := link(e.BaseURL, "/#/historico"); u != "" {
 		sb.WriteString("\n" + u)

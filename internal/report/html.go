@@ -192,7 +192,7 @@ func (d Daily) HTML() string {
 		sb.WriteString("<tr>" + td(b, name) + td(b, esc(r.KindLabel())) + td(b, badge(b, r.Status)) + td(b, esc(start)) + td(b, esc(FmtDuration(r.Duration()))) + td(b, esc(FmtBytes(r.BytesOut))) + "</tr>")
 		if r.Error != "" && r.Status != "ok" {
 			fmt.Fprintf(&sb, `<tr><td colspan="6" style="padding:0 10px 10px;border-bottom:1px solid %s"><div style="padding:8px 12px;background:%s;border-radius:8px;font-size:12px;color:%s">%s</div></td></tr>`,
-				b.Border, mix(b.statusColor(r.Status), "#ffffff", 0.9), b.Text, esc(clip(r.Error, 400)))
+				b.Border, mix(b.statusColor(r.Status), "#ffffff", 0.9), b.Text, esc(clip(r.Error, 400))+hintHTML(b, r.Hint))
 		}
 	}
 	sb.WriteString(`</table>`)
@@ -288,6 +288,9 @@ func (e RunEvent) HTML() string {
 	sb.WriteString(`</table>`)
 	if r.Error != "" {
 		fmt.Fprintf(&sb, `<div style="margin-top:18px;padding:14px 16px;background:%s;border-radius:12px;color:%s"><div style="font-weight:700;margin-bottom:4px">O que aconteceu</div>%s</div>`, mix(b.statusColor(r.Status), "#ffffff", 0.9), b.Text, esc(r.Error))
+		if r.Hint != "" {
+			fmt.Fprintf(&sb, `<div style="margin-top:10px;padding:14px 16px;background:%s;border-radius:12px;color:%s;border-left:4px solid %s"><div style="font-weight:700;margin-bottom:4px">O que fazer</div>%s</div>`, mix(b.Accent, "#ffffff", 0.88), b.Text, b.Accent, strings.ReplaceAll(esc(r.Hint), "\n", "<br><br>"))
+		}
 	}
 	if len(r.LogTail) > 0 && r.Status != "ok" {
 		sb.WriteString(h2(b, "Últimas linhas do log"))
@@ -343,4 +346,12 @@ func fmtInt[T ~int | ~int64](n T) string {
 		return "-" + s
 	}
 	return s
+}
+
+// hintHTML é a orientação curta abaixo do erro numa linha da tabela (0.0.60).
+func hintHTML(b Brand, hint string) string {
+	if hint == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<div style="margin-top:6px;color:%s"><b>O que fazer:</b> %s</div>`, b.Text, strings.ReplaceAll(esc(clip(hint, 400)), "\n", "<br>"))
 }

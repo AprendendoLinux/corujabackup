@@ -29,6 +29,7 @@ func sample() Daily {
 	r1.BackupKind, r4.BackupKind = "incremental", "incremental"
 	r2.Kind = "database"
 	r3.Dest = "OneDrive Umami"
+	r3.Hint = "A nuvem recusou as credenciais (chave inválida, expirada ou sem permissão no bucket). Atualize o acesso do storage.\nSegunda dica de exemplo, numa linha própria."
 	r3.LogTail = []string{"05:00:01 iniciando o job \"Arquivos do server3\" (schedule)", "05:00:02 copiando /srv/arquivos", "05:06:40 arquivo gerado: 3.0 GiB", "05:06:58 conferência local ok (sha256)", "05:07:10 enviando para OneDrive Umami", "05:07:12 envio para a nuvem falhou: sessão expirada (ç ã é ü)"}
 	d := Daily{Brand: DefaultBrand(), Loc: loc, Generated: now, From: now.Add(-24 * time.Hour), To: now,
 		Counts: Counts{OK: 2, Warning: 1, Failed: 1}, Overall: "fail",

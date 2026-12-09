@@ -340,6 +340,21 @@ type Job struct {
 	Keep      int
 	KeepDays  int
 	Now       time.Time
+	// Progress, se informado, recebe o andamento (0.0.60): stage StageUpload durante a gravação e StageVerify durante a
+	// releitura de conferência; done e total em bytes.
+	Progress func(stage string, done, total int64)
+}
+
+// Etapas informadas em Job.Progress.
+const (
+	StageUpload = "upload"
+	StageVerify = "verify"
+)
+
+func (j Job) progress(stage string, done, total int64) {
+	if j.Progress != nil {
+		j.Progress(stage, done, total)
+	}
 }
 
 // Result é o resultado de um envio conferido.
@@ -485,7 +500,8 @@ func (u *Upload) Finish(j Job, check func(io.Reader) error) (Result, error) {
 		res.Hash, res.VerifiedBy = j.SHA256, s3VerifiedBy
 	}
 	if t.c.Verify == VerifyFull {
-		sum, err := rereadRemote(t.ctx, t.conn, t.folder, u.part, check)
+		j.progress(StageVerify, 0, u.n)
+		sum, err := rereadRemote(t.ctx, t.conn, t.folder, u.part, check, func(n int64) { j.progress(StageVerify, n, u.n) })
 		if err != nil {
 			u.cleanup()
 			return res, fmt.Errorf("não foi possível reler o arquivo para conferir (arquivo descartado): %w", err)
@@ -524,13 +540,13 @@ func (u *Upload) Finish(j Job, check func(io.Reader) error) (Result, error) {
 }
 
 // rereadRemote relê o arquivo do storage, calcula o SHA-256 e, se check vier, entrega o conteúdo a ele também.
-func rereadRemote(ctx context.Context, conn Conn, dir, name string, check func(io.Reader) error) (string, error) {
+func rereadRemote(ctx context.Context, conn Conn, dir, name string, check func(io.Reader) error, on func(int64)) (string, error) {
 	rc, err := conn.Open(ctx, dir, name)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	r := io.TeeReader(&ctxReader{ctx: ctx, r: rc}, h)
+	r := io.TeeReader(&ctxReader{ctx: ctx, r: rc, on: on}, h)
 	if check != nil {
 		err = check(r)
 	}
@@ -547,7 +563,7 @@ func rereadRemote(ctx context.Context, conn Conn, dir, name string, check func(i
 }
 
 // Send envia um arquivo local: grava com nome temporário, confere, renomeia e SÓ ENTÃO aplica a retenção.
-func Send(ctx context.Context, c Config, env Env, j Job, progress func(sent, total int64)) (Result, error) {
+func Send(ctx context.Context, c Config, env Env, j Job) (Result, error) {
 	f, err := os.Open(j.LocalPath)
 	if err != nil {
 		return Result{}, err
@@ -564,11 +580,8 @@ func Send(ctx context.Context, c Config, env Env, j Job, progress func(sent, tot
 	}
 	defer t.Close()
 	u := t.Create(j.Name)
-	rd := &ctxReader{ctx: ctx, r: f, on: func(n int64) {
-		if progress != nil {
-			progress(n, total)
-		}
-	}}
+	j.progress(StageUpload, 0, total)
+	rd := &ctxReader{ctx: ctx, r: f, on: func(n int64) { j.progress(StageUpload, n, total) }}
 	if _, err := io.Copy(u, rd); err != nil {
 		u.Abort()
 		return Result{}, fmt.Errorf("falha ao gravar no destino: %w", err)

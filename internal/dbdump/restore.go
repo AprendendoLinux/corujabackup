@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -93,15 +94,15 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 	if err := waitReady(ctx, r, rc); err != nil {
 		return err
 	}
-	h.log("info", "teste de restauração: servidor pronto; restaurando %d arquivo(s)", countDumps(out))
+	total := countDumps(out)
+	h.log("info", "teste de restauração: servidor pronto; restaurando %d arquivo(s)", total)
+	mysqlLike := cfg.Engine == EngineMySQL || cfg.Engine == EngineMariaDB
+	var pending []DumpFile
 	for _, f := range out.Files {
 		if f.DB == "" {
 			continue // globais (papéis) não entram no teste
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if cfg.Engine == EngineMySQL || cfg.Engine == EngineMariaDB {
+		if mysqlLike {
 			n, err := createDefiners(ctx, r, rc, f.Path)
 			if err != nil {
 				h.log("warn", "teste de restauração: %s: não foi possível criar as contas usadas como DEFINER: %v", f.DB, err)
@@ -109,19 +110,88 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 				h.log("info", "teste de restauração: %s usa %d conta(s) como DEFINER (views, triggers ou rotinas); criadas só no servidor descartável", f.DB, n)
 			}
 		}
-		if err := restoreOne(ctx, r, rc, f); err != nil {
-			return fmt.Errorf("falha ao restaurar %s: %w", f.DB, err)
-		}
-		n, err := e.count(ctx, r, rc, f.DB)
-		if err != nil {
-			return fmt.Errorf("restaurado %s, mas não foi possível conferir: %w", f.DB, err)
-		}
-		if f.Tables > 0 && n != f.Tables {
-			return fmt.Errorf("%s: restaurado com %d tabela(s)/coleção(ões), a origem tinha %d", f.DB, n, f.Tables)
-		}
-		h.log("info", "teste de restauração: %s restaurado com %d tabela(s)/coleção(ões) (igual à origem)", f.DB, n)
+		pending = append(pending, f)
 	}
-	return nil
+	// Todos os bancos são testados, mesmo depois de uma falha (0.0.60). Um banco pode depender de outro (uma view que lê
+	// a tabela de outro banco): se ele vier antes na ordem, falha; por isso quem falhou é tentado de novo depois dos outros,
+	// enquanto houver progresso.
+	restored := 0
+	lastErr := map[string]error{}
+	countFail := map[string]bool{} // falhou na conferência (tabelas a menos): tentar de novo não muda nada
+	for pass := 1; len(pending) > 0; pass++ {
+		var again []DumpFile
+		progressed := false
+		for _, f := range pending {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			h.progress(PhaseRestoreTest, fmt.Sprintf("banco %s (%d de %d)", f.DB, restored+1, total), "items", int64(restored), int64(total))
+			if pass > 1 && mysqlLike {
+				_, _ = mysqlEngine{}.query(ctx, r, rc, "DROP DATABASE IF EXISTS `"+f.DB+"`")
+			}
+			n, err := restoreAndCount(ctx, r, rc, e, f)
+			if err != nil {
+				lastErr[f.DB] = err
+				var ce countErr
+				if errors.As(err, &ce) {
+					countFail[f.DB] = true
+					h.log("error", "teste de restauração: %s: %v", f.DB, err)
+					continue
+				}
+				if pass == 1 {
+					h.log("warn", "teste de restauração: %s não restaurou agora (%v); tento de novo depois dos outros (pode depender de outro banco)", f.DB, err)
+				}
+				again = append(again, f)
+				continue
+			}
+			restored++
+			progressed = true
+			delete(lastErr, f.DB)
+			if pass > 1 {
+				h.log("info", "teste de restauração: %s restaurado na nova tentativa, com %d tabela(s)/coleção(ões) (igual à origem): dependia de outro banco", f.DB, n)
+			} else {
+				h.log("info", "teste de restauração: %s restaurado com %d tabela(s)/coleção(ões) (igual à origem)", f.DB, n)
+			}
+		}
+		pending = again
+		if !progressed {
+			break
+		}
+	}
+	h.progress(PhaseRestoreTest, "", "items", int64(restored), int64(total))
+	if len(lastErr) == 0 {
+		return nil
+	}
+	var names []string
+	for db := range lastErr {
+		names = append(names, db)
+	}
+	sort.Strings(names)
+	var parts []string
+	for _, db := range names {
+		parts = append(parts, db+": "+lastErr[db].Error())
+	}
+	return fmt.Errorf("%d de %d banco(s) não passaram (os outros %d restauraram e conferem) | %s", len(names), total, total-len(names), strings.Join(parts, " | "))
+}
+
+// countErr: o banco restaurou, mas com outra quantidade de tabelas/coleções.
+type countErr struct{ msg string }
+
+func (c countErr) Error() string { return c.msg }
+
+// restoreAndCount restaura um dump no servidor descartável e confere a quantidade de tabelas/coleções.
+func restoreAndCount(ctx context.Context, r Runner, rc Config, e engine, f DumpFile) (int64, error) {
+	if err := restoreOne(ctx, r, rc, f); err != nil {
+		return 0, fmt.Errorf("falha ao restaurar: %w", err)
+	}
+	n, err := e.count(ctx, r, rc, f.DB)
+	if err != nil {
+		return 0, fmt.Errorf("restaurado, mas não foi possível conferir: %w", err)
+	}
+	if f.Tables > 0 && n != f.Tables {
+		return n, countErr{fmt.Sprintf("restaurado com %d tabela(s)/coleção(ões), a origem tinha %d", n, f.Tables)}
+	}
+	return n, nil
 }
 
 func countDumps(o *Output) int {
@@ -257,7 +327,11 @@ func restoreOne(ctx context.Context, r Runner, c Config, f DumpFile) error {
 	var cmd Cmd
 	switch c.Engine {
 	case EngineMySQL, EngineMariaDB:
-		cmd = Cmd{Args: wrap("mariadb|mysql", "-u", "@@USER@@"), Env: mysqlEngine{}.env(c), Stdin: in}
+		// o dump passa pelo mesmo filtro da restauração real (sem a linha do GTID_PURGED, que conflita entre bancos)
+		pr, pw := io.Pipe()
+		go func() { pw.CloseWithError(renameMySQLDump(in, pw, f.DB, f.DB, nil)) }()
+		defer pr.Close()
+		cmd = Cmd{Args: wrap("mariadb|mysql", "-u", "@@USER@@"), Env: mysqlEngine{}.env(c), Stdin: pr}
 	case EnginePostgres:
 		pe := pgEngine{}
 		code, se, err := r.Run(ctx, Cmd{Args: wrap("psql", "-U", "@@USER@@", "-d", "postgres", "-c", `CREATE DATABASE "`+f.DB+`"`), Env: pe.env(c), Stdout: io.Discard})

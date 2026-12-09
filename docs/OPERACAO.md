@@ -124,6 +124,11 @@ Cada job pode **seguir a estratégia**, ter **eventos e destinatários próprios
   - **CPU:** metade dos núcleos (de 1 a 8), ajustável com `CORUJA_THREADS`.
   - **Memória:** ~100 MB, mais ~0,4 KB por arquivo da origem no pico de um incremental (o retrato anterior e o novo; 0.0.49). 1 milhão de arquivos ≈ 450 MB. No envio, conte também até 64 MiB por pedaço para as nuvens ou 128 MiB de partes para o S3.
 
+## Andamento e falhas (0.0.60)
+Cada execução mostra a fase em curso com barra, percentual, quantidade feita, velocidade e tempo restante (no Histórico e na lista de Jobs). Uma execução que falha ou termina com aviso traz, além do motivo, o bloco **O que fazer**, montado pelo Server a partir do erro. O mesmo bloco vai no e-mail, no Telegram e no PDF.
+
+Nos jobs de banco, cada banco é independente: um banco que falha não impede que os outros sejam salvos e enviados. A execução termina **com falha** e lista só os bancos não salvos. No MySQL/MariaDB, um banco com um objeto quebrado na origem (uma view que aponta para um banco que não existe mais, por exemplo) é salvo sem esse objeto, com **aviso**. Corrija ou apague o objeto na origem para o aviso sumir.
+
 ## Solução de problemas
 | Sintoma | Causa provável | O que fazer |
 | :--- | :--- | :--- |
@@ -161,6 +166,8 @@ Os sistemas de arquivos virtuais (`/proc`, `/sys`, `/dev` e semelhantes) entram 
 
 Na pasta escolhida para o backup local, que pode ter outros dados, ficam fora **somente os arquivos que o agente gerou**; o restante dela continua sendo salvo.
 
-O que é do próprio agente nunca entra na origem de um backup: a pasta de backups (`/backups`), a raiz de destinos locais antigos (`/destinos`), as pastas dos storages "pasta local", a pasta de dados (`/var/lib/coruja-agent`, com a credencial e as senhas dos jobs) e o que estiver montado dentro delas. Assim, salvar `/srv` com os backups em `/srv/coruja-backups` não acumula cópias dentro de cópias. A execução registra no log cada pasta deixada de fora. Para guardar uma segunda cópia dos backups, use um **destino** no job, em vez de selecionar essas pastas como origem.
+No seletor de pastas do job (desde a 0.0.60), essas pastas aparecem **trancadas**, com cadeado: não dá para marcá-las, e, ao marcar uma pasta que as contém, elas aparecem como **pasta do agente · fica de fora**. O agente mostra os caminhos como eles são na máquina (ex.: `/srv/coruja-agente`), descobertos pelas montagens do contêiner.
+
+O que é do próprio agente nunca entra na origem de um backup: a pasta de backups (`/backups`, que desde a 0.0.60 fica de fora em todos os jobs, e não só no que grava nela), a raiz de destinos locais antigos (`/destinos`), as pastas dos storages "pasta local", a pasta de dados (`/var/lib/coruja-agent`, com a credencial e as senhas dos jobs) e o que estiver montado dentro delas. Assim, salvar `/srv` com os backups em `/srv/coruja-backups` não acumula cópias dentro de cópias. A execução registra no log cada pasta deixada de fora. Para guardar uma segunda cópia dos backups, use um **destino** no job, em vez de selecionar essas pastas como origem.
 
 > Nos agentes antigos com volumes em `/destinos`: monte ali somente o que for destino, porque o que estiver montado ali fica fora da origem, mesmo que tenha outros arquivos. Desde a 0.0.19, NFS e "pasta local" são configurados só na interface (veja docs/DESTINOS.md).

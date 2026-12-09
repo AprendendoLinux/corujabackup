@@ -55,6 +55,8 @@ type runReq struct {
 	scheduledFor time.Time
 	mode         string // execução manual: RunByRule, RunFull ou RunInc
 	groupUID     string // etapa de um job com várias etapas: uid da execução do principal
+	// onProgress, numa etapa, repassa o andamento à execução do principal (que mostra "etapa 3 de 6 · …")
+	onProgress func(ProgressState)
 }
 
 // Core é o "cérebro" do agente: agenda, executa um backup por vez e relata ao Server (quando conectado).
@@ -135,12 +137,24 @@ func New(cfg Config, st *State, log *slog.Logger) *Core {
 
 // ownDirs são as pastas do agente que nunca entram num backup (além da pasta de backups).
 func (c *Core) ownDirs() []string {
-	dirs := []string{c.cfg.DestDir}
+	// a pasta de backups padrão também: um job que grava noutra pasta não pode levar os backups dos outros (0.0.60)
+	dirs := []string{c.cfg.DestDir, c.cfg.BackupDir}
 	if c.st != nil {
 		// dados do agente: a credencial e os jobs (com senhas de bancos e de destinos) não podem ir para um backup
 		dirs = append(dirs, c.st.dir)
 	}
 	return dirs
+}
+
+// ownPaths diz onde ficam, na máquina (como o seletor de pastas mostra), as pastas do próprio agente (0.0.60).
+func (c *Core) ownPaths() []string {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return nil
+	}
+	mounts := parseMountinfo(f)
+	f.Close()
+	return ownHostPaths(mounts, c.cfg.HostRoot, c.ownDirs()...)
 }
 
 // SetSender liga/desliga o canal com o Server (nil = offline: os resultados vão para a fila local).
@@ -420,6 +434,14 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	start := proto.Clone(base).(*pb.RunReport)
 	start.State = pb.RunReport_STARTED
 	c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: start}})
+	// andamento detalhado: a fase, quanto foi, o total, a velocidade e a estimativa (no máximo um envio por segundo)
+	meter := NewMeter(func(st ProgressState) {
+		c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: progressReport(base, st)}})
+		if r.onProgress != nil {
+			r.onProgress(st)
+		}
+	})
+	ctx = WithMeter(ctx, meter)
 
 	go func() {
 		defer close(flushDone)
@@ -492,12 +514,14 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		}
 		job.inc = plan
 	}
-	phase := func(name string, pct int) {
-		pr := proto.Clone(base).(*pb.RunReport)
-		pr.State, pr.Phase, pr.ProgressPct = pb.RunReport_PROGRESS, name, int32(pct)
-		c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: pr}})
+	switch r.spec.Kind {
+	case "database":
+		meter.Phase(PhaseDumping, "", UnitItems, 0)
+	case "mikrotik":
+		meter.Phase(PhaseExporting, "", "", 0)
+	default:
+		meter.Phase(PhaseArchiving, "", UnitBytes, 0)
 	}
-	phase("archiving", 0)
 	var res Result
 	if perr := c.policyCheck(r.spec); perr != nil {
 		err = perr
@@ -511,7 +535,8 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 			logf("info", "gravando direto no storage %s (%s), sem cópia no agente", cfg.Type, cfg.Label())
 			var t *netdest.Target
 			if t, err = netdest.OpenTarget(ctx, cfg, c.destEnv(), d.Folder); err == nil {
-				job.out = &directOut{t: t, job: netdest.Job{Folder: d.Folder, Keep: int(d.Keep), KeepDays: int(d.KeepDays), Now: c.now().UTC()}}
+				job.out = &directOut{t: t, job: netdest.Job{Folder: d.Folder, Keep: int(d.Keep), KeepDays: int(d.KeepDays), Now: c.now().UTC(),
+					Progress: destProgress(meter, false, cfg.Label())}}
 				res, err = c.runExec(ctx, job, loc, started, base, logf)
 				t.Close()
 			}
@@ -539,13 +564,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		}
 	} else if err == nil && r.spec.CloudAccountId != 0 {
 		logf("info", "enviando para %s (%s)", where.long, r.spec.CloudFolder)
-		last := -1
-		cinfo, cloudErr = c.upload(ctx, r.spec, r.uid, res, Hooks{Logf: logf}, func(pct int) {
-			if pct/5 != last/5 { // a cada 5%
-				last = pct
-				phase("uploading", pct)
-			}
-		})
+		cinfo, cloudErr = c.upload(ctx, r.spec, r.uid, res, Hooks{Logf: logf}, nil)
 		if cloudErr == nil {
 			cloudStatus = "ok"
 			logf("info", "%s: %s (verificado por %s)", where.short, cinfo.Path, cinfo.VerifiedBy)
@@ -560,7 +579,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	var copies []*pb.CopyResult
 	copyWarn := false
 	if err == nil && ctx.Err() == nil && res.Stored == nil && res.OutputPath != "" && len(r.spec.Copies) > 0 {
-		copies = c.sendCopies(ctx, r.spec, r.uid, res, logf, phase)
+		copies = c.sendCopies(ctx, r.spec, r.uid, res, logf)
 		if !copiesOK(copies) && ctx.Err() == nil {
 			copyWarn = res.Warnings == 0 // o aviso é só das cópias (um reenvio bem-sucedido o desfaz)
 			res.Warnings++               // o backup está no storage principal, mas falta em alguma cópia
@@ -595,6 +614,10 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	case cloudErr != nil:
 		fin.Status, fin.Error = "failed", "o backup local foi concluído e conferido, mas o envio para "+where.long+" falhou: "+cloudErr.Error()
 		logf("error", "o arquivo local foi preservado em %s", c.shownPath(res.OutputPath))
+	case res.Partial != "":
+		// o arquivo foi gerado, conferido e enviado, mas falta parte do conteúdo: é falha (ninguém pode achar que está completo)
+		fin.Status, fin.Error = "failed", res.Partial
+		logf("error", "falhou: o backup foi salvo e conferido, mas está INCOMPLETO")
 	case res.Warnings > 0:
 		fin.Status = "warning"
 		if copyWarn && cloudStatus == "ok" {
@@ -605,13 +628,15 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		fin.Status = "ok"
 		logf("info", "concluído com sucesso em %s", c.now().Sub(started).Round(time.Second))
 	}
-	if c.st != nil && res.DBs != nil && res.OutputName != "" && (fin.Status == "ok" || fin.Status == "warning") {
+	// um backup incompleto (bancos que falharam) ainda guarda o que salvou: precisa do catálogo para ser restaurado
+	kept := fin.Status == "ok" || fin.Status == "warning" || (res.Partial != "" && err == nil && cloudErr == nil && ctx.Err() == nil)
+	if c.st != nil && res.DBs != nil && res.OutputName != "" && kept {
 		if err := c.st.SaveDBContents(r.spec.JobId, res.OutputName, res.DBs); err != nil {
 			logf("warn", "não foi possível guardar a lista de bancos do backup: %v", err)
 		}
 	}
 	// catálogo do backup (navegar, versões e restaurar selecionados): também só quando terminou bem
-	if c.st != nil && res.Snapshot != nil && res.OutputName != "" && (fin.Status == "ok" || fin.Status == "warning") {
+	if c.st != nil && res.Snapshot != nil && res.OutputName != "" && kept {
 		if err := c.st.SaveCatalog(r.spec.JobId, res.OutputName, res.Snapshot); err != nil {
 			logf("warn", "não foi possível guardar o catálogo do backup: %v", err)
 		}
@@ -648,7 +673,7 @@ func (c *Core) runExec(ctx context.Context, job FilesJob, loc *time.Location, st
 func (c *Core) progressHooks(base *pb.RunReport, logf func(level, f string, a ...any)) Hooks {
 	return Hooks{Logf: logf, Progress: func(p Result) {
 		pr := proto.Clone(base).(*pb.RunReport)
-		pr.State, pr.Phase, pr.BytesSource, pr.BytesOutput, pr.Files = pb.RunReport_PROGRESS, "archiving", p.BytesSource, p.BytesOutput, p.Files
+		pr.State, pr.Phase, pr.BytesSource, pr.BytesOutput, pr.Files = pb.RunReport_PROGRESS, PhaseArchiving, p.BytesSource, p.BytesOutput, p.Files
 		c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: pr}})
 	}}
 }
@@ -780,7 +805,17 @@ func (c *Core) uploadToCloud(ctx context.Context, spec *pb.JobSpec, runUID strin
 		}
 		h.log("info", "sessão de upload aberta; enviando %s", HumanBytes(res.BytesOutput))
 		opt := c.httpc.opt
-		opt.Progress = func(sent, total int64) { progress(int(sent * 100 / total)) }
+		mt, ph, detail := MeterFrom(ctx), PhaseUploading, ""
+		if spec.CopyId != 0 {
+			ph, detail = PhaseCopying, mt.State().Detail
+		}
+		mt.Phase(ph, detail, UnitBytes, res.BytesOutput)
+		opt.Progress = func(sent, total int64) {
+			mt.Set(sent)
+			if progress != nil && total > 0 {
+				progress(int(sent * 100 / total))
+			}
+		}
 		up, err = uploader.Upload(ctx, uploader.Session{Protocol: sess.Protocol, URL: sess.Url, ChunkSize: sess.ChunkSize, Token: sess.Token, Path: sess.UploadPath}, res.OutputPath, opt)
 		if err == nil {
 			break
@@ -796,6 +831,13 @@ func (c *Core) uploadToCloud(ctx context.Context, spec *pb.JobSpec, runUID strin
 		return info, err
 	}
 	h.log("info", "envio concluído; aguardando a conferência do Server")
+	if m := MeterFrom(ctx); m != nil {
+		ph := PhaseRemoteCheck
+		if spec.CopyId != 0 {
+			ph = PhaseCopyCheck
+		}
+		m.Phase(ph, "conferência feita pelo Server na nuvem", "", 0)
+	}
 	m, err := c.ask(ctx, 10*time.Minute, func(id string) *pb.AgentMessage {
 		return &pb.AgentMessage{Body: &pb.AgentMessage_UploadDone{UploadDone: &pb.UploadDone{RequestId: id, RunUid: runUID, JobId: spec.JobId, FileName: res.OutputName,
 			Size: up.Digest.Size, Md5: up.Digest.MD5, Sha1: up.Digest.SHA1, Quickxor: up.Digest.QuickXor, Sha256: up.Digest.SHA256, DropboxHash: up.Digest.Dropbox, RemoteId: up.RemoteID, Ok: true, CopyId: spec.CopyId}}}
@@ -888,4 +930,13 @@ func (c *Core) policyCheck(spec *pb.JobSpec) error {
 		}
 	}
 	return nil
+}
+
+// progressReport monta o relatório de andamento de uma execução a partir do estado do Meter.
+func progressReport(base *pb.RunReport, st ProgressState) *pb.RunReport {
+	pr := proto.Clone(base).(*pb.RunReport)
+	pr.State, pr.Phase, pr.ProgressPct = pb.RunReport_PROGRESS, st.Phase, int32(st.Pct)
+	pr.ProgressDone, pr.ProgressTotal, pr.ProgressUnit, pr.PhaseDetail = st.Done, st.Total, st.Unit, st.Detail
+	pr.ProgressRate, pr.ProgressEtaS, pr.StepIndex, pr.StepCount = st.Rate, st.ETA, int32(st.Step), int32(st.Steps)
+	return pr
 }

@@ -37,6 +37,10 @@ type BrowseEntry struct {
 	Dir  bool   `json:"dir"`
 	Link bool   `json:"link,omitempty"`
 	Size int64  `json:"size,omitempty"`
+	// pastas do próprio agente (0.0.60): Own = é uma delas (não pode ser escolhida); HasOwn = tem uma delas dentro
+	// (pode ser escolhida; a do agente fica de fora sozinha)
+	Own    bool `json:"own,omitempty"`
+	HasOwn bool `json:"has_own,omitempty"`
 }
 
 // BrowseResult é a listagem de uma pasta (pastas primeiro, em ordem alfabética).
@@ -53,6 +57,27 @@ type BrowseResult struct {
 	Disks   []Disk `json:"disks,omitempty"`   // partições montadas na máquina, com o uso de cada uma
 	Mount   string `json:"mount,omitempty"`   // partição (ponto de montagem) onde a pasta fica: é dela o espaço informado
 	FS      string `json:"fs,omitempty"`
+	// OwnPaths: onde ficam, na máquina, as pastas do próprio agente (dados e backups), que nunca entram num backup (0.0.60)
+	OwnPaths []string `json:"own_paths,omitempty"`
+}
+
+// markOwn marca, na listagem, as pastas do agente e as que as contêm.
+func (r *BrowseResult) markOwn(own []string) {
+	r.OwnPaths = own
+	for i := range r.Entries {
+		e := &r.Entries[i]
+		if !e.Dir {
+			continue
+		}
+		full := path.Join(r.Path, e.Name)
+		for _, o := range own {
+			if o == full {
+				e.Own = true
+			} else if strings.HasPrefix(o, strings.TrimSuffix(full, "/")+"/") {
+				e.HasOwn = true
+			}
+		}
+	}
 }
 
 // Disk é uma partição (sistema de arquivos real) montada na máquina do agente.

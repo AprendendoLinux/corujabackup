@@ -125,7 +125,7 @@ func lum(hex string) float64 {
 
 func rowFrom(r store.Run, kind string) report.RunRow {
 	return report.RunRow{ID: r.ID, Job: r.JobName, Agent: r.AgentName, Kind: kind, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Scheduled: r.ScheduledFor,
-		BytesOut: r.BytesOutput, Files: r.Files, CloudStatus: r.CloudStatus, CloudPath: r.CloudPath, VerifiedBy: r.CloudVerifiedBy, Error: r.Error, OutputName: r.OutputName,
+		BytesOut: r.BytesOutput, Files: r.Files, CloudStatus: r.CloudStatus, CloudPath: r.CloudPath, VerifiedBy: r.CloudVerifiedBy, Error: r.Error, Hint: r.Hint, OutputName: r.OutputName,
 		BackupKind: r.BackupKind, Dest: r.DestName}
 }
 

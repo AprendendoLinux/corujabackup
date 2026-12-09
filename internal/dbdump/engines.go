@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -134,13 +135,55 @@ func (e mysqlEngine) count(ctx context.Context, r Runner, c Config, db string) (
 
 const mysqlMarker = "-- Dump completed"
 
+// sizes estima o tamanho de cada banco pelos dados das tabelas (para o andamento do dump).
+func (e mysqlEngine) sizes(ctx context.Context, r Runner, c Config) (map[string]int64, error) {
+	out, err := e.query(ctx, r, c, "SELECT table_schema, COALESCE(SUM(data_length),0) FROM information_schema.tables GROUP BY table_schema")
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]int64{}
+	for _, l := range lines(out) {
+		f := strings.Split(l, "\t")
+		if len(f) == 2 {
+			if n, err := strconv.ParseInt(strings.TrimSpace(f[1]), 10, 64); err == nil {
+				m[f[0]] = n
+			}
+		}
+	}
+	return m, nil
+}
+
+// objectErrRE reconhece os erros de um objeto quebrado na origem (view que aponta para banco/tabela/coluna que não
+// existe, definer inexistente, sem permissão para a view): nesses casos vale refazer o dump pulando o objeto.
+var objectErrRE = regexp.MustCompile(`(?i)show create table|show fields|SHOW CREATE (VIEW|PROCEDURE|FUNCTION|TRIGGER|EVENT)|\((1049|1054|1146|1356|1449|1356)\)|references invalid table|View '`)
+
+func (mysqlEngine) retryForced(err error) bool {
+	return err != nil && objectErrRE.MatchString(err.Error())
+}
+
+func (e mysqlEngine) dumpForced(ctx context.Context, r Runner, c Config, db string, w io.Writer) (string, error) {
+	return e.run(ctx, r, c, db, w, true)
+}
+
 func (e mysqlEngine) dump(ctx context.Context, r Runner, c Config, db string, w io.Writer) (string, error) {
+	return e.run(ctx, r, c, db, w, false)
+}
+
+func (e mysqlEngine) run(ctx context.Context, r Runner, c Config, db string, w io.Writer, force bool) (string, error) {
 	mw := &markerWriter{w: w}
 	args := append(e.conn(c), "--single-transaction", "--quick", "--routines", "--triggers", "--events", "--hex-blob",
-		"--default-character-set=utf8mb4", "--databases", db)
+		"--default-character-set=utf8mb4")
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, "--databases", db)
 	code, se, err := r.Run(ctx, Cmd{Args: wrap("mariadb-dump|mysqldump", args...), Env: e.env(c), Stdout: mw})
 	if err != nil {
 		return "", err
+	}
+	if force && bytes.Contains(mw.tail, []byte(mysqlMarker)) {
+		// com --force o cliente segue depois do erro e termina o dump: o banco está salvo, menos o que deu erro
+		return "salvo SEM os objetos com erro na origem (corrija-os ou apague-os no banco): " + clip(firstNonEmpty(skippedObjects(se), se)), nil
 	}
 	// O código de saída sozinho engana: clientes MariaDB contra servidores MySQL novos devolvem erro depois de o dump
 	// estar completo. O marcador final é a prova de que o dump terminou.
@@ -151,8 +194,22 @@ func (e mysqlEngine) dump(ctx context.Context, r Runner, c Config, db string, w 
 	case hasMarker:
 		return fmt.Sprintf("o dump terminou (marcador presente), mas o cliente retornou código %d: %s", code, clip(se)), nil
 	default:
-		return "", fmt.Errorf("dump incompleto (código %d, sem marcador final): %s", code, clip(se))
+		// o motivo vem primeiro: os avisos (senha na linha de comando, GTID) ocupavam o começo e escondiam o erro
+		return "", fmt.Errorf("dump incompleto (código %d, sem marcador final): %s", code, clip(firstNonEmpty(skippedObjects(se), se)))
 	}
+}
+
+// skippedObjects resume as linhas de erro do mysqldump (uma por objeto pulado).
+func skippedObjects(stderr string) string {
+	var out []string
+	for _, l := range strings.Split(stderr, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.Contains(l, "Using a password") || strings.Contains(l, "GTID") || strings.Contains(l, "--set-gtid-purged") || strings.HasPrefix(l, "Warning:") || strings.HasPrefix(l, "mysqldump: [Warning]") {
+			continue
+		}
+		out = append(out, strings.TrimPrefix(strings.TrimPrefix(l, "mysqldump: "), "mariadb-dump: "))
+	}
+	return strings.Join(out, " | ")
 }
 
 func (e mysqlEngine) check(_ context.Context, _ Runner, _ Config, file, _ string) error {

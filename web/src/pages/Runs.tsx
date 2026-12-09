@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Job, PHASE, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { Job, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { FailureDetails, RunProgress } from '../Progress'
 import { Badge, Button, Card, CopyBox, ErrorBox, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import PeriodPicker, { Period, presetPeriod } from '../Period'
@@ -74,7 +75,7 @@ export default function Runs({ me, jobFilter }: { me: User; jobFilter: number })
                 <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
                 <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
                 <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
-                <td className="p-3 whitespace-nowrap"><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && r.phase && <div className="mt-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{(r.phase === 'uploading' || r.phase === 'copying') ? ` ${r.progress_pct}%` : ''}</div>}</td>
+                <td className="p-3" data-card={r.status === 'running' && !r.cancel_requested ? 'full' : undefined}><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && !r.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={r} size="sm" /></div>}</td>
                 <td data-card="full" className="p-3"><StorageCell r={r} /></td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
                 <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
@@ -168,14 +169,10 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
           <span><b>Cancelando, aguarde…</b> O agente está interrompendo o backup. O arquivo incompleto será apagado e nada deste backup será salvo.</span>
         </div>
       )}
-      <ErrorBox message={err || (r.status === 'failed' || r.status === 'missed' ? r.error : '')} />
+      <ErrorBox message={err} />
+      {!running && (r.status === 'failed' || r.status === 'missed' || r.status === 'warning') && <FailureDetails status={r.status} error={r.error} hint={r.hint} />}
       {note && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">{note}</div>}
-      {running && r.phase && (
-        <div>
-          <div className="mb-1 text-xs text-muted">{PHASE[r.phase] ?? r.phase}{(r.phase === 'uploading' || r.phase === 'copying') ? ` · ${r.progress_pct}%` : ''}</div>
-          <div className="h-2 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-all" style={{ width: `${r.phase === 'uploading' || r.phase === 'copying' ? r.progress_pct : 8}%` }} /></div>
-        </div>
-      )}
+      {running && !(r.cancel_requested || canceling) && <div className="rounded-lg border border-border p-3"><RunProgress run={r} /></div>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
         <Item k="Início" v={fmtDate(r.started_at)} /><Item k="Fim" v={fmtDate(r.finished_at)} /><Item k="Duração" v={fmtDuration(r.started_at, r.finished_at)} />
         <Item k={r.backup_kind === 'incremental' ? (isDir ? 'Copiado (novo ou alterado)' : 'Origem (alterada)') : isDir ? 'Copiado' : 'Origem'} v={fmtBytes(r.bytes_source)} /><Item k={isDir ? 'Gravado no destino' : 'Arquivo gerado'} v={fmtBytes(r.bytes_output)} /><Item k="Itens" v={String(r.files || '—')} />

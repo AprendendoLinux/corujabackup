@@ -62,3 +62,9 @@
 **E as cópias em outros storages, valem para todas as etapas?** Você decide (0.0.58): em cada cópia, **Etapas copiadas** fica em **Todas** (inclusive as etapas criadas depois) ou só nas que você marcar. Etapas sem storage, em pasta ou com a gravação direta não podem ter cópia e aparecem desabilitadas, com o motivo.
 
 **Preciso atualizar os agentes para usar storage por etapa?** Não. Cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias; a mudança da 0.0.58 é só no Server e na interface.
+
+**Dá para ver quanto falta de um backup?** Sim (0.0.60). Cada fase (compactar, conferir, enviar, reler do storage, cópias, bancos, teste de restauração) tem barra, percentual, velocidade e tempo restante, no Histórico e na lista de Jobs. Precisa do agente na 0.0.60; os antigos mostram o andamento só no envio.
+
+**Um banco deu erro no dump. Os outros foram salvos?** Desde a 0.0.60, sim: cada banco é salvo e enviado por conta própria, e a execução termina com falha listando só os que não foram salvos. Se o erro é de uma view quebrada na origem (MySQL/MariaDB), o banco é salvo sem a view, com aviso, e o bloco **O que fazer** diz qual view corrigir.
+
+**Por que não consigo marcar a pasta `/srv/coruja-agente` no seletor?** É a pasta de dados do agente (com a credencial dele e as senhas dos jobs), que nunca entra num backup. Ela aparece trancada desde a 0.0.60, assim como a pasta de backups. Marque a pasta de cima normalmente: as do agente ficam de fora sozinhas.

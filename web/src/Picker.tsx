@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { api, ApiError } from './api'
 import { Button, ErrorBox, Input, Modal } from './ui'
 
-export type Entry = { name: string; dir: boolean; link?: boolean; size?: number }
+export type Entry = { name: string; dir: boolean; link?: boolean; size?: number; own?: boolean; has_own?: boolean }
 
 const join = (parent: string, name: string) => (parent === '/' ? `/${name}` : parent ? `${parent}/${name}` : name)
 const isUnder = (path: string, parent: string) => path !== parent && path.startsWith(parent === '/' ? '/' : `${parent}/`)
@@ -36,7 +36,7 @@ function Overlay({ title, onClose, children }: { title: string; onClose: () => v
   return createPortal(<Modal title={title} onClose={onClose}>{children}</Modal>, document.body)
 }
 
-type Listing = { entries?: Entry[]; truncated?: boolean; error?: string }
+type Listing = { entries?: Entry[]; truncated?: boolean; error?: string; own_paths?: string[] }
 type DirSize = { bytes: number; files: number; complete: boolean } | 'loading' | 'error'
 
 /**
@@ -106,11 +106,16 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
   const fetchDir = useCallback((path: string) => {
     if (asked.current.has(path)) return
     asked.current.add(path)
-    api<{ entries: Entry[]; truncated?: boolean }>('GET', `/api/agents/${agentId}/browse?area=host&path=${encodeURIComponent(path)}`)
+    api<Listing>('GET', `/api/agents/${agentId}/browse?area=host&path=${encodeURIComponent(path)}`)
       .then((r) => setLists((l) => ({ ...l, [path]: r })))
       .catch((x) => { asked.current.delete(path); setLists((l) => ({ ...l, [path]: { error: (x as ApiError).message } })) })
   }, [agentId])
   useEffect(() => { open.forEach(fetchDir) }, [open, fetchDir])
+
+  // pastas do próprio agente (dados e backups): nunca entram num backup, então ficam trancadas (0.0.60)
+  const ownPaths = [...new Set(Object.values(lists).flatMap((l) => l.own_paths ?? []))]
+  const isOwn = (path: string, entry?: Entry) => !!entry?.own || ownPaths.some((o) => o === path || isUnder(path, o))
+  const ownOut = (list: string[]) => list.filter((p) => !isOwn(p))
 
   function toggleOpen(path: string) {
     const next = new Set(open)
@@ -130,6 +135,7 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
     return on
   }
   function toggle(path: string, on: boolean) {
+    if (isOwn(path)) return
     const inc = new Set(selected), exc = new Set(excluded)
     for (const set of [inc, exc]) set.forEach((p) => { if (p === path || isUnder(p, path)) set.delete(p) }) // decisões de dentro deixam de valer
     const parent = inherited(path, inc, exc, false)
@@ -145,7 +151,8 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
     const list = lists[path]
     // uma raiz da árvore de exclusões pode ser um arquivo: só se descobre ao tentar listá-la
     const isFile = !entry.dir || (depth === 0 && !!list?.error?.endsWith('não é uma pasta'))
-    const expandable = !isFile && !entry.link
+    const own = isOwn(path, entry)
+    const expandable = !isFile && !entry.link && !own
     const expanded = open.has(path)
     return (
       <li>
@@ -155,15 +162,24 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
               <span className={`inline-block transition-transform ${expanded ? 'rotate-90' : ''}`}>▸</span>
             </button>
           ) : <span className="w-5" />}
-          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2" title={insideChosen && !checked ? `${path} fica de fora do backup` : path}>
+          {own ? (
+            <div className="flex min-w-0 flex-1 cursor-not-allowed items-center gap-2" title={`${path}: pasta do próprio agente (dados e backups). Nunca entra num backup${insideChosen ? ' e fica de fora sozinha, mesmo com a pasta de cima marcada' : ''}.`}>
+              <input type="checkbox" className="h-4 w-4" aria-label={`${path} (pasta do agente, trancada)`} checked={false} disabled readOnly />
+              <LockIcon />
+              <span className="truncate text-muted">{label}</span>
+              <span className="shrink-0 rounded-full border border-border bg-bg px-1.5 text-[11px] leading-4 text-muted">{insideChosen ? 'pasta do agente · fica de fora' : 'pasta do agente'}</span>
+            </div>
+          ) : (
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2" title={insideChosen && !checked ? `${path} fica de fora do backup` : entry.has_own ? `${path} (a pasta do agente que está dentro dela fica de fora sozinha)` : path}>
             <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={path} checked={checked}
-              ref={(el) => { if (el) el.indeterminate = partial }} onChange={(e) => toggle(path, e.target.checked)} />
+              ref={(el) => { if (el) el.indeterminate = partial || (checked && !!entry.has_own) }} onChange={(e) => toggle(path, e.target.checked)} />
             {isFile ? <FileIcon /> : <FolderIcon />}
             <span className={`truncate ${insideChosen && !checked ? 'text-muted line-through' : ''}`}>{label}</span>
             {insideChosen && !checked && <span className="shrink-0 rounded-full border border-danger/40 bg-danger/10 px-1.5 text-[11px] leading-4 text-danger">fica de fora</span>}
             {entry.link && <span className="shrink-0 text-xs text-muted">atalho (salva só o atalho)</span>}
           </label>
-          {!entry.link && (isFile ? (entry.dir ? null : <SizeTag file={entry.size ?? 0} />) : <SizeTag s={sizes[path]} />)}
+          )}
+          {!entry.link && !own && (isFile ? (entry.dir ? null : <SizeTag file={entry.size ?? 0} />) : <SizeTag s={sizes[path]} />)}
         </div>
         {expandable && expanded && (
           <ul>
@@ -178,8 +194,8 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
     )
   }
 
-  const chosen = [...selected].sort()
-  const outs = [...excluded].filter((e) => chosen.some((p) => isUnder(e, p))).sort()
+  const chosen = ownOut([...selected]).sort()
+  const outs = ownOut([...excluded].filter((e) => chosen.some((p) => isUnder(e, p)))).sort()
   // total estimado: o que está marcado menos o que foi desmarcado dentro; arquivos pelo tamanho da listagem, pastas pelo agente
   const entryOf = (p: string) => { const cut = p.lastIndexOf('/'); return lists[p.slice(0, cut) || '/']?.entries?.find((x) => x.name === p.slice(cut + 1)) }
   let total = 0, pending = false, partial = false
@@ -464,7 +480,7 @@ function SharePicker({ kind, agentId, initial, load, onPick, onClose }: {
 }
 
 /** O que um item da lista é no agente. "pattern" é um padrão de exclusão (*.tmp); "unknown", quando não deu para conferir. */
-export type Kind = 'dir' | 'file' | 'link' | 'pattern' | 'missing' | 'unknown'
+export type Kind = 'dir' | 'file' | 'link' | 'pattern' | 'missing' | 'unknown' | 'own'
 
 const isPattern = (p: string) => !p.startsWith('/') || /[*?]/.test(p)
 
@@ -489,9 +505,11 @@ function useKinds(agentId: number, items: string[]): Record<string, Kind> {
       parents.set(parent, [...(parents.get(parent) ?? []), { path: p, name: clean.slice(cut + 1) }])
     }
     parents.forEach((children, parent) => {
-      api<{ entries: Entry[]; truncated?: boolean }>('GET', `/api/agents/${agentId}/browse?area=host&path=${encodeURIComponent(parent)}`)
+      api<Listing>('GET', `/api/agents/${agentId}/browse?area=host&path=${encodeURIComponent(parent)}`)
         .then((r) => children.forEach((c) => {
-          const e = r.entries.find((x) => x.name === c.name)
+          const e = r.entries?.find((x) => x.name === c.name)
+          const clean = c.path.replace(/\/+$/, '')
+          if ((r.own_paths ?? []).some((o) => o === clean || isUnder(clean, o))) { set(c.path, 'own'); return }
           set(c.path, e ? (e.link ? 'link' : e.dir ? 'dir' : 'file') : r.truncated ? 'unknown' : 'missing')
         }))
         .catch((x) => children.forEach((c) => set(c.path, /não existe|não é uma pasta/.test((x as ApiError).message) ? 'missing' : 'unknown')))
@@ -507,11 +525,15 @@ const KIND: Record<Kind, { label: string; title: string; tag: string }> = {
   link: { label: 'Atalho', title: 'Atalho: entra só o atalho, não o conteúdo para onde ele aponta', tag: 'border-border bg-bg text-muted' },
   pattern: { label: 'Padrão', title: 'Padrão: vale para tudo o que combinar com ele', tag: 'border-primary/40 bg-primary/10 text-text' },
   missing: { label: 'Não encontrado', title: 'Este caminho não existe no agente agora', tag: 'border-danger/40 bg-danger/10 text-danger' },
+  own: { label: 'Pasta do agente: fica de fora', title: 'Pasta do próprio agente (dados e backups): nunca entra num backup. Remova-a da lista', tag: 'border-danger/40 bg-danger/10 text-danger' },
   unknown: { label: 'Não conferido', title: 'Não foi possível consultar o agente (offline, versão antiga ou sem permissão)', tag: 'border-dashed border-border text-muted' },
 }
 
 const LinkIcon = () => (
   <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M5 2.75h6.5L15.25 6.5v10.75H5z" /><path d="M7.5 14c0-2.5 1.5-4 4.500-4M10 8.500l2 1.500-2 1.500" /></svg>
+)
+const LockIcon = () => (
+  <svg viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></svg>
 )
 const PatternIcon = () => <span className="w-4 shrink-0 text-center font-mono text-sm font-bold text-primary" aria-hidden="true">✱</span>
 
@@ -520,6 +542,7 @@ function KindIcon({ kind }: { kind?: Kind }) {
   if (kind === 'file') return <FileIcon />
   if (kind === 'link') return <LinkIcon />
   if (kind === 'pattern') return <PatternIcon />
+  if (kind === 'own') return <LockIcon />
   return <span className="w-4 shrink-0 text-center text-muted" aria-hidden="true">{kind === 'missing' ? '!' : '·'}</span>
 }
 
@@ -547,7 +570,7 @@ export function PathList({ agentId, label, hint, items, empty, pickLabel, pickDi
             {items.map((p) => (
               <li key={p} className="flex items-center gap-2 px-3 py-1.5" title={kinds[p] ? KIND[kinds[p]].title : undefined}>
                 <KindIcon kind={kinds[p]} />
-                <span data-path={p} className={`min-w-0 flex-1 break-all font-mono text-xs ${kinds[p] === 'dir' ? 'font-semibold' : ''}`}>{p}{kinds[p] === 'dir' && !p.endsWith('/') ? '/' : ''}</span>
+                <span data-path={p} className={`min-w-0 flex-1 break-all font-mono text-xs ${kinds[p] === 'dir' ? 'font-semibold' : ''} ${kinds[p] === 'own' ? 'text-muted line-through' : ''}`}>{p}{kinds[p] === 'dir' && !p.endsWith('/') ? '/' : ''}</span>
                 {kinds[p] && <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] leading-none ${KIND[kinds[p]].tag}`}>{KIND[kinds[p]].label}</span>}
                 <button type="button" aria-label={`Remover ${p}`} className="text-muted hover:text-danger" onClick={() => onChange(items.filter((x) => x !== p))}>✕</button>
               </li>

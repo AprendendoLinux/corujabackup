@@ -69,7 +69,7 @@ func (s *Server) streamRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		if cur, err := s.Store.GetRun(r.Context(), id); err == nil {
 			run = cur
 		}
-		sig := fmt.Sprintf("%s|%s|%d|%d|%s|%s|%d", run.Status, run.Phase, run.ProgressPct, run.Files, run.CloudStatus, run.Error, run.BytesOutput)
+		sig := fmt.Sprintf("%s|%s|%d|%d|%s|%s|%d|%+v", run.Status, run.Phase, run.ProgressPct, run.Files, run.CloudStatus, run.Error, run.BytesOutput, run.Progress)
 		if sig != lastSig {
 			lastSig = sig
 			send("run", run)

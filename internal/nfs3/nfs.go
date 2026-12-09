@@ -42,9 +42,13 @@ const (
 	typeReg = 1
 	typeDir = 2
 
-	maxFH    = 64
-	maxIO    = 1 << 20
-	inflight = 4 // gravações em andamento ao mesmo tempo
+	maxFH = 64
+	maxIO = 1 << 20
+	// Pedidos em andamento ao mesmo tempo (0.0.60): com um só pedido por vez, cada bloco espera a ida e volta da rede e
+	// o disco do servidor, e um NAS que grava a 100 MB/s ficava em ~10 MB/s. Com vários em andamento, a fila do servidor
+	// nunca esvazia (é o que o cliente NFS do Linux faz).
+	inflight  = 16 // gravações
+	readAhead = 16 // leituras antecipadas
 )
 
 // Options descreve o servidor e a exportação.
@@ -305,10 +309,12 @@ func (c *Client) fsinfo(ctx context.Context) error {
 	if d.err != nil {
 		return d.err
 	}
+	// o maior bloco que o servidor aceita (como o cliente do Linux): o "preferido" costuma ser bem menor e
+	// multiplica as idas e voltas
 	pick := func(pref, max uint32) uint32 {
-		v := pref
-		if v == 0 || (max != 0 && v > max) {
-			v = max
+		v := max
+		if v == 0 {
+			v = pref
 		}
 		if v == 0 {
 			v = 64 << 10
@@ -873,64 +879,133 @@ func (w *Writer) Close() error {
 	return nil
 }
 
-// Open abre um arquivo para leitura sequencial.
+// Open abre um arquivo para leitura sequencial. A leitura é antecipada: vários blocos são pedidos ao mesmo tempo e
+// entregues na ordem (0.0.60).
 func (c *Client) Open(ctx context.Context, p string) (io.ReadCloser, error) {
 	fh, err := c.handle(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	return &reader{c: c, ctx: ctx, fh: fh}, nil
+	rctx, cancel := context.WithCancel(ctx)
+	return &reader{c: c, ctx: rctx, cancel: cancel, fh: fh, size: uint64(c.rsize)}, nil
+}
+
+type readRes struct {
+	data []byte
+	eof  bool
+	err  error
 }
 
 type reader struct {
-	c   *Client
-	ctx context.Context
-	fh  []byte
-	off uint64
-	eof bool
+	c      *Client
+	ctx    context.Context
+	cancel context.CancelFunc
+	fh     []byte
+	size   uint64         // tamanho de cada pedido
+	next   uint64         // próximo trecho a pedir
+	queue  []chan readRes // pedidos em andamento, na ordem do arquivo
+	cur    []byte         // dados recebidos ainda não entregues
+	ended  bool           // algum pedido chegou ao fim do arquivo: não pede mais
+	done   bool           // o fim do arquivo já foi entregue
+	err    error
 }
 
-func (r *reader) Read(p []byte) (int, error) {
-	if r.eof {
-		return 0, io.EOF
+// fill mantém readAhead pedidos em andamento.
+func (r *reader) fill() {
+	for !r.ended && len(r.queue) < readAhead {
+		ch := make(chan readRes, 1)
+		off := r.next
+		r.next += r.size
+		go func() {
+			data, eof, err := r.readFull(off, r.size)
+			ch <- readRes{data, eof, err}
+		}()
+		r.queue = append(r.queue, ch)
 	}
-	n := len(p)
-	if n > int(r.c.rsize) {
-		n = int(r.c.rsize)
+}
+
+// readFull lê o trecho [off, off+n) inteiro (o servidor pode devolver menos que o pedido sem estar no fim).
+func (r *reader) readFull(off, n uint64) ([]byte, bool, error) {
+	var out []byte
+	for uint64(len(out)) < n {
+		data, eof, err := r.readAt(off+uint64(len(out)), uint32(n-uint64(len(out))))
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, data...)
+		if eof || len(data) == 0 {
+			return out, true, nil
+		}
 	}
+	return out, false, nil
+}
+
+func (r *reader) readAt(off uint64, n uint32) ([]byte, bool, error) {
 	var e enc
 	e.opaque(r.fh)
-	e.u64(r.off)
-	e.u32(uint32(n))
+	e.u64(off)
+	e.u32(n)
 	d, st, err := r.c.call(r.ctx, "read", procRead, e.b)
 	if err != nil {
-		return 0, err
+		return nil, false, err
 	}
 	if st != 0 {
-		return 0, r.c.fail("ler", st)
+		return nil, false, r.c.fail("ler", st)
 	}
 	postOpAttr(d)
 	d.u32() // count
-	r.eof = d.bool()
+	eof := d.bool()
 	data := d.opaque(maxIO)
 	if d.err != nil {
-		return 0, d.err
+		return nil, false, d.err
 	}
-	if len(data) > len(p) {
-		return 0, errors.New("o servidor NFS devolveu mais dados que o pedido")
+	if len(data) > int(n) {
+		return nil, false, errors.New("o servidor NFS devolveu mais dados que o pedido")
 	}
-	copy(p, data)
-	r.off += uint64(len(data))
-	if len(data) == 0 {
-		if !r.eof {
-			return 0, io.ErrUnexpectedEOF
-		}
-		return 0, io.EOF
-	}
-	return len(data), nil
+	return data, eof, nil
 }
 
-func (r *reader) Close() error { return nil }
+func (r *reader) Read(p []byte) (int, error) {
+	for len(r.cur) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		if r.done {
+			return 0, io.EOF
+		}
+		r.fill()
+		if len(r.queue) == 0 {
+			r.done = true
+			return 0, io.EOF
+		}
+		var res readRes
+		select {
+		case res = <-r.queue[0]:
+		case <-r.ctx.Done():
+			r.err = r.ctx.Err()
+			return 0, r.err
+		}
+		r.queue = r.queue[1:]
+		if res.err != nil {
+			r.err = res.err
+			return 0, res.err
+		}
+		r.cur = res.data
+		if res.eof {
+			// os pedidos seguintes (além do fim) são descartados
+			r.ended, r.done, r.queue = true, true, nil
+		}
+	}
+	n := copy(p, r.cur)
+	r.cur = r.cur[n:]
+	return n, nil
+}
+
+// Close interrompe as leituras antecipadas ainda em andamento.
+func (r *reader) Close() error {
+	r.cancel()
+	return nil
+}
 
 // Exports lista as exportações do servidor (o que o "showmount -e" mostra), pelo serviço de montagem (MOUNTPROC3_EXPORT).
 // port é a porta do NFS informada no storage (usada para o MOUNT quando não há portmapper); 0 = pergunta ao portmapper.

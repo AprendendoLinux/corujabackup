@@ -50,6 +50,18 @@ func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subd
 	}
 	defer os.RemoveAll(work) // tem o .backup e, talvez, o export com senhas: nada fica para trás
 
+	// andamento por passo: conectar, cada export pedido e o backup binário
+	m := MeterFrom(ctx)
+	steps := int64(1)
+	for _, on := range []bool{cfg.Export, cfg.ExportSensitive, cfg.Binary} {
+		if on {
+			steps++
+		}
+	}
+	var step int64
+	next := func(detail string) { m.Detail(detail); m.Set(step); step++ }
+	m.Phase(PhaseExporting, "", UnitItems, steps)
+	next(fmt.Sprintf("conectando ao roteador %s", cfg.Host))
 	h.log("info", "conectando ao roteador %s:%d", cfg.Host, cfg.Port)
 	r, err := mikrotik.Dial(ctx, cfg)
 	if err != nil {
@@ -71,6 +83,7 @@ func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subd
 		return nil
 	}
 	if cfg.Export {
+		next("export da configuração")
 		b, err := r.Export(info, false)
 		if err != nil {
 			return Result{}, fmt.Errorf("export: %w", err)
@@ -81,6 +94,7 @@ func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subd
 		h.log("info", "export da configuração: config.rsc (%s)", HumanBytes(int64(len(b))))
 	}
 	if cfg.ExportSensitive {
+		next("export com dados sensíveis")
 		b, err := r.Export(info, true)
 		if err != nil {
 			return Result{}, fmt.Errorf("export com dados sensíveis: %w", err)
@@ -91,6 +105,7 @@ func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subd
 		h.log("info", "export com dados sensíveis: config-com-dados-sensiveis.rsc (%s; contém senhas e chaves)", HumanBytes(int64(len(b))))
 	}
 	if cfg.Binary {
+		next("backup binário (gerado no roteador e trazido por SFTP)")
 		var buf bytes.Buffer
 		n, err := r.Backup(ctx, cfg.BackupPassword, &buf)
 		if err != nil {
@@ -105,6 +120,7 @@ func runMikrotik(ctx context.Context, prefix string, spec *pb.MikrotikSpec, subd
 		}
 		h.log("info", "backup binário: %s.backup (%s, cifrado com a senha do job; apagado do roteador)", bname, HumanBytes(n))
 	}
+	m.Set(steps)
 	var txt strings.Builder
 	fmt.Fprintf(&txt, "Roteador: %s\nRouterOS: %s\nModelo: %s\nArquitetura: %s\n", info.Identity, info.Version, info.Board, info.Arch)
 	if info.Serial != "" {

@@ -68,12 +68,22 @@ func runDatabase(ctx context.Context, prefix string, spec *pb.DbSpec, subdir str
 	if err != nil {
 		return res, err
 	}
-	dh := dbdump.Hooks{Logf: h.Logf}
+	dh := dbdump.Hooks{Logf: h.Logf, Progress: dbProgress(MeterFrom(ctx))}
 	dumped, err := dbdump.Run(ctx, cfg, runner, dk, work, dh)
 	if err != nil {
 		return res, err
 	}
 	res.Warnings += dumped.Warnings
+	partial := ""
+	if n := len(dumped.Failed); n > 0 {
+		var parts []string
+		for _, f := range dumped.Failed {
+			parts = append(parts, f.DB+": "+f.Err)
+		}
+		partial = fmt.Sprintf("%d de %d banco(s) NÃO foram salvos (os outros %d foram salvos e enviados normalmente) | %s",
+			n, dumped.Total, dumped.Total-n, strings.Join(parts, " | "))
+		h.log("error", "%s", partial)
+	}
 
 	switch cfg.RestoreTest {
 	case dbdump.RestoreFull:
@@ -97,6 +107,7 @@ func runDatabase(ctx context.Context, prefix string, spec *pb.DbSpec, subdir str
 	}
 	packed, err := packWork(ctx, work, dest, prefix, loc, now, h, out, int64(len(dumped.Files)), srcBytes, "bancos/arquivos")
 	packed.Warnings += res.Warnings // avisos do dump e do teste de restauração
+	packed.Partial = partial
 	packed.DBs = &DBContents{Engine: dumped.Engine, Version: dumped.Version, Files: dumped.Files}
 	return packed, err
 }
@@ -113,6 +124,7 @@ func packWork(ctx context.Context, work, dest, prefix string, loc *time.Location
 	if err != nil {
 		return res, err
 	}
+	MeterFrom(ctx).Phase(PhasePacking, arcName, UnitBytes, srcBytes)
 	sum, size, entries, err := packFlat(ctx, work, prefix, w)
 	if err != nil {
 		out.abort()
@@ -177,7 +189,7 @@ func packFlat(ctx context.Context, dir, root string, w io.Writer) (sum string, s
 			src.Close()
 			return fail(err)
 		}
-		_, err = io.Copy(tw, ctxRd(ctx, src))
+		_, err = io.Copy(tw, ctxRd(ctx, MeterFrom(ctx).Reader(src)))
 		src.Close()
 		if err != nil {
 			return fail(err)
@@ -285,6 +297,9 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 		r, err := Browse(base, req, c.cfg.AllowedPaths)
 		if err != nil {
 			return nil, err
+		}
+		if req.Area == BrowseHost {
+			r.markOwn(c.ownPaths())
 		}
 		return json.Marshal(r)
 	case "fs_size":
@@ -423,4 +438,22 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 		return json.Marshal(map[string]any{"databases": dbs, "version": ver, "user": cfg.User, "where": r.Where()})
 	}
 	return nil, fmt.Errorf("chamada desconhecida: %s", m.Kind)
+}
+
+// dbProgress traduz o andamento do dump e do teste de restauração para o Meter.
+func dbProgress(m *Meter) func(phase, detail, unit string, done, total int64) {
+	if m == nil {
+		return nil
+	}
+	var cur, curUnit string
+	var curTotal int64
+	return func(phase, detail, unit string, done, total int64) {
+		if phase != cur || unit != curUnit || total != curTotal {
+			cur, curUnit, curTotal = phase, unit, total
+			m.Phase(phase, detail, unit, total)
+		} else {
+			m.Detail(detail)
+		}
+		m.Set(done)
+	}
 }

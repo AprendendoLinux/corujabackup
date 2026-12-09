@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react'
 import { Agent, Channel, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGINE_LABEL, ENGINE_PORT, Job, User, api, ApiError, fmtBytes, fmtDate, STATUS } from '../api'
+import { RunProgress } from '../Progress'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
@@ -156,12 +157,9 @@ function retentionText(keep: number, days: number, where: string, inc = false) {
   return `${at} ficam ${inc ? 'as últimas ' + u(keep || 7) : `as ${keep || 7} cópias mais recentes`}.`.trim()
 }
 
-const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando ao destino', verifying: 'Conferindo', copying: 'Enviando às cópias' }
-
 /** Execução em andamento: indicador girando, fase e andamento, atualizados a cada 2 s. */
 function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
   const queued = run.status === 'queued'
-  const pct = (run.phase === 'uploading' || run.phase === 'copying') && run.progress_pct > 0 ? run.progress_pct : null
   if (run.cancel_requested) {
     return (
       <a href={`#/historico?job=${run.job_id}`} className="block min-w-40" aria-live="polite">
@@ -176,8 +174,7 @@ function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
         <Spinner />
         {queued ? 'Na fila' : 'Executando'}
       </span>
-      <div className="mt-1 text-xs text-muted">{queued ? 'aguardando o agente' : `${PHASE[run.phase] ?? 'Iniciando'}${pct !== null ? ` · ${pct}%` : ''}`}</div>
-      {pct !== null && <div className="mt-1 h-1 overflow-hidden rounded-full bg-border"><div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} /></div>}
+      <div className="mt-1 w-56 max-w-full"><RunProgress run={run} size="sm" /></div>
     </a>
   )
 }

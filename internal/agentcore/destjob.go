@@ -36,13 +36,21 @@ func (c *Core) sendToDest(ctx context.Context, spec *pb.JobSpec, res Result, h H
 		return info, err
 	}
 	h.log("info", "conectando ao destino %s (%s)", cfg.Type, cfg.Label())
-	r, err := netdest.Send(ctx, cfg, c.destEnv(), netdest.Job{Folder: spec.Dest.Folder, LocalPath: res.OutputPath, Name: res.OutputName, SHA256: res.SHA256,
-		Prefix: res.Prefix, Keep: int(spec.Dest.Keep), KeepDays: int(spec.Dest.KeepDays), Now: c.now().UTC()},
-		func(sent, total int64) {
+	var on func(stage string, done, total int64)
+	if m := MeterFrom(ctx); m != nil {
+		on = destProgress(m, spec.CopyId != 0, cfg.Label())
+		if spec.CopyId != 0 {
+			on = destProgress(m, true, m.State().Detail) // o detalhe já diz qual cópia é ("cópia 1 de 2: …")
+		}
+	} else if progress != nil {
+		on = func(_ string, sent, total int64) {
 			if total > 0 {
 				progress(int(sent * 100 / total))
 			}
-		})
+		}
+	}
+	r, err := netdest.Send(ctx, cfg, c.destEnv(), netdest.Job{Folder: spec.Dest.Folder, LocalPath: res.OutputPath, Name: res.OutputName, SHA256: res.SHA256,
+		Prefix: res.Prefix, Keep: int(spec.Dest.Keep), KeepDays: int(spec.Dest.KeepDays), Now: c.now().UTC(), Progress: on})
 	if err != nil {
 		return info, err
 	}

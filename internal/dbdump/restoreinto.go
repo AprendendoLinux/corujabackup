@@ -104,7 +104,8 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 	return n, nil
 }
 
-// renameMySQLDump copia o dump trocando o nome do banco só nas linhas CREATE DATABASE e USE (as do --databases). As
+// renameMySQLDump copia o dump trocando o nome do banco só nas linhas CREATE DATABASE e USE (as do --databases), e
+// sempre sem a linha SET @@GLOBAL.GTID_PURGED (veja abaixo). As
 // linhas de dados podem ser enormes: a leitura não tem limite de tamanho de linha.
 //
 // Com outro nome (cópia ao lado do original), o DEFINER das views, triggers, rotinas e eventos vira CURRENT_USER (quem
@@ -115,8 +116,22 @@ func renameMySQLDump(in io.Reader, out io.Writer, from, to string, owned *int) e
 	br := bufio.NewReaderSize(in, 1<<20)
 	bw := bufio.NewWriterSize(out, 1<<20)
 	oldQ, newQ := "`"+from+"`", "`"+to+"`"
+	skipGTID := false
 	for {
 		line, err := br.ReadString('\n')
+		// GTID (0.0.60): o dump de um servidor com GTID traz SET @@GLOBAL.GTID_PURGED, que só pode ser aplicado num servidor
+		// sem GTIDs executados: o segundo banco restaurado no mesmo servidor falharia (erro 3546). A linha não tem dados
+		// do banco: fica de fora (ela pode continuar nas linhas seguintes, até o ";").
+		if skipGTID || strings.HasPrefix(line, "SET @@GLOBAL.GTID_PURGED") {
+			skipGTID = !strings.HasSuffix(strings.TrimSpace(line), ";")
+			if errors.Is(err, io.EOF) {
+				return bw.Flush()
+			}
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		if from != to && (strings.HasPrefix(line, "CREATE DATABASE ") || strings.HasPrefix(line, "USE `")) {
 			line = strings.Replace(line, oldQ, newQ, 1)
 		} else if from != to && (strings.HasPrefix(line, "/*!") || strings.HasPrefix(line, "CREATE ")) {

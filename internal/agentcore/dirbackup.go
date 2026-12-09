@@ -277,10 +277,18 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	var dirs []dirAttr
 	var entries int64
 	last := time.Now()
+	// andamento por item (cada arquivo vira um arquivo no destino); o total vem da medição em paralelo
+	m := MeterFrom(ctx)
+	m.Phase(PhaseArchiving, "", UnitItems, 0)
+	mctx, stopMeasure := context.WithCancel(wctx)
+	measured := make(chan struct{})
+	go func() { measureSources(mctx, m, UnitItems, job, hostRoot, backupDir, dt.dest, prefix); close(measured) }()
+	defer func() { stopMeasure(); <-measured }()
 	walkErr := walkSources(wctx, job, hostRoot, backupDir, dt.dest, prefix, "copiando", h, &res, func(cur, logical string, info fs.FileInfo, link string) error {
 		if err := wctx.Err(); err != nil {
 			return ErrCanceled
 		}
+		m.Note(logical)
 		rel := strings.TrimPrefix(logical, "/")
 		mode := info.Mode()
 		meta := metaOf(info)
@@ -345,6 +353,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			}
 		}
 		entries++
+		m.Set(entries)
 		if h.Progress != nil && time.Since(last) > 2*time.Second {
 			last = time.Now()
 			mu.Lock()
@@ -355,6 +364,8 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		}
 		return nil
 	})
+	stopMeasure()
+	<-measured
 	finish()
 	switch {
 	case ctx.Err() != nil:

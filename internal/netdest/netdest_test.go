@@ -41,7 +41,7 @@ func exercise(t *testing.T, c Config, env Env) {
 		if !strings.HasPrefix(tr.HostKey, "SHA256:") {
 			t.Fatalf("impressão digital: %q", tr.HostKey)
 		}
-		if _, err := Send(ctx, c, env, Job{Folder: "x", LocalPath: os.Args[0], Name: "a", Prefix: "a"}, nil); err == nil {
+		if _, err := Send(ctx, c, env, Job{Folder: "x", LocalPath: os.Args[0], Name: "a", Prefix: "a"}); err == nil {
 			t.Fatal("SFTP sem chave fixada não pode enviar")
 		}
 		bad := c
@@ -57,7 +57,11 @@ func exercise(t *testing.T, c Config, env Env) {
 		src, sha := localFile(t, 3<<20+i*1000)
 		name := "web-" + stamp + ".tar.gz"
 		var sent int64
-		res, err := Send(ctx, c, env, Job{Folder: folder, LocalPath: src, Name: name, SHA256: sha, Prefix: "web", Keep: 2, Now: time.Now()}, func(s, _ int64) { sent = s })
+		res, err := Send(ctx, c, env, Job{Folder: folder, LocalPath: src, Name: name, SHA256: sha, Prefix: "web", Keep: 2, Now: time.Now(), Progress: func(stage string, s, _ int64) {
+			if stage == StageUpload {
+				sent = s
+			}
+		}})
 		if err != nil {
 			t.Fatalf("envio %d: %v", i, err)
 		}
@@ -102,7 +106,7 @@ func exercise(t *testing.T, c Config, env Env) {
 
 	// arquivo cujo conteúdo não confere é descartado e os antigos ficam
 	src, _ := localFile(t, 100000)
-	if _, err := Send(ctx, c, env, Job{Folder: folder, LocalPath: src, Name: "web-20260104-010101.tar.gz", SHA256: strings.Repeat("0", 64), Prefix: "web", Keep: 1, Now: time.Now()}, nil); err == nil || !strings.Contains(err.Error(), "descartado") {
+	if _, err := Send(ctx, c, env, Job{Folder: folder, LocalPath: src, Name: "web-20260104-010101.tar.gz", SHA256: strings.Repeat("0", 64), Prefix: "web", Keep: 1, Now: time.Now()}); err == nil || !strings.Contains(err.Error(), "descartado") {
 		t.Fatalf("deveria recusar o arquivo divergente: %v", err)
 	}
 	out := filepath.Join(t.TempDir(), "volta")
@@ -203,12 +207,12 @@ func TestNFSReal(t *testing.T) {
 	// cancelamento no meio do envio não deixa o temporário para trás
 	src, sha := localFile(t, 8<<20)
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := Send(ctx, c, Env{}, Job{Folder: "cancelado", LocalPath: src, Name: "web-20260105-010101.tar.gz", SHA256: sha, Prefix: "web", Keep: 1, Now: time.Now()},
-		func(sent, _ int64) {
+	_, err := Send(ctx, c, Env{}, Job{Folder: "cancelado", LocalPath: src, Name: "web-20260105-010101.tar.gz", SHA256: sha, Prefix: "web", Keep: 1, Now: time.Now(),
+		Progress: func(_ string, sent, _ int64) {
 			if sent > 1<<20 {
 				cancel()
 			}
-		})
+		}})
 	if err == nil {
 		t.Fatal("o envio cancelado deveria falhar")
 	}

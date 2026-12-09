@@ -71,8 +71,12 @@ func TestS3Real(t *testing.T) {
 	sum := sha256.Sum256(data)
 	want := hex.EncodeToString(sum[:])
 	var last int64
-	res, err := Send(ctx, c, Env{}, Job{Folder: "job1", LocalPath: src, Name: "srv_job1_2026-12-01_10h-00m-00s.tar.gz", SHA256: want, Prefix: "srv_job1", Keep: 2, Now: time.Now()},
-		func(sent, total int64) { last = sent })
+	res, err := Send(ctx, c, Env{}, Job{Folder: "job1", LocalPath: src, Name: "srv_job1_2026-12-01_10h-00m-00s.tar.gz", SHA256: want, Prefix: "srv_job1", Keep: 2, Now: time.Now(),
+		Progress: func(stage string, sent, total int64) {
+			if stage == StageUpload {
+				last = sent
+			}
+		}})
 	if err != nil {
 		t.Fatalf("envio: %v", err)
 	}
@@ -110,7 +114,7 @@ func TestS3Real(t *testing.T) {
 	small := filepath.Join(dir, "p.tar.gz")
 	_ = os.WriteFile(small, []byte("pequeno"), 0o600)
 	ps := sha256.Sum256([]byte("pequeno"))
-	if r, err := Send(ctx, full, Env{}, Job{Folder: "job1", LocalPath: small, Name: "srv_job1_2026-12-02_10h-00m-00s.tar.gz", SHA256: hex.EncodeToString(ps[:]), Prefix: "srv_job1", Keep: 1, Now: time.Now()}, nil); err != nil || r.VerifiedBy != "sha256" {
+	if r, err := Send(ctx, full, Env{}, Job{Folder: "job1", LocalPath: small, Name: "srv_job1_2026-12-02_10h-00m-00s.tar.gz", SHA256: hex.EncodeToString(ps[:]), Prefix: "srv_job1", Keep: 1, Now: time.Now()}); err != nil || r.VerifiedBy != "sha256" {
 		t.Fatalf("conferência completa: %v %+v", err, r)
 	} else if len(r.Retention) != 1 {
 		t.Fatalf("retenção (manter 1): %+v", r.Retention)

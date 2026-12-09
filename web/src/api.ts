@@ -55,7 +55,7 @@ export type Run = {
   id: number; uid: string; job_id: number; job_name: string; agent_id: number; agent_name: string; trigger: string
   scheduled_for: string | null; status: string; started_at: string | null; finished_at: string | null
   bytes_source: number; bytes_output: number; files: number; sha256: string; output_name: string; error: string; created_at: string
-  phase: string; progress_pct: number; cloud_status: string; cloud_path: string; cloud_hash: string; cloud_verified_by: string; backup_kind?: 'full' | 'incremental'; dest_name?: string; cancel_requested?: boolean; group_uid?: string
+  phase: string; progress_pct: number; progress?: RunProgressData; hint?: string; cloud_status: string; cloud_path: string; cloud_hash: string; cloud_verified_by: string; backup_kind?: 'full' | 'incremental'; dest_name?: string; cancel_requested?: boolean; group_uid?: string
   copies_total?: number; copies_ok?: number // cópias em outros storages (0.0.47)
 }
 export type RunLog = { seq: number; at: string; level: string; text: string }
@@ -93,7 +93,9 @@ export type CloudAccount = {
 export type DestAccess = { id: number; cloud_account_id: number; label: string; summary: string; jobs: number }
 export type DeviceInfo = { user_code: string; verification_uri: string; expires_at: string; interval: number }
 export const CLOUD_LABEL = { onedrive: 'OneDrive', gdrive: 'Google Drive', dropbox: 'Dropbox', sftp: 'SFTP', ftp: 'FTP', smb: 'Pasta de rede (SMB)', nfs: 'NFS', local: 'Pasta local', s3: 'Amazon S3 / compatível' } as const
-export const PHASE: Record<string, string> = { archiving: 'Compactando', uploading: 'Enviando para a nuvem', verifying: 'Conferindo', copying: 'Enviando às cópias' }
+export { PHASES as PHASE } from './Progress'
+import type { RunProgressData } from './Progress'
+export type { RunProgressData }
 
 export { describeSched as describeCron } from './Schedule'
 

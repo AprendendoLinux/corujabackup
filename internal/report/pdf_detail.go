@@ -35,6 +35,11 @@ func (d *doc) runDetail(r RunRow, loc *time.Location, logLines int) {
 	var errLines []string
 	if r.Error != "" && r.Status != "ok" {
 		errLines = d.wrap(d.tr(r.Error), width-12)
+		if r.Hint != "" {
+			for _, h := range strings.Split(r.Hint, "\n") {
+				errLines = append(errLines, d.wrap(d.tr("O que fazer: "+h), width-12)...)
+			}
+		}
 	}
 	var logs []string
 	if len(r.LogTail) > 0 && logLines > 0 {

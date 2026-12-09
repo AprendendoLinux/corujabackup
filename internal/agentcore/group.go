@@ -109,7 +109,18 @@ func (c *Core) executeGroup(parent context.Context, r runReq) {
 		cur = uid
 		curMu.Unlock()
 		// a etapa roda com o contexto do agente (encerrar o agente ≠ cancelar); o cancelamento do principal chega por c.Cancel
-		rep := c.execute(parent, runReq{spec: sp, uid: uid, trigger: r.trigger, scheduledFor: r.scheduledFor, mode: mode, groupUID: r.uid})
+		// o andamento da etapa também aparece no principal ("etapa 3 de 6: mysql-prod-master · banco X (3 de 29)")
+		stepNo, stepLabel := i+1, label
+		onProgress := func(st ProgressState) {
+			st.Step, st.Steps = stepNo, len(steps)
+			if st.Detail != "" {
+				st.Detail = stepLabel + " · " + st.Detail
+			} else {
+				st.Detail = stepLabel
+			}
+			c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: progressReport(base, st)}})
+		}
+		rep := c.execute(parent, runReq{spec: sp, uid: uid, trigger: r.trigger, scheduledFor: r.scheduledFor, mode: mode, groupUID: r.uid, onProgress: onProgress})
 		curMu.Lock()
 		cur = ""
 		curMu.Unlock()
@@ -128,12 +139,14 @@ func (c *Core) executeGroup(parent context.Context, r runReq) {
 		case "ok":
 			logf("info", "  %s: concluída (%s)", label, HumanBytes(rep.BytesOutput))
 		case "warning":
-			logf("warn", "  %s: concluída com avisos", label)
+			logf("warn", "  %s: concluída com avisos:", label)
+			stepIssues(rep, logf)
 		case "canceled":
 			logf("warn", "  %s: cancelada", label)
 		default:
 			logf("error", "  %s: falhou: %s", label, rep.Error)
-			failed = append(failed, label)
+			stepIssues(rep, logf)
+			failed = append(failed, label+": "+rep.Error)
 		}
 	}
 	fin.FinishedMs = ms(c.now())
@@ -143,7 +156,8 @@ func (c *Core) executeGroup(parent context.Context, r runReq) {
 	case ctx.Err() != nil:
 		fin.Status, fin.Error = "canceled", "cancelado pelo usuário"
 	case len(failed) > 0:
-		fin.Error = "etapa(s) com falha: " + strings.Join(failed, ", ")
+		// o motivo de cada etapa vai junto (0.0.60): quem lê o aviso já sabe o que aconteceu, sem abrir a etapa
+		fin.Error = fmt.Sprintf("%d etapa(s) com falha — %s", len(failed), strings.Join(failed, " ‖ "))
 	}
 	level := map[string]string{"ok": "info", "warning": "warn", "canceled": "warn"}[fin.Status]
 	if level == "" {
@@ -166,4 +180,22 @@ func groupSummary(status string, n int, d time.Duration) string {
 		return "backup cancelado"
 	}
 	return "falhou em alguma etapa (as outras foram salvas normalmente)"
+}
+
+// stepIssues repete no log do principal os avisos e erros de uma etapa (até 12), para o resumo dizer o que houve.
+func stepIssues(rep *pb.RunReport, logf func(level, f string, a ...any)) {
+	n := 0
+	for _, l := range rep.Logs {
+		if l.Level != "warn" && l.Level != "error" {
+			continue
+		}
+		if strings.HasPrefix(l.Text, "concluído com") || strings.HasPrefix(l.Text, "falhou:") {
+			continue // o resumo da própria etapa: já está na linha acima
+		}
+		if n++; n > 12 {
+			logf("warn", "      … (mais avisos no log da etapa)")
+			return
+		}
+		logf(l.Level, "      %s", l.Text)
+	}
 }

@@ -2021,8 +2021,18 @@ type RunReport struct {
 	BackupKind      string                 `protobuf:"bytes,23,opt,name=backup_kind,json=backupKind,proto3" json:"backup_kind,omitempty"` // "full" | "incremental"
 	GroupUid        string                 `protobuf:"bytes,24,opt,name=group_uid,json=groupUid,proto3" json:"group_uid,omitempty"`       // etapa de um job com várias etapas: run_uid da execução do principal
 	Copies          []*CopyResult          `protobuf:"bytes,25,rep,name=copies,proto3" json:"copies,omitempty"`                           // FINISHED: o resultado de cada cópia em outro storage (0.0.47)
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// andamento detalhado (0.0.60): o que está sendo feito agora, quanto já foi e quanto falta. total 0 = ainda sem total
+	// conhecido (a interface mostra só o que já foi); unit diz o que done/total contam: "bytes" ou "items"
+	ProgressDone  int64  `protobuf:"varint,26,opt,name=progress_done,json=progressDone,proto3" json:"progress_done,omitempty"`
+	ProgressTotal int64  `protobuf:"varint,27,opt,name=progress_total,json=progressTotal,proto3" json:"progress_total,omitempty"`
+	ProgressUnit  string `protobuf:"bytes,28,opt,name=progress_unit,json=progressUnit,proto3" json:"progress_unit,omitempty"`
+	PhaseDetail   string `protobuf:"bytes,29,opt,name=phase_detail,json=phaseDetail,proto3" json:"phase_detail,omitempty"`       // ex.: "banco cadsocio_cn_PD (3 de 29)", "cópia 1 de 2: Amazon"
+	ProgressRate  int64  `protobuf:"varint,30,opt,name=progress_rate,json=progressRate,proto3" json:"progress_rate,omitempty"`   // por segundo, na unidade de progress_unit (média dos últimos segundos)
+	ProgressEtaS  int64  `protobuf:"varint,31,opt,name=progress_eta_s,json=progressEtaS,proto3" json:"progress_eta_s,omitempty"` // segundos estimados para terminar a fase; 0 = sem estimativa
+	StepIndex     int32  `protobuf:"varint,32,opt,name=step_index,json=stepIndex,proto3" json:"step_index,omitempty"`            // job com várias etapas: etapa em andamento (1..step_count)
+	StepCount     int32  `protobuf:"varint,33,opt,name=step_count,json=stepCount,proto3" json:"step_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunReport) Reset() {
@@ -2228,6 +2238,62 @@ func (x *RunReport) GetCopies() []*CopyResult {
 		return x.Copies
 	}
 	return nil
+}
+
+func (x *RunReport) GetProgressDone() int64 {
+	if x != nil {
+		return x.ProgressDone
+	}
+	return 0
+}
+
+func (x *RunReport) GetProgressTotal() int64 {
+	if x != nil {
+		return x.ProgressTotal
+	}
+	return 0
+}
+
+func (x *RunReport) GetProgressUnit() string {
+	if x != nil {
+		return x.ProgressUnit
+	}
+	return ""
+}
+
+func (x *RunReport) GetPhaseDetail() string {
+	if x != nil {
+		return x.PhaseDetail
+	}
+	return ""
+}
+
+func (x *RunReport) GetProgressRate() int64 {
+	if x != nil {
+		return x.ProgressRate
+	}
+	return 0
+}
+
+func (x *RunReport) GetProgressEtaS() int64 {
+	if x != nil {
+		return x.ProgressEtaS
+	}
+	return 0
+}
+
+func (x *RunReport) GetStepIndex() int32 {
+	if x != nil {
+		return x.StepIndex
+	}
+	return 0
+}
+
+func (x *RunReport) GetStepCount() int32 {
+	if x != nil {
+		return x.StepCount
+	}
+	return 0
 }
 
 type UploadRequest struct {
@@ -3416,7 +3482,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x03seq\x18\x01 \x01(\x05R\x03seq\x12\x17\n" +
 	"\aunix_ms\x18\x02 \x01(\x03R\x06unixMs\x12\x14\n" +
 	"\x05level\x18\x03 \x01(\tR\x05level\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"\xe2\x06\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\"\xff\b\n" +
 	"\tRunReport\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\x03R\x05jobId\x120\n" +
@@ -3450,7 +3516,17 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\vbackup_kind\x18\x17 \x01(\tR\n" +
 	"backupKind\x12\x1b\n" +
 	"\tgroup_uid\x18\x18 \x01(\tR\bgroupUid\x12-\n" +
-	"\x06copies\x18\x19 \x03(\v2\x15.coruja.v1.CopyResultR\x06copies\"0\n" +
+	"\x06copies\x18\x19 \x03(\v2\x15.coruja.v1.CopyResultR\x06copies\x12#\n" +
+	"\rprogress_done\x18\x1a \x01(\x03R\fprogressDone\x12%\n" +
+	"\x0eprogress_total\x18\x1b \x01(\x03R\rprogressTotal\x12#\n" +
+	"\rprogress_unit\x18\x1c \x01(\tR\fprogressUnit\x12!\n" +
+	"\fphase_detail\x18\x1d \x01(\tR\vphaseDetail\x12#\n" +
+	"\rprogress_rate\x18\x1e \x01(\x03R\fprogressRate\x12$\n" +
+	"\x0eprogress_eta_s\x18\x1f \x01(\x03R\fprogressEtaS\x12\x1d\n" +
+	"\n" +
+	"step_index\x18  \x01(\x05R\tstepIndex\x12\x1d\n" +
+	"\n" +
+	"step_count\x18! \x01(\x05R\tstepCount\"0\n" +
 	"\x05State\x12\v\n" +
 	"\aSTARTED\x10\x00\x12\f\n" +
 	"\bPROGRESS\x10\x01\x12\f\n" +

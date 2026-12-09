@@ -237,6 +237,15 @@ func reportFrom(agentID int64, r *pb.RunReport) store.Report {
 		Files: r.Files, SHA256: clip(r.Sha256, 64), OutputName: clip(r.OutputName, 255), Error: clip(r.Error, 4000),
 		Phase: clip(r.Phase, 20), ProgressPct: int(r.ProgressPct), CloudStatus: r.CloudStatus, CloudPath: clip(r.CloudPath, 700),
 		CloudHash: clip(r.CloudHash, 100), CloudVerifiedBy: clip(r.CloudVerifiedBy, 12), BackupKind: r.BackupKind, GroupUID: clip(r.GroupUid, 36)}
+	// andamento detalhado (agentes 0.0.60+): só quando o agente informa algo além da fase
+	if r.State == pb.RunReport_PROGRESS && r.Phase != "" && (r.ProgressDone > 0 || r.ProgressTotal > 0 || r.PhaseDetail != "" || r.StepCount > 0) {
+		unit := r.ProgressUnit
+		if unit != "bytes" && unit != "items" {
+			unit = ""
+		}
+		out.Progress = &store.Progress{Done: max(r.ProgressDone, 0), Total: max(r.ProgressTotal, 0), Unit: unit, Detail: clip(r.PhaseDetail, 200),
+			Rate: max(r.ProgressRate, 0), ETA: max(r.ProgressEtaS, 0), Step: int(max(r.StepIndex, 0)), Steps: int(max(r.StepCount, 0))}
+	}
 	switch out.Status {
 	case "ok", "warning", "failed", "canceled":
 	default:

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.61] - Área de Problemas
+- **Nova página Problemas** (menu Operação, com a quantidade de problemas abertos ao lado): mostra os problemas encontrados nos backups e nos agentes, **quando foram encontrados**, **quando foram resolvidos** e **como**.
+- **Abre e resolve sozinho:** um job que falha, termina com aviso ou perde o horário abre um problema (um por job, contando quantas vezes aconteceu e guardando o primeiro e o último erro). Um agente sem contato há mais de 15 minutos também abre um. O problema é resolvido sozinho quando o job volta a dar certo ou o agente volta a se conectar.
+- **Como foi resolvido:** o Coruja registra o backup que deu certo (com link direto para ele no Histórico) e o que mudou enquanto o problema estava aberto: o agente atualizado (ex.: da 0.0.59 para a 0.0.60), o Coruja (Server) atualizado ou o job alterado. Problemas de jobs ou agentes excluídos são fechados como tal, com o nome preservado.
+- **Nota da equipe:** operadores e administradores podem escrever uma nota em qualquer problema (o que está sendo feito, o que foi feito) e **marcar como resolvido à mão**, contando o que foi feito. As notas ficam na auditoria.
+- **O que fazer:** cada problema aberto traz o motivo detalhado e a orientação "O que fazer" da 0.0.60, também para o agente fora do ar.
+- **Histórico recente já aparece:** na atualização, as execuções dos últimos 30 dias são analisadas, então os problemas da última semana (e como foram resolvidos) aparecem logo.
+- **Só o Server:** a área funciona com qualquer versão de agente. Migração 027. Problemas resolvidos há mais de 400 dias são apagados, como o histórico.
+
 ## [0.0.60] - Andamento em tudo, falhas explicadas, NFS rápido e bancos que não derrubam os outros
 - **Barra de progresso e percentual em todas as fases:** compactar, conferir o arquivo, enviar ao storage, **reler do storage para conferir**, enviar e conferir cada cópia, exportar os bancos, teste de restauração, empacotar e ler o roteador MikroTik. Cada fase mostra quanto já foi (bytes ou itens) de quanto, a **velocidade**, o **tempo restante** e o que está sendo feito agora (o arquivo, o banco, o storage). Nos jobs com várias etapas aparece **Etapa 2 de 3**. Quando o total ainda não é conhecido, a barra corre sem percentual. Está no Histórico (lista e detalhe) e na lista de Jobs.
 - **"O que fazer" nas falhas:** o Server reconhece os erros mais comuns e explica, em português, o que aconteceu e o que fazer: view apontando para um banco que não existe mais, dependência entre bancos, GTID, usuário ou senha recusados, contêiner parado, disco cheio, storage sem resposta, permissão negada, conferência que não bate, credenciais da nuvem etc. A dica aparece no detalhe da execução, no e-mail, no Telegram e no PDF. A falha é mostrada separada por etapa e por banco.

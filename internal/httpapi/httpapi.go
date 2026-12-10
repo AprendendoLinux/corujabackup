@@ -278,7 +278,10 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		// same-origin-allow-popups (0.0.64): isola o Coruja de quem o abrir, mas mantém o vínculo com a janela de login que ele
+		// abre (Google, OneDrive, Dropbox). Com "same-origin" o navegador cortava esse vínculo ao sair para o provedor e a
+		// página de retorno não conseguia devolver o código ("Esta janela deve ser aberta pelo Coruja").
+		h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		if s.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=15552000")

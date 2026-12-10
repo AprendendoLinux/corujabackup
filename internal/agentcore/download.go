@@ -99,6 +99,11 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if len(act.Paths) == 0 || len(act.Paths) > 5000 {
 		return fail(errors.New("escolha o que baixar"))
 	}
+	if act.DbDumps { // dumps de bancos (0.0.65)
+		w := &chunkWriter{s: s, id: act.DownloadId, buf: make([]byte, 0, chunkSize)}
+		fname, err := c.dumpDownload(ctx, act, al, w)
+		return c.endDownload(ctx, s, w, fname, err, al, fail)
+	}
 	cat, err := c.catalogFor(ctx, act, al)
 	if err != nil {
 		return fail(err)
@@ -142,24 +147,7 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 			err = cerr
 		}
 	}
-	if err == nil && (len(w.buf) > 0 || !w.first) {
-		err = w.flush()
-	}
-	if errors.Is(err, io.EOF) || (err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "transport")) {
-		return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
-	}
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := s.CloseAndRecv(); err != nil {
-		if errors.Is(err, io.EOF) {
-			return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
-		}
-		return err
-	}
-	al.logf("info", "download entregue: %s (%s)", fname, HumanBytes(w.n))
-	al.flush("ok", "download entregue", nil)
-	return nil
+	return c.endDownload(ctx, s, w, fname, err, al, fail)
 }
 
 // eachMember percorre o .tar.gz chamando fn para os itens aceitos por keep.
@@ -244,5 +232,27 @@ func zipEntry(ctx context.Context, zw *zip.Writer, h *tar.Header, r io.Reader, r
 		_, err = io.Copy(out, ctxRd(ctx, r))
 		return err
 	}
+	return nil
+}
+
+// endDownload termina o envio ao Server (o último pedaço e a confirmação) e registra o resultado.
+func (c *Core) endDownload(ctx context.Context, s grpc.ClientStreamingClient[pb.DownloadChunk, pb.DownloadDone], w *chunkWriter, fname string, err error, al *actionLog, fail func(error) error) error {
+	if err == nil && (len(w.buf) > 0 || !w.first) {
+		err = w.flush()
+	}
+	if errors.Is(err, io.EOF) || (err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "transport")) {
+		return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := s.CloseAndRecv(); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
+		}
+		return err
+	}
+	al.logf("info", "download entregue: %s (%s)", fname, HumanBytes(w.n))
+	al.flush("ok", "download entregue", nil)
 	return nil
 }

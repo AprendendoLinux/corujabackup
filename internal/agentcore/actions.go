@@ -261,6 +261,17 @@ func (c *Core) chainFiles(ctx context.Context, act *pb.AgentAction, al *actionLo
 	return c.obtain(ctx, act, al, chain, shaOf)
 }
 
+// specOf devolve a definição do job da ação: a do job de origem, enviada junto quando a restauração roda em outro servidor
+// (0.0.65; foreign=true), ou a do próprio agente.
+func (c *Core) specOf(act *pb.AgentAction) (spec *pb.JobSpec, foreign bool) {
+	if s := act.GetSourceJob(); s != nil && s.JobId == act.JobId {
+		return s, true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.jobs[act.JobId], false
+}
+
 // obtain devolve o caminho local de cada backup pedido: o que estiver na pasta do job no agente ou, senão, trazido do
 // storage de rede do job (conferido pelo SHA-256 informado). fetched lista os trazidos, para apagar depois do uso.
 func (c *Core) obtain(ctx context.Context, act *pb.AgentAction, al *actionLog, names []string, shaOf map[string]string) (files, fetched []string, err error) {
@@ -268,22 +279,24 @@ func (c *Core) obtain(ctx context.Context, act *pb.AgentAction, al *actionLog, n
 	if err != nil {
 		return nil, nil, err
 	}
-	c.mu.Lock()
-	spec := c.jobs[act.JobId]
-	c.mu.Unlock()
+	spec, foreign := c.specOf(act)
 	var out, missing []string
 	for _, name := range names {
 		if !backupFileRE.MatchString(name) {
 			return nil, fetched, errors.New("nome de arquivo de backup inválido")
 		}
 		p := filepath.Join(dir, name)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+		// de outro servidor (0.0.65): o backup vem sempre do storage, conferido; nada do disco deste agente é usado
+		if st, err := os.Stat(p); !foreign && err == nil && st.Mode().IsRegular() {
 			out = append(out, p)
 			continue
 		}
 		if spec == nil || spec.CloudAccountId == 0 {
 			missing = append(missing, name)
 			continue
+		}
+		if foreign {
+			_ = os.Remove(p) // sobra de uma tentativa anterior: é trazido de novo e conferido
 		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fetched, err

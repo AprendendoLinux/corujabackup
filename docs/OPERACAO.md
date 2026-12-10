@@ -16,6 +16,16 @@ O Coruja Backup guarda tudo no MySQL e em **uma pasta** (`/data`, no servidor `/
 1. Suba o MySQL e restaure o dump. 2. Restaure a pasta `/data` (ou ao menos `secret.key` e `tls/`). 3. Suba o Server (mesma versão ou mais nova).
 Os agentes reconectam sozinhos e entregam o que ficou na fila local.
 
+
+### Servidor perdido (0.0.65)
+
+Se um servidor com agente se perdeu, os backups dele que estão num storage são restaurados por **outro servidor** na página **Restaurar** (só administradores; o agente que restaura precisa estar na 0.0.65):
+
+1. Escolha o servidor perdido e o item. Com ele desconectado, aparece **"Ler e restaurar por"**: escolha um servidor conectado.
+2. O escolhido busca o backup no storage, confere o SHA-256 e monta a lista de arquivos (num incremental, lendo o full e cada incremental da cadeia). A lista fica guardada no agente dele; o arquivo trazido do storage é usado durante a ação, em `restaurar-de-outros/job-<id>` na pasta de backups do agente.
+3. Arquivos: pasta de restauração, pasta escolhida ou os mesmos caminhos do original. Bancos: um servidor de banco existente, um contêiner novo (fica rodando, com volume `<nome>-dados` e reinício automático) ou só os dumps.
+
+O acesso ao storage é autorizado pelo Server, na memória, só para aquele job e por 24 horas; nada é gravado no agente. Num storage de rede, libere o acesso do outro servidor (exportação NFS, firewall, usuário do SFTP/SMB).
 ## Aplicativo OAuth padrão (mantenedores e forks)
 
 As imagens oficiais embutem o aplicativo do Google do projeto: o ID do cliente é público (`internal/cloud/defaults.go`) e o **segredo é injetado só na compilação**, a partir do segredo `GOOGLE_CLIENT_SECRET` do GitHub Actions (ou `GOOGLE_CLIENT_SECRET_FILE` no `scripts/release.sh`). Esse segredo é o de um aplicativo do tipo "TVs e dispositivos de entrada limitada", que o Google documenta como não confidencial, mas ele **fica visível no binário**. Compilações sem o segredo (desenvolvimento, forks) simplesmente não oferecem o modo padrão e pedem o Client ID, como antes. Contas conectadas no modo padrão não gravam credenciais; se o segredo mudar, basta atualizar a imagem.

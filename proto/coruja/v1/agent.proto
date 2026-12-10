@@ -330,6 +330,21 @@ message AgentAction {
   bool open_perms = 17;            // extract/restore_files: o que for restaurado sai com permissão 777 (leitura, gravação e execução para todos)
   int64 copy_id = 18;              // reupload: 0 = storage principal; senão, a cópia em outro storage (0.0.47)
   bool remove_local = 19;          // reupload: o job não guarda no agente e, com este envio, o principal e as cópias têm o arquivo
+  // Restauração em outro servidor (0.0.65): a definição do job de origem (storage, cópias, banco), só para esta ação. O agente
+  // não a guarda nem a agenda; lê o backup do storage (nunca do próprio disco) e restaura nele mesmo.
+  JobSpec source_job = 20;
+  DbTarget db_target = 21;         // restore_db (0.0.65): onde restaurar (ausente = no banco do job, como antes)
+  bool db_dumps = 22;              // download (0.0.65): paths são bancos; entrega os arquivos de dump deles (um ou um .zip)
+}
+
+// DbTarget: onde a restauração de banco grava (0.0.65).
+message DbTarget {
+  string mode = 1;                 // "existing" (outro servidor de banco) | "new_container" (cria um contêiner) | "dump_dir" (só os arquivos do dump)
+  DbSpec db = 2;                   // existing: conexão (o motor é o do backup)
+  string container_name = 3;       // new_container: nome do contêiner novo
+  int32 port = 4;                  // new_container: porta publicada no servidor (0 = não publica)
+  string password = 5;             // new_container: senha do administrador do banco (root / postgres)
+  string image = 6;                // new_container: imagem (vazio = a mesma versão do backup)
 }
 
 message ActionLog {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/dbdump"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
+	"google.golang.org/protobuf/proto"
 )
 
 // Restauração inteligente (0.0.23): navegar no catálogo de um backup, ver as versões de um arquivo e restaurar só o que
@@ -33,6 +35,64 @@ func (s *Server) restoreAgentOK(w http.ResponseWriter, r *http.Request, agentID 
 	return true
 }
 
+// otherServerAgent: a restauração em outro servidor e os destinos novos de banco chegaram na 0.0.65 do agente.
+var otherServerAgent = [3]int{0, 0, 65}
+
+// target é o agente que executa a restauração: o do job ou, na restauração em outro servidor (0.0.65), o escolhido.
+type target struct {
+	agent  int64
+	name   string
+	source *pb.JobSpec // nil = o próprio agente do job
+	subdir string      // pasta de trabalho no agente (onde o backup trazido do storage fica durante o uso)
+}
+
+// pickTarget lê ?agent= e confere se a restauração pode rodar nele. Num agente que não é o do job, só administradores,
+// só jobs com storage (o backup vem de lá) e só agentes 0.0.65 ou mais novos.
+func (s *Server) pickTarget(w http.ResponseWriter, r *http.Request, cu *ctxUser, job *store.Job, run *store.Run) (target, bool) {
+	t := target{agent: run.AgentID, subdir: job.DestSubdir}
+	raw := r.URL.Query().Get("agent")
+	if raw == "" || raw == "0" {
+		return t, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "agente inválido")
+		return t, false
+	}
+	if id == run.AgentID {
+		return t, true
+	}
+	if cu == nil || cu.User.Role != "admin" {
+		writeErr(w, 403, "só administradores restauram em outro servidor")
+		return t, false
+	}
+	if job.CloudAccountID == nil {
+		writeErr(w, 409, "este job guarda os backups só no próprio servidor (sem storage): outro servidor não tem de onde lê-los")
+		return t, false
+	}
+	a, err := s.Store.AgentByID(r.Context(), id)
+	if err != nil || a.RevokedAt != nil {
+		writeErr(w, 404, "agente não encontrado")
+		return t, false
+	}
+	if a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, otherServerAgent) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não restaura backups de outro servidor: atualize-o para a versão 0.0.65 ou mais nova")
+		return t, false
+	}
+	t.agent, t.name = id, a.Name
+	t.source = s.Agents.SourceSpec(r.Context(), *job, id, run.UID)
+	t.subdir = fmt.Sprintf("restaurar-de-outros/job-%d", job.ID)
+	return t, true
+}
+
+// where descreve, para a auditoria, em que servidor a restauração rodou.
+func (t target) where() string {
+	if t.source == nil {
+		return ""
+	}
+	return " [no servidor " + t.name + "]"
+}
+
 func filesRun(w http.ResponseWriter, job *store.Job) bool {
 	if job.Kind != "files" {
 		writeErr(w, 409, "a navegação e a restauração por seleção são para jobs de pastas e arquivos; use \"Extrair no agente\"")
@@ -42,9 +102,13 @@ func filesRun(w http.ResponseWriter, job *store.Job) bool {
 }
 
 // browseRun lista uma pasta do backup (?dir=/srv).
-func (s *Server) browseRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) browseRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
-	if !ok || !filesRun(w, job) || !s.restoreAgentOK(w, r, run.AgentID) {
+	if !ok || !filesRun(w, job) {
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok || !s.restoreAgentOK(w, r, t.agent) {
 		return
 	}
 	dir := r.URL.Query().Get("dir")
@@ -53,16 +117,22 @@ func (s *Server) browseRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"job_id": job.ID, "archive": run.OutputName, "dir": dir})
-	s.agentCall(w, r, run.AgentID, "catalog_dir", payload, 60*time.Second)
+	s.agentCall(w, r, t.agent, "catalog_dir", payload, 60*time.Second)
 }
 
 // indexRun pede ao agente que monte o catálogo de um backup antigo a partir do próprio arquivo.
 func (s *Server) indexRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
-	if !ok || !filesRun(w, job) || !s.restoreAgentOK(w, r, run.AgentID) {
+	if !ok || !filesRun(w, job) {
 		return
 	}
-	err := s.Agents.Action(run.AgentID, &pb.AgentAction{Kind: "index", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Sha256: run.SHA256})
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok || !s.restoreAgentOK(w, r, t.agent) {
+		return
+	}
+	// a cadeia (0.0.65): num incremental, o agente monta a lista completa lendo o full e cada incremental até este
+	chain, shas, _ := s.chainFor(r, job, run)
+	err := s.Agents.Action(t.agent, &pb.AgentAction{Kind: "index", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256, SourceJob: t.source, Chain: chain, ChainSha256: shas})
 	if s.actionErr(w, err) {
 		return
 	}
@@ -70,7 +140,7 @@ func (s *Server) indexRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 }
 
 // jobVersions lista as versões de um arquivo nos backups do job (?path=/srv/a.txt).
-func (s *Server) jobVersions(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) jobVersions(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	id, ok := pathID(r)
 	if !ok {
 		writeErr(w, 400, "id inválido")
@@ -81,7 +151,23 @@ func (s *Server) jobVersions(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 		writeErr(w, 404, "job não encontrado")
 		return
 	}
-	if !filesRun(w, job) || !s.restoreAgentOK(w, r, job.AgentID) {
+	if !filesRun(w, job) {
+		return
+	}
+	agentID := job.AgentID
+	if raw := r.URL.Query().Get("agent"); raw != "" && raw != "0" { // versões no catálogo montado por outro servidor (0.0.65)
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			writeErr(w, 400, "agente inválido")
+			return
+		}
+		if id != job.AgentID && cu.User.Role != "admin" {
+			writeErr(w, 403, "só administradores restauram em outro servidor")
+			return
+		}
+		agentID = id
+	}
+	if !s.restoreAgentOK(w, r, agentID) {
 		return
 	}
 	p := r.URL.Query().Get("path")
@@ -90,14 +176,18 @@ func (s *Server) jobVersions(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 		return
 	}
 	payload, _ := json.Marshal(map[string]any{"job_id": job.ID, "path": p})
-	s.agentCall(w, r, job.AgentID, "catalog_versions", payload, 90*time.Second)
+	s.agentCall(w, r, agentID, "catalog_versions", payload, 90*time.Second)
 }
 
 // restoreRun restaura os caminhos escolhidos de um backup: numa pasta de restauração (padrão) ou, só para
 // administradores, no local original, sobrescrevendo.
 func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
-	if !ok || !filesRun(w, job) || !s.restoreAgentOK(w, r, run.AgentID) {
+	if !ok || !filesRun(w, job) {
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok || !s.restoreAgentOK(w, r, t.agent) {
 		return
 	}
 	var in struct {
@@ -140,7 +230,7 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 			return
 		}
 		in.Dest = clean
-		if a, err := s.Store.AgentByID(r.Context(), run.AgentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, restoreDestAgent) {
+		if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, restoreDestAgent) {
 			writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não restaura numa pasta escolhida: atualize-o para a versão 0.0.27 ou mais nova")
 			return
 		}
@@ -156,7 +246,7 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	} else {
 		in.Target = ""
 	}
-	if in.Open && !s.openPermsAgentOK(w, r, run.AgentID) {
+	if in.Open && !s.openPermsAgentOK(w, r, t.agent) {
 		return
 	}
 	chain, shas, msg := s.chainFor(r, job, run)
@@ -164,9 +254,9 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		writeErr(w, 409, msg)
 		return
 	}
-	act := &pb.AgentAction{Kind: "restore_files", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Sha256: run.SHA256,
-		Chain: chain, ChainSha256: shas, Paths: in.Paths, Original: in.Original, Target: in.Target, DestDir: in.Dest, OpenPerms: in.Open}
-	if s.actionErr(w, s.Agents.Action(run.AgentID, act)) {
+	act := &pb.AgentAction{Kind: "restore_files", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256,
+		Chain: chain, ChainSha256: shas, Paths: in.Paths, Original: in.Original, Target: in.Target, DestDir: in.Dest, OpenPerms: in.Open, SourceJob: t.source}
+	if s.actionErr(w, s.Agents.Action(t.agent, act)) {
 		return
 	}
 	where := "pasta " + in.Target
@@ -183,7 +273,7 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	if len(in.Paths) > 5 {
 		sample += fmt.Sprintf(" e mais %d", len(in.Paths)-5)
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_files", fmt.Sprintf("%s / %s -> %s: %s", run.JobName, run.OutputName, where, sample), s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_files", fmt.Sprintf("%s / %s -> %s%s: %s", run.JobName, run.OutputName, where, t.where(), sample), s.clientIP(r))
 	writeJSON(w, 202, map[string]any{"target": in.Target, "original": in.Original, "dest": in.Dest})
 }
 
@@ -234,11 +324,23 @@ func purgeDownloads(now time.Time) {
 // devolve o endereço, de uso único, que o navegador abre para baixar.
 func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
-	if !ok || !filesRun(w, job) {
+	if !ok {
 		return
 	}
-	if a, err := s.Store.AgentByID(r.Context(), run.AgentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, downloadAgent) {
-		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não envia downloads ao navegador: atualize-o para a versão 0.0.24 ou mais nova")
+	dumps := job.Kind == "database" // dumps dos bancos (0.0.65)
+	if !dumps && !filesRun(w, job) {
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
+		return
+	}
+	need, why := downloadAgent, "0.0.24"
+	if dumps {
+		need, why = otherServerAgent, "0.0.65"
+	}
+	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, need) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não envia este download ao navegador: atualize-o para a versão "+why+" ou mais nova")
 		return
 	}
 	var in struct {
@@ -253,20 +355,27 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	for _, p := range in.Paths {
-		if !strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsRune(p, 0) {
+		if dumps && !dbdump.ValidName(p) {
+			writeErr(w, 400, "nome de banco inválido: "+p)
+			return
+		}
+		if !dumps && (!strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsRune(p, 0)) {
 			writeErr(w, 400, "caminho inválido: "+p)
 			return
 		}
 	}
-	chain, shas, msg := s.chainFor(r, job, run)
-	if msg != "" {
-		writeErr(w, 409, msg)
-		return
+	var chain, shas []string
+	if !dumps {
+		var msg string
+		if chain, shas, msg = s.chainFor(r, job, run); msg != "" {
+			writeErr(w, 409, msg)
+			return
+		}
 	}
-	act := &pb.AgentAction{RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Sha256: run.SHA256,
-		Chain: chain, ChainSha256: shas, Paths: in.Paths, Zip: in.Zip}
+	act := &pb.AgentAction{RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256,
+		Chain: chain, ChainSha256: shas, Paths: in.Paths, Zip: in.Zip, DbDumps: dumps, SourceJob: t.source}
 	// o pedido do navegador pode acabar antes do download: o fluxo vive no contexto do Server, até ser buscado ou expirar
-	rc, name, err := s.Agents.FetchDownload(context.WithoutCancel(r.Context()), run.AgentID, act, 90*time.Second)
+	rc, name, err := s.Agents.FetchDownload(context.WithoutCancel(r.Context()), t.agent, act, 90*time.Second)
 	if err != nil {
 		if errors.Is(err, agentsrv.ErrOffline) {
 			writeErr(w, 409, "o agente está offline")
@@ -284,7 +393,11 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 	if len(in.Paths) > 5 {
 		sample += fmt.Sprintf(" e mais %d", len(in.Paths)-5)
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.download_files", fmt.Sprintf("%s / %s: %s", run.JobName, run.OutputName, sample), s.clientIP(r))
+	kind := "run.download_files"
+	if dumps {
+		kind = "run.download_dumps"
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, kind, fmt.Sprintf("%s / %s%s: %s", run.JobName, run.OutputName, t.where(), sample), s.clientIP(r))
 	writeJSON(w, 200, map[string]string{"url": "/api/downloads/" + tok, "name": name})
 }
 
@@ -330,28 +443,38 @@ func dbRun(w http.ResponseWriter, job *store.Job) bool {
 }
 
 // runDatabases lista os bancos contidos num backup de banco.
-func (s *Server) runDatabases(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) runDatabases(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
 	if !ok || !dbRun(w, job) {
 		return
 	}
-	if a, err := s.Store.AgentByID(r.Context(), run.AgentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, downloadAgent) {
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
+		return
+	}
+	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, downloadAgent) {
 		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não restaura bancos pela interface: atualize-o para a versão 0.0.24 ou mais nova")
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"job_id": job.ID, "archive": run.OutputName, "subdir": job.DestSubdir, "sha256": run.SHA256})
-	s.agentCall(w, r, run.AgentID, "db_contents", payload, 5*time.Minute)
+	req := map[string]any{"job_id": job.ID, "archive": run.OutputName, "subdir": t.subdir, "sha256": run.SHA256}
+	if t.source != nil {
+		b, _ := proto.Marshal(t.source)
+		req["source_job"] = b
+	}
+	payload, _ := json.Marshal(req)
+	s.agentCall(w, r, t.agent, "db_contents", payload, 5*time.Minute)
 }
 
-// restoreDatabases restaura bancos de um backup no servidor do job: num banco novo (operador) ou sobrescrevendo um
-// existente (só administrador).
+// restoreDatabases restaura bancos de um backup: no servidor de banco do job (como antes) ou, desde a 0.0.65, em outro
+// servidor de banco, num contêiner novo criado no servidor, ou só os arquivos do dump numa pasta. ?agent= escolhe em
+// que servidor a restauração roda. Sobrescrever, criar contêiner e gravar em pasta do servidor: só administradores.
 func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	run, job, ok := s.runForAction(w, r)
 	if !ok || !dbRun(w, job) {
 		return
 	}
-	if a, err := s.Store.AgentByID(r.Context(), run.AgentID); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, downloadAgent) {
-		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não restaura bancos pela interface: atualize-o para a versão 0.0.24 ou mais nova")
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -360,8 +483,34 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 			Target string `json:"target"`
 		} `json:"databases"`
 		Overwrite bool `json:"overwrite"`
+		Dest      *struct {
+			Mode     string `json:"mode"`     // existing | new_container | dump_dir
+			DB       dbIn   `json:"db"`       // existing
+			Name     string `json:"name"`     // new_container
+			Port     int    `json:"port"`     // new_container (0 = não publica)
+			Password string `json:"password"` // new_container
+			Image    string `json:"image"`    // new_container (vazio = a versão do backup)
+			Dir      string `json:"dir"`      // dump_dir: pasta do servidor (absoluta)
+			Folder   string `json:"folder"`   // dump_dir: nome da pasta em restores/
+		} `json:"dest"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	mode := ""
+	if in.Dest != nil {
+		mode = in.Dest.Mode
+	}
+	need, why := downloadAgent, "0.0.24"
+	if mode != "" {
+		need, why = otherServerAgent, "0.0.65"
+	}
+	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, need) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não faz esta restauração de banco: atualize-o para a versão "+why+" ou mais nova")
+		return
+	}
+	if t.source != nil && mode == "" {
+		writeErr(w, 400, "em outro servidor, escolha onde restaurar: um banco existente, um contêiner novo ou os arquivos do dump")
 		return
 	}
 	if len(in.Databases) == 0 || len(in.Databases) > 200 {
@@ -372,16 +521,97 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 		writeErr(w, 403, "só administradores sobrescrevem bancos existentes")
 		return
 	}
-	act := &pb.AgentAction{Kind: "restore_db", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: job.DestSubdir, Sha256: run.SHA256, Original: in.Overwrite}
+	act := &pb.AgentAction{Kind: "restore_db", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256, Original: in.Overwrite, SourceJob: t.source}
+	var dest string // para a auditoria (nunca com senha)
+	switch mode {
+	case "":
+		dest = "servidor de banco do job"
+	case "existing":
+		src, err := job.OpenDB(s.Box)
+		if err != nil || src == nil {
+			writeErr(w, 500, "não foi possível ler a configuração do banco do job")
+			return
+		}
+		in.Dest.DB.Engine = src.Engine // o motor é o do backup
+		cfg, msg := buildDB(&in.Dest.DB, nil)
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		act.DbTarget = &pb.DbTarget{Mode: mode, Db: &pb.DbSpec{Engine: cfg.Engine, Mode: cfg.Mode, Container: cfg.Container, Host: cfg.Host, Port: int32(cfg.Port),
+			User: cfg.User, Password: cfg.Password, AuthDb: cfg.AuthDB, SslSkipVerify: cfg.SSLSkipVerify}}
+		dest = "banco em " + cfg.Container + cfg.Host
+	case "new_container":
+		if cu.User.Role != "admin" {
+			writeErr(w, 403, "só administradores criam um servidor de banco novo")
+			return
+		}
+		d := in.Dest
+		d.Name, d.Image = strings.TrimSpace(d.Name), strings.TrimSpace(d.Image)
+		if !dbdump.ValidContainerName(d.Name) {
+			writeErr(w, 400, "nome do contêiner inválido: use letras, números, ponto, hífen e sublinhado (2 a 63)")
+			return
+		}
+		if d.Port < 0 || d.Port > 65535 {
+			writeErr(w, 400, "porta inválida")
+			return
+		}
+		if len(d.Password) < 12 || len(d.Password) > 128 {
+			writeErr(w, 400, "a senha do administrador do banco precisa ter de 12 a 128 caracteres")
+			return
+		}
+		if d.Image != "" && !imageRE.MatchString(d.Image) {
+			writeErr(w, 400, "imagem inválida (ex.: mysql:8.0)")
+			return
+		}
+		if in.Overwrite {
+			writeErr(w, 400, "num servidor novo não há o que sobrescrever")
+			return
+		}
+		act.DbTarget = &pb.DbTarget{Mode: mode, ContainerName: d.Name, Port: int32(d.Port), Password: d.Password, Image: d.Image}
+		dest = fmt.Sprintf("contêiner novo %s (porta %d)", d.Name, d.Port)
+	case "dump_dir":
+		act.DbTarget = &pb.DbTarget{Mode: mode}
+		d := in.Dest
+		d.Dir, d.Folder = strings.TrimSpace(d.Dir), strings.TrimSpace(d.Folder)
+		if d.Dir != "" {
+			if cu.User.Role != "admin" {
+				writeErr(w, 403, "só administradores gravam numa pasta do servidor")
+				return
+			}
+			clean, err := agentcore.CheckLocalDir(d.Dir)
+			if err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			act.DestDir, dest = clean, "arquivos do dump em "+clean
+		} else {
+			if d.Folder == "" {
+				d.Folder = fmt.Sprintf("dumps-%d-%s", run.ID, time.Now().UTC().Format("20060102-150405"))
+			}
+			if !extractTargetRE.MatchString(d.Folder) || strings.Contains(d.Folder, "..") {
+				writeErr(w, 400, "nome de pasta inválido: use letras, números, ponto, hífen e sublinhado")
+				return
+			}
+			act.Target, dest = d.Folder, "arquivos do dump em restores/"+d.Folder
+		}
+	default:
+		writeErr(w, 400, "destino desconhecido")
+		return
+	}
 	seen := map[string]bool{}
 	var desc []string
 	for _, d := range in.Databases {
 		d.Source, d.Target = strings.TrimSpace(d.Source), strings.TrimSpace(d.Target)
+		if mode == "dump_dir" {
+			d.Target = d.Source
+		}
 		if !dbdump.ValidName(d.Source) || !dbdump.ValidName(d.Target) {
 			writeErr(w, 400, "nome de banco inválido: use letras, números, ponto, hífen e sublinhado")
 			return
 		}
-		if d.Source == d.Target && !in.Overwrite {
+		// no próprio servidor do job, o mesmo nome é o banco original; em outro destino, o mesmo nome é o natural
+		if d.Source == d.Target && !in.Overwrite && mode == "" {
 			writeErr(w, 400, "restaurar com o mesmo nome do original sobrescreve o banco: escolha outro nome ou marque sobrescrever")
 			return
 		}
@@ -390,16 +620,21 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 			return
 		}
 		seen[d.Target] = true
-		act.Paths, act.Targets = append(act.Paths, d.Source), append(act.Targets, d.Target)
-		desc = append(desc, d.Source+" -> "+d.Target)
+		act.Paths = append(act.Paths, d.Source)
+		if mode != "dump_dir" {
+			act.Targets = append(act.Targets, d.Target)
+			desc = append(desc, d.Source+" -> "+d.Target)
+		} else {
+			desc = append(desc, d.Source)
+		}
 	}
-	if s.actionErr(w, s.Agents.Action(run.AgentID, act)) {
+	if s.actionErr(w, s.Agents.Action(t.agent, act)) {
 		return
 	}
-	mode := "banco novo"
+	how := "banco novo"
 	if in.Overwrite {
-		mode = "SOBRESCREVENDO"
+		how = "SOBRESCREVENDO"
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_db", fmt.Sprintf("%s / %s (%s): %s", run.JobName, run.OutputName, mode, strings.Join(desc, ", ")), s.clientIP(r))
-	writeJSON(w, 202, map[string]bool{"ok": true})
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_db", fmt.Sprintf("%s / %s (%s, %s)%s: %s", run.JobName, run.OutputName, how, dest, t.where(), strings.Join(desc, ", ")), s.clientIP(r))
+	writeJSON(w, 202, map[string]any{"ok": true, "folder": act.Target, "dir": act.DestDir})
 }

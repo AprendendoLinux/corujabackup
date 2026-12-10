@@ -752,7 +752,11 @@ func (s *Server) applyAction(ctx context.Context, agentID int64, al *pb.ActionLo
 		}
 		res.Lines = append(res.Lines, store.RunLog{At: ms(l.UnixMs), Level: lv, Text: l.Text})
 	}
-	if err := s.Store.ApplyActionLog(ctx, agentID, res); err != nil {
+	owner := agentID
+	if o, ok := runOwner(agentID, al.RunUid); ok { // restauração em outro servidor (0.0.65): o log vai para a execução de origem
+		owner = o
+	}
+	if err := s.Store.ApplyActionLog(ctx, owner, res); err != nil {
 		slog.Warn("log de ação não gravado", "agente", agentID, "execução", al.RunUid, "erro", err.Error())
 	}
 }

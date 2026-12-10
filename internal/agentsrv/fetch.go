@@ -21,7 +21,8 @@ const fetchChunk = 1 << 20
 
 // FetchBackup (gRPC) entrega ao agente um arquivo de backup que só está na nuvem (restauração, extração, download), ou
 // só um trecho dele (offset/length): com o índice de blocos do catálogo, o agente pede só o que precisa.
-// O agente só recebe arquivos dos próprios jobs, e só os que a execução registrou como enviados à nuvem.
+// O agente só recebe arquivos dos próprios jobs (ou de um job que está autorizado a restaurar, 0.0.65), e só os que a
+// execução registrou como enviados à nuvem.
 func (s *Server) FetchBackup(req *pb.FetchRequest, stream grpc.ServerStreamingServer[pb.FetchChunk]) error {
 	ctx := stream.Context()
 	a, err := s.authenticate(ctx)
@@ -32,7 +33,7 @@ func (s *Server) FetchBackup(req *pb.FetchRequest, stream grpc.ServerStreamingSe
 		return status.Error(codes.Unavailable, "o Server não tem acesso às contas de nuvem")
 	}
 	job, err := s.Store.GetJob(ctx, req.JobId)
-	if err != nil || job.AgentID != a.ID {
+	if err != nil || (job.AgentID != a.ID && !jobGranted(a.ID, job.ID)) { // outro agente só com autorização (0.0.65)
 		return status.Error(codes.NotFound, "job desconhecido")
 	}
 	if job.CloudAccountID == nil {

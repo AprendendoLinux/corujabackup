@@ -23,6 +23,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/klauspost/compress/gzip"
+	"google.golang.org/protobuf/proto"
 )
 
 func randName() string {
@@ -393,11 +394,18 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 			Archive string `json:"archive"`
 			Subdir  string `json:"subdir"`
 			SHA256  string `json:"sha256"`
+			Source  []byte `json:"source_job"` // 0.0.65: o job de origem (protobuf), quando o backup é de outro servidor
 		}
 		if err := json.Unmarshal(m.Payload, &req); err != nil {
 			return nil, errors.New("pedido inválido")
 		}
 		act := &pb.AgentAction{JobId: req.JobID, FileName: req.Archive, Subdir: req.Subdir, Sha256: req.SHA256}
+		if len(req.Source) > 0 {
+			act.SourceJob = &pb.JobSpec{}
+			if err := proto.Unmarshal(req.Source, act.SourceJob); err != nil {
+				return nil, errors.New("pedido inválido: job de origem")
+			}
+		}
 		d, err := c.dbContents(ctx, act, &actionLog{c: c, act: act})
 		if err != nil {
 			return nil, err

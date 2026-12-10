@@ -42,6 +42,8 @@ type AgentHub interface {
 	FetchDownload(ctx context.Context, agentID int64, act *pb.AgentAction, wait time.Duration) (io.ReadCloser, string, error)
 	Links() map[string]agentsrv.LinkState
 	Wake()
+	// SourceSpec: a definição do job (de outro agente) para o agente target restaurar a execução runUID (0.0.65).
+	SourceSpec(ctx context.Context, j store.Job, target int64, runUID string) *pb.JobSpec
 }
 
 // CloudAdmin é o que a API precisa do gerenciador de contas de nuvem (cloudmgr.Manager).

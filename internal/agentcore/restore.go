@@ -2,15 +2,18 @@ package agentcore
 
 import (
 	"archive/tar"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
@@ -40,6 +43,16 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 		al.logf("info", "catálogo lido: %d itens", cat.Files.Len())
 		return cat, nil
 	}
+	if n := len(act.Chain); n > 1 && act.Chain[n-1] == act.FileName { // incremental: a lista completa vem da cadeia
+		if cat, err = c.catalogFromChain(ctx, act, al); err != nil {
+			return nil, err
+		}
+		if err := c.st.SaveCatalog(act.JobId, act.FileName, cat); err != nil {
+			al.logf("warn", "não foi possível guardar o catálogo: %v", err)
+		}
+		al.logf("info", "catálogo montado: %d itens", cat.Files.Len())
+		return cat, nil
+	}
 	al.logf("info", "este backup não tem catálogo neste agente: montando a partir do arquivo")
 	rc, where, err := c.openArchive(ctx, act, act.FileName, 0, 0)
 	if err != nil {
@@ -65,6 +78,82 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 	}
 	al.logf("info", "catálogo montado: %d itens", cat.Files.Len())
 	return cat, nil
+}
+
+// catalogFromChain monta o catálogo de um incremental lendo a cadeia inteira (0.0.65): o full e cada incremental até
+// ele, em ordem; cada item aponta para o .tar.gz que guarda a versão dele, e o que o manifesto de um incremental diz
+// que sumiu sai da lista. Cada arquivo vindo de fora é conferido pelo SHA-256.
+func (c *Core) catalogFromChain(ctx context.Context, act *pb.AgentAction, al *actionLog) (*Snapshot, error) {
+	all := map[string]fileMeta{}
+	for i, nm := range act.Chain {
+		al.logf("info", "montando a lista de arquivos: lendo %s (%d de %d da cadeia)", nm, i+1, len(act.Chain))
+		rc, where, err := c.openArchive(ctx, act, nm, 0, 0)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		var deleted []string
+		err = func() error {
+			defer rc.Close()
+			gz, err := gzip.NewReader(io.TeeReader(ctxRd(ctx, rc), h))
+			if err != nil {
+				return err
+			}
+			tr := tar.NewReader(gz)
+			for {
+				hd, err := tr.Next()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					return fmt.Errorf("%s ilegível: %w", nm, err)
+				}
+				rel := strings.TrimPrefix(path.Clean("/"+hd.Name), "/")
+				if rel == "" {
+					continue
+				}
+				if rel == manifestName {
+					var m Manifest
+					if json.NewDecoder(io.LimitReader(tr, 64<<20)).Decode(&m) == nil {
+						deleted = m.Deleted
+					}
+					continue
+				}
+				all["/"+rel] = fileMeta{Size: hd.Size, MTime: hd.ModTime.UnixNano(), Mode: uint32(hd.FileInfo().Mode()), A: i}
+			}
+			_, err = io.Copy(h, ctxRd(ctx, rc)) // o resto: o arquivo inteiro passa pela conferência
+			return err
+		}()
+		if err != nil {
+			return nil, err
+		}
+		if want := shaAt(act, i); where != "agente" && want != "" && hex.EncodeToString(h.Sum(nil)) != want {
+			return nil, fmt.Errorf("%s veio de %s diferente do backup original (SHA-256 não confere)", nm, where)
+		}
+		for _, d := range deleted { // a lista traz cada item que sumiu (pastas e o que havia dentro)
+			delete(all, "/"+strings.TrimPrefix(d, "/"))
+		}
+	}
+	paths := make([]string, 0, len(all))
+	for p := range all {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	cat := &Snapshot{Version: snapshotVersion, Chain: act.Chain[0], Last: act.FileName, Archives: append([]string(nil), act.Chain...), Files: newFileIndex()}
+	for _, p := range paths {
+		cat.Files.Set(p, all[p])
+	}
+	return cat, nil
+}
+
+func shaAt(act *pb.AgentAction, i int) string {
+	if i == len(act.Chain)-1 && act.Sha256 != "" {
+		return act.Sha256
+	}
+	if i < len(act.ChainSha256) {
+		return act.ChainSha256[i]
+	}
+	return ""
 }
 
 // index monta (ou confirma) o catálogo de um backup.

@@ -15,7 +15,6 @@ import Clouds from './pages/Clouds'
 import Runs from './pages/Runs'
 import Users from './pages/Users'
 import Audit from './pages/Audit'
-import Problems from './pages/Problems'
 import Account from './pages/Account'
 import Appearance from './pages/Appearance'
 import Security from './pages/Security'
@@ -37,7 +36,6 @@ const NAV: { title: string; items: NavItem[] }[] = [
   { title: 'Operação', items: [
     { to: 'painel', label: 'Painel', icon: 'painel' }, { to: 'agentes', label: 'Agentes', icon: 'agentes' },
     { to: 'jobs', label: 'Jobs', icon: 'jobs' }, { to: 'nuvem', label: 'Storages', icon: 'destinos' }, { to: 'historico', label: 'Histórico', icon: 'historico' },
-    { to: 'problemas', label: 'Problemas', icon: 'problemas' },
     { to: 'restaurar', label: 'Restaurar', icon: 'restaurar', operator: true },
   ] },
   { title: 'Administração', items: [
@@ -53,7 +51,7 @@ export default function App() {
   const [brand, setBrand] = useState<Branding>({ name: 'Coruja Backup', theme: 'coruja', themes: [], has_logo: false })
   const [phase, setPhase] = useState<Phase>('loading')
   const [me, setMe] = useState<Me | null>(null)
-  const [version, setVersion] = useState('0.0.62')
+  const [version, setVersion] = useState('0.0.63')
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const route = useRoute()
@@ -91,15 +89,6 @@ export default function App() {
     }
   }, [])
   useEffect(() => { refresh() }, [refresh])
-  // problemas abertos: a contagem aparece no menu (0.0.61)
-  const [openProblems, setOpenProblems] = useState(0)
-  useEffect(() => {
-    if (phase !== 'app') return
-    const load = () => api<{ open: number }>('GET', '/api/problems?status=open&limit=1').then((r) => setOpenProblems(r.open)).catch(() => {})
-    load()
-    const t = setInterval(load, 60000)
-    return () => clearInterval(t)
-  }, [phase, route])
 
   async function logout() { try { await api('POST', '/api/logout') } catch { /* ignora */ } setMe(null); setPhase('login'); window.location.hash = '' }
 
@@ -154,9 +143,7 @@ export default function App() {
                       <a href={`#/${i.to}`} aria-current={active ? 'page' : undefined} data-tip={mini ? i.label : undefined} aria-label={mini ? i.label : undefined}
                         className={`flex items-center gap-3 rounded-xl py-2 text-sm font-medium transition ${mini ? 'justify-center px-2' : 'px-3'} ${
                           active ? 'bg-primary text-primary-contrast shadow-sm' : 'text-text hover:bg-primary/10 hover:text-primary'}`}>
-                        <span className="relative"><Icon name={i.icon} size={19} />{mini && i.to === 'problemas' && openProblems > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-danger ring-2 ring-surface" />}</span>
-                        {!mini && <span className="truncate">{i.label}</span>}
-                        {!mini && i.to === 'problemas' && openProblems > 0 && <span className="ml-auto rounded-full bg-danger px-1.5 text-[11px] font-semibold leading-5 text-white" aria-label={`${openProblems} aberto(s)`}>{openProblems}</span>}
+                        <Icon name={i.icon} size={19} />{!mini && <span className="truncate">{i.label}</span>}
                       </a>
                     </li>
                   )
@@ -210,8 +197,7 @@ export default function App() {
               : page === 'jobs' ? <Jobs me={me.user} />
               : page === 'nuvem' || page === 'storages' ? <Clouds me={me.user} />
               : page === 'restaurar' ? <Restore me={me.user} jobParam={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} />
-              : page === 'historico' ? <Runs key={route} me={me.user} jobFilter={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} runParam={Number(new URLSearchParams(route.split('?')[1] ?? '').get('run') ?? 0)} />
-              : page === 'problemas' ? <Problems me={me.user} />
+              : page === 'historico' ? <Runs me={me.user} jobFilter={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} />
               : page === 'usuarios' && isAdmin ? <Users me={me.user} />
               : page === 'auditoria' && isAdmin ? <Audit />
               : page === 'notificacoes' && isAdmin ? <Notifications />

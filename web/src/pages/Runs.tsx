@@ -16,13 +16,13 @@ export function StatusBadge({ s, canceling }: { s: string; canceling?: boolean }
   return <Badge tone={v.tone}>{v.label}</Badge>
 }
 
-export default function Runs({ me, jobFilter, runParam = 0 }: { me: User; jobFilter: number; runParam?: number }) {
+export default function Runs({ me, jobFilter }: { me: User; jobFilter: number }) {
   const [runs, setRuns] = useState<Run[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [status, setStatus] = useState('')
   const [job, setJob] = useState(jobFilter)
   const [err, setErr] = useState('')
-  const [open, setOpen] = useState<number | null>(runParam || null)
+  const [open, setOpen] = useState<number | null>(null)
   const [period, setPeriod] = useState<Period | null>(null) // null = todo o período (as mais recentes)
   const limit = period ? 500 : 200
 

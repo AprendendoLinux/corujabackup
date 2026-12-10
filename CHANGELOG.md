@@ -1,5 +1,8 @@
 # Changelog
 
+## [0.0.63] - Área de Problemas retirada
+- **A página Problemas (0.0.61) foi retirada do sistema**, a pedido: saem a página e o item do menu com a contagem, o rastreador que rodava no Server a cada 30 segundos e a API `/api/problems`. A migração 028 apaga a tabela `problems` e a coluna `runs.problem_checked`. O que deu errado em cada backup continua no **Histórico**, com o motivo e o "O que fazer", e nos avisos por e-mail e Telegram.
+
 ## [0.0.62] - Etapa não se perde mais numa reconexão; etapa com falha é falha do job
 - **Correção: "o agente foi reiniciado ou perdeu a execução" sem o agente ter reiniciado.** Num job com várias etapas, uma queda rápida do canal (o agente reconecta em 2 segundos) fazia o Server dar como perdida a etapa em andamento, porque o agente só informava o job principal como ativo. A etapa seguia rodando e terminava bem, mas o resultado era descartado e o painel mostrava "Falhou". Agora o agente informa também a etapa, e o Server não dá como perdida a etapa de um job principal que segue ativo (o que já protege os agentes 0.0.61).
 - **O resultado real vale:** se uma execução foi dada como perdida e o agente manda o resultado depois, o Server grava o resultado real (estado, arquivo, tamanho, log) no lugar da falha.

@@ -141,3 +141,13 @@ func (s *smbConn) Close() error {
 	_ = s.raw.Close() // cancelado, o Logoff não sai: fechar a conexão faz o servidor soltar os arquivos abertos por ela
 	return err
 }
+
+// Space devolve o espaço total e o disponível para o usuário no compartilhamento.
+func (s *smbConn) Space() (total, free int64, err error) {
+	fi, err := s.share.Statfs(s.p())
+	if err != nil {
+		return 0, 0, err
+	}
+	bs := fi.BlockSize()
+	return int64(fi.TotalBlockCount() * bs), int64(fi.AvailableBlockCount() * bs), nil
+}

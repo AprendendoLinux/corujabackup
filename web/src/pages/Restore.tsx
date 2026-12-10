@@ -1,7 +1,7 @@
-// Restaurar: escolha o job, um ponto na linha do tempo (cada backup), navegue nos arquivos como estavam naquele momento,
+// Restaurar: escolha o servidor e, nele, os arquivos ou um banco; depois um ponto na linha do tempo (cada backup), navegue nos arquivos como estavam naquele momento,
 // veja as versões de um arquivo e restaure só o que marcar (numa pasta de restauração ou no local original).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Job, Run, RunLog, User, api, ApiError, fmtBytes } from '../api'
+import { ENGINE_LABEL, Job, Run, RunLog, User, api, ApiError, fmtBytes } from '../api'
 import { Badge, Button, Card, ErrorBox, Input, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import { FolderList, FolderPicker } from '../Picker'
@@ -31,12 +31,40 @@ function FileIcon() {
 export default function Restore({ me, jobParam }: { me: User; jobParam: number }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [jobId, setJobId] = useState(jobParam)
+  const [agentId, setAgentId] = useState(0)
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [runId, setRunId] = useState(0)
   const [err, setErr] = useState('')
   const [presence, setPresence] = useState<Presence | null>(null)
   const [checking, setChecking] = useState(false)
-  useEffect(() => { api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => { setJobs(r.jobs); if (!jobParam) { const f = r.jobs.find((j) => j.kind !== 'mikrotik' && j.kind !== 'group'); if (f) setJobId(f.id) } }).catch((x) => setErr((x as ApiError).message)) }, [jobParam])
+  useEffect(() => {
+    api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => {
+      setJobs(r.jobs)
+      // veio de um job (ex.: "Restaurar" na lista de Jobs): abre o servidor dele; um job com etapas abre o primeiro item
+      const from = r.jobs.find((j) => j.id === jobParam)
+      const first = from ?? [...r.jobs].filter(restorable).sort(byServer)[0]
+      if (first) { setAgentId(first.agent_id); setJobId(from && restorable(from) ? from.id : firstOf(r.jobs, first.agent_id)) }
+    }).catch((x) => setErr((x as ApiError).message))
+  }, [jobParam])
+  // servidores com algo para restaurar, em ordem alfabética (0.0.63): escolhe-se o servidor e, nele, arquivos ou um banco
+  const servers = useMemo(() => {
+    const m = new Map<number, { id: number; name: string; online: boolean; files: Job[]; dbs: Job[]; mikrotik: number }>()
+    for (const j of jobs) {
+      if (j.kind === 'group') continue
+      let sv = m.get(j.agent_id)
+      if (!sv) { sv = { id: j.agent_id, name: j.agent_name, online: j.agent_online, files: [], dbs: [], mikrotik: 0 }; m.set(j.agent_id, sv) }
+      if (j.kind === 'database') sv.dbs.push(j)
+      else if (j.kind === 'mikrotik') sv.mikrotik++
+      else sv.files.push(j)
+    }
+    const order = (a: Job, b: Job) => label(a).localeCompare(label(b), 'pt-BR')
+    return [...m.values()].map((v) => ({ ...v, files: v.files.sort(order), dbs: v.dbs.sort(order) })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  }, [jobs])
+  const server = servers.find((v) => v.id === agentId)
+  // mais de um job com etapas no mesmo servidor: o nome do job aparece junto, para distinguir etapas de mesmo nome
+  const parents = useMemo(() => new Map(jobs.filter((j) => j.kind === 'group').map((j) => [j.id, j])), [jobs])
+  const manyParents = server ? new Set([...server.files, ...server.dbs].map((j) => j.parent_id ?? 0)).size > 1 : false
+  function pickServer(id: number) { setAgentId(id); setJobId(firstOf(jobs, id)) }
   // confere onde os backups ficam (pasta do agente, storage, nuvem) o que ainda existe: marca apagados e cadeias incompletas
   useEffect(() => {
     setPresence(null)
@@ -68,20 +96,36 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
     }
     return g
   }, [runs])
-  const sel = 'rounded-lg border border-border bg-surface px-2.5 py-2 text-sm'
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold">Restaurar</h1>
-        <p className="mt-1 text-sm text-muted">Escolha um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, ou restaure bancos de dados.</p>
+        <p className="mt-1 text-sm text-muted">Escolha o servidor e o que restaurar (os arquivos ou um dos bancos) e, depois, um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, ou restaure os bancos.</p>
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <select aria-label="Job" className={sel} value={jobId} onChange={(e) => setJobId(Number(e.target.value))}>
-          <option value={0}>Escolha um job…</option>
-          {jobs.filter((j) => j.kind !== 'group').map((j) => <option key={j.id} value={j.id} disabled={j.kind === 'mikrotik'}>{j.name}{j.kind === 'database' ? ' (banco de dados)' : j.kind === 'mikrotik' ? ' (MikroTik: use o Histórico)' : ''}</option>)}
-        </select>
-        {job && <span className="text-sm text-muted">{job.agent_name} · {job.kind === 'database' ? 'banco de dados' : job.backup_mode === 'incremental' ? 'full + incrementais' : 'completo a cada execução'}</span>}
-      </div>
+      {servers.length > 0 && (
+        <div role="radiogroup" aria-label="Servidor" className="flex flex-wrap gap-2">
+          {servers.map((v) => {
+            const n = v.files.length + v.dbs.length
+            const on = v.id === agentId
+            return (
+              <button key={v.id} type="button" role="radio" aria-checked={on} onClick={() => pickServer(v.id)}
+                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${on ? 'border-primary bg-primary text-primary-contrast' : 'border-border bg-surface hover:border-primary'}`}>
+                <span className={`h-2 w-2 rounded-full ${v.online ? 'bg-ok' : 'bg-muted'}`} title={v.online ? 'conectado' : 'desconectado'} aria-hidden />
+                <span className="font-medium">{v.name}</span>
+                <span className={`text-xs ${on ? 'opacity-80' : 'text-muted'}`}>{n ? `${n} ${n === 1 ? 'item' : 'itens'}` : 'só MikroTik'}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {server && (
+        <Card className="space-y-4">
+          {server.files.length > 0 && <Section title="Arquivos" jobs={server.files} current={jobId} onPick={setJobId} parents={parents} showParent={manyParents} />}
+          {server.dbs.length > 0 && <Section title={`Bancos de dados (${server.dbs.length})`} jobs={server.dbs} current={jobId} onPick={setJobId} parents={parents} showParent={manyParents} />}
+          {server.files.length + server.dbs.length === 0 && <p className="text-sm text-muted">Este servidor não tem backups de arquivos nem de bancos.</p>}
+          {server.mikrotik > 0 && <p className="text-xs text-muted">{server.mikrotik} roteador(es) MikroTik: a restauração da configuração é feita pelo <a className="underline" href="#/historico">Histórico</a>.</p>}
+        </Card>
+      )}
       <ErrorBox message={err} />
       {jobId !== 0 && runs && runs.length === 0 && <Card><p className="text-sm text-muted">Este job ainda não tem backups concluídos.</p></Card>}
       {runs && runs.length > 0 && job && (
@@ -126,6 +170,47 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
         </div>
       )}
     </div>
+  )
+}
+
+const restorable = (j: Job) => j.kind === 'files' || j.kind === 'database'
+const label = (j: Job) => j.step_label || j.name
+const byServer = (a: Job, b: Job) => a.agent_name.localeCompare(b.agent_name, 'pt-BR') || (a.kind === 'database' ? 1 : 0) - (b.kind === 'database' ? 1 : 0) || label(a).localeCompare(label(b), 'pt-BR')
+/** O primeiro item do servidor: os arquivos, senão o primeiro banco. */
+function firstOf(jobs: Job[], agentId: number): number {
+  return [...jobs].filter((j) => j.agent_id === agentId && restorable(j)).sort(byServer)[0]?.id ?? 0
+}
+
+/** Uma seção do servidor (Arquivos ou Bancos de dados): cada item com o motor, o último backup e o tamanho. */
+function Section({ title, jobs, current, onPick, parents, showParent }: { title: string; jobs: Job[]; current: number; onPick: (id: number) => void; parents: Map<number, Job>; showParent: boolean }) {
+  return (
+    <section>
+      <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{title}</h2>
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {jobs.map((j) => {
+          const on = j.id === current
+          const lr = j.last_run
+          const parent = j.parent_id ? parents.get(j.parent_id) : undefined
+          const off = parent ? !parent.enabled : !j.enabled // etapa não tem agenda própria: vale a do job principal
+          const what = j.kind === 'database'
+            ? [ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco', j.db?.mode === 'docker' ? j.db.container : j.db?.host].filter(Boolean).join(' · ')
+            : j.backup_mode === 'incremental' ? 'full + incrementais' : 'completo a cada execução'
+          return (
+            <button key={j.id} type="button" onClick={() => onPick(j.id)} aria-pressed={on}
+              className={`min-w-0 rounded-lg border px-3 py-2 text-left transition ${on ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-border hover:border-primary'}`}>
+              <span className="flex items-center gap-2">
+                <span className="truncate font-medium">{label(j)}</span>
+                {off && <Badge tone="off">desativado</Badge>}
+              </span>
+              <span className="block truncate text-xs text-muted">{showParent && parent ? `${parent.name} · ` : ''}{what}</span>
+              <span className={`block truncate text-xs ${lr?.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
+                {!lr ? 'sem backups ainda' : lr.status === 'failed' ? `último backup falhou (${fmtWhen(lr.started_at ?? lr.created_at)})` : `último: ${fmtWhen(lr.started_at ?? lr.created_at)} · ${fmtBytes(lr.bytes_output)}`}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 

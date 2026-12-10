@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -324,5 +325,71 @@ func TestPastaPorAcessoSFTP(t *testing.T) {
 	acc, _ := e.api.Store.GetCloud(ctx, old)
 	if eqOld.BasePath != "" || acc.AccountLabel != "velho.local:22" || accs[0].Summary != "u › /mnt/dados/snake" || accs[1].Summary != "v › /propria" {
 		t.Fatalf("depois da conversão: %+v %q %+v", eqOld, acc.AccountLabel, accs)
+	}
+}
+
+// Espaço do storage de rede (0.0.63): o Server pede a medição ao agente de um job que grava nele, pelo acesso e na pasta
+// do job, e guarda o total e o usado para a barra de ocupação.
+func TestEspacoDoStorageDeRede(t *testing.T) {
+	e := newEnv(t)
+	realClouds(e)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-nas")
+	e.api.Store.DB.Exec("UPDATE agents SET agent_version='0.0.63' WHERE id=?", ag.ID)
+	nas := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "NAS da matriz", "config": map[string]any{"type": "smb", "host": "nas.local"},
+		"label": "backup-ti", "access": map[string]any{"user": "ti", "password": "s3nha", "domain": "EMPRESA"},
+	})["id"].(float64))
+	url := "/api/destinations/" + itoa(int(nas)) + "/space"
+
+	// sem job gravando nele (ou sem agente conectado): explica
+	if code, m := adm.do("POST", url, nil); code != 422 || !strings.Contains(m["error"].(string), "nenhum agente conectado") {
+		t.Fatalf("sem job: %d %v", code, m)
+	}
+	adm.mustOK("POST", "/api/jobs", map[string]any{"name": "ti", "agent_id": ag.ID, "paths": []string{"/srv"}, "keep": 3, "cloud_account_id": nas, "cloud_keep": 3, "dest_share": "TI", "dest_base": "backups"})
+	if code, _ := adm.do("POST", url, nil); code != 422 {
+		t.Fatalf("agente desconectado: %d", code)
+	}
+
+	// agente conectado: mede pelo acesso e pela pasta do job e grava
+	e.hub.online = map[int64]time.Time{ag.ID: time.Now()}
+	e.hub.callOut = []byte(`{"total":4000000000000,"free":1000000000000}`)
+	m := adm.mustOK("POST", url, nil)
+	if m["quota_total"].(float64) != 4e12 || m["quota_used"].(float64) != 3e12 || m["quota_checked_at"] == nil {
+		t.Fatalf("espaço: %v", m)
+	}
+	last := e.hub.calls[len(e.hub.calls)-1]
+	if !strings.HasPrefix(last, "dest_space:") || !strings.Contains(last, `"share":"TI"`) || !strings.Contains(last, `"user":"ti"`) || !strings.Contains(last, "backups") {
+		t.Fatalf("pedido ao agente: %s", last)
+	}
+	_, list := adm.do("GET", "/api/clouds", nil)
+	raw, _ := json.Marshal(list)
+	if !strings.Contains(string(raw), `"quota_total":4000000000000`) || !strings.Contains(string(raw), `"quota_used":3000000000000`) {
+		t.Fatalf("a lista deveria trazer o espaço: %s", raw)
+	}
+
+	// a medição periódica faz o mesmo
+	e.hub.callOut = []byte(`{"total":4000000000000,"free":2000000000000}`)
+	e.api.refreshSpaces(context.Background())
+	if a, _ := e.api.Store.GetCloud(context.Background(), nas); a.QuotaUsed != 2e12 {
+		t.Fatalf("medição periódica: %+v", a)
+	}
+
+	// agente antigo: explica o que atualizar e não apaga a medição anterior
+	e.hub.callErr = errors.New("chamada desconhecida: dest_space")
+	if code, m := adm.do("POST", url, nil); code != 422 || !strings.Contains(m["error"].(string), "0.0.63") {
+		t.Fatalf("agente antigo: %d %v", code, m)
+	}
+	if a, _ := e.api.Store.GetCloud(context.Background(), nas); a.QuotaTotal != 4e12 {
+		t.Fatalf("a medição anterior deveria ficar: %+v", a)
+	}
+
+	// S3 não tem teto: não há o que medir
+	s3 := int64(adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "Bucket", "config": map[string]any{"type": "s3", "host": "s3.amazonaws.com", "region": "us-east-1", "bucket": "b"},
+		"label": "chave", "access": map[string]any{"user": "AKIAEXEMPLO", "password": "segredo"},
+	})["id"].(float64))
+	if code, _ := adm.do("POST", "/api/destinations/"+itoa(int(s3))+"/space", nil); code != 409 {
+		t.Fatalf("S3: %d", code)
 	}
 }

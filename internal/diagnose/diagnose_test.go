@@ -11,7 +11,6 @@ func TestHint(t *testing.T) {
 		{"TESTE DE RESTAURAÇÃO FALHOU: falha ao restaurar CNMedical: código 1: ERROR 1146 (42S02) at line 824: Table 'cadsocio_cn_PD.Socio_Titular' doesn't exist", "depende da tabela “Socio_Titular” do banco “cadsocio_cn_PD”"},
 		{"falha ao restaurar npm: código 1: ERROR 3546 (HY000) at line 24: @@GLOBAL.GTID_PURGED cannot be changed", "GTID"},
 		{"open /home/bkp/x.tar.gz: no space left on device", "O disco encheu"},
-		{"o agente parou de responder ao Server (sem contato por mais de 15 minutos)", "O agente estava fora do ar"},
 		{"", ""},
 		{"algo totalmente desconhecido", ""},
 	}

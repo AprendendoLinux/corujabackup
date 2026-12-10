@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -50,6 +51,17 @@ func exercise(t *testing.T, c Config, env Env) {
 			t.Fatalf("chave trocada deveria falhar: %v", err)
 		}
 		c.HostKey = tr.HostKey
+	}
+	// espaço (0.0.63): só consulta, sem gravar; o FTP não informa
+	total, free, err := Space(ctx, c, env)
+	if c.Type == TypeFTP {
+		if !errors.Is(err, ErrNoSpace) {
+			t.Fatalf("FTP deveria dizer que não informa o espaço: %v", err)
+		}
+	} else if err != nil || total <= 0 || free < 0 || free > total {
+		t.Fatalf("espaço do %s: total %d, livre %d, %v", c.Type, total, free, err)
+	} else {
+		t.Logf("espaço do %s: %d de %d livres", c.Type, free, total)
 	}
 	folder := "Coruja Backup/servidor ção/job-" + c.Type + "-" + time.Now().Format("150405.000")
 	var last, lastSHA, lastPath string

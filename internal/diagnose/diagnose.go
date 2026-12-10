@@ -68,7 +68,7 @@ var rules = []rule{
 	{regexp.MustCompile("(?i)NoSuchBucket"), func(m []string) string {
 		return "O bucket informado não existe (ou está em outra conta). Confira o bucket do storage."
 	}},
-	{regexp.MustCompile("(?i)agente (estava )?(desconectado|offline)|o agente não estava conectado|o agente parou de responder"), func(m []string) string {
+	{regexp.MustCompile("(?i)agente (estava )?(desconectado|offline)|o agente não estava conectado"), func(m []string) string {
 		return "O agente estava fora do ar no horário. Confira se o contêiner (ou o serviço) do agente está rodando e se ele alcança o Server."
 	}},
 }

@@ -68,5 +68,3 @@
 **Um banco deu erro no dump. Os outros foram salvos?** Desde a 0.0.60, sim: cada banco é salvo e enviado por conta própria, e a execução termina com falha listando só os que não foram salvos. Se o erro é de uma view quebrada na origem (MySQL/MariaDB), o banco é salvo sem a view, com aviso, e o bloco **O que fazer** diz qual view corrigir.
 
 **Por que não consigo marcar a pasta `/srv/coruja-agente` no seletor?** É a pasta de dados do agente (com a credencial dele e as senhas dos jobs), que nunca entra num backup. Ela aparece trancada desde a 0.0.60, assim como a pasta de backups. Marque a pasta de cima normalmente: as do agente ficam de fora sozinhas.
-
-**Onde vejo o que deu errado nos backups e se já foi resolvido?** Na página **Problemas** (0.0.61). Cada falha, aviso ou horário perdido de um job, e cada agente fora do ar, vira um problema com a data em que foi encontrado, quantas vezes aconteceu, o que fazer e, quando resolvido, a data e como (o backup que deu certo, a atualização do agente ou do Coruja, o job alterado). A equipe pode deixar notas e marcar como resolvido à mão.

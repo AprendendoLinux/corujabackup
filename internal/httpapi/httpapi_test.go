@@ -1376,6 +1376,9 @@ func TestCabecalhosDeSegurancaEIPDoProxy(t *testing.T) {
 			t.Errorf("falta o cabeçalho %s", k)
 		}
 	}
+	if v := h.Get("Cross-Origin-Opener-Policy"); v != "same-origin-allow-popups" {
+		t.Errorf("COOP %q: o login por janela (Google, OneDrive, Dropbox) precisa de same-origin-allow-popups", v)
+	}
 	if h.Get("Strict-Transport-Security") != "" {
 		t.Error("HSTS só em HTTPS")
 	}

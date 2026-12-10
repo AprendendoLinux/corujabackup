@@ -76,7 +76,7 @@ export default function Runs({ me, jobFilter, restoreParam = 0 }: { me: User; jo
     }
     const list = [...m.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'pt-BR'))
       .map(([id, v]) => ({ id, label: v.name, dot: v.online ? 'ok' as const : 'off' as const, hint: `${v.n} ${v.n === 1 ? 'job' : 'jobs'}` }))
-    return [{ id: 0, label: 'Todos os servidores', hint: `${list.length} servidor(es)` }, ...list]
+    return [{ id: 0, label: 'Todos os servidores', hint: `${list.length} ${list.length === 1 ? 'servidor' : 'servidores'}` }, ...list]
   }, [jobs])
   const jobOptions = useMemo<ComboOption[]>(() => {
     const parents = new Map(jobs.filter((j) => j.kind === 'group').map((j) => [j.id, j]))
@@ -89,7 +89,8 @@ export default function Runs({ me, jobFilter, restoreParam = 0 }: { me: User; jo
       return { id: j.id, label: name(j), group, hint: p ? `etapa de ${p.name}` : j.kind === 'group' ? 'todas as etapas' : undefined, search: j.name }
     }
     const groups: [string, Job[]][] = [['Jobs com etapas (todas as etapas)', of('group')], ['Arquivos', of('files')], ['Bancos de dados', of('database')], ['MikroTik', of('mikrotik')]]
-    return [{ id: 0, label: 'Todos os jobs' }, ...groups.flatMap(([g, list]) => list.map((j) => opt(j, `${g} (${list.length})`)))]
+    const total = mine.filter((j) => j.kind !== 'group').length
+    return [{ id: 0, label: 'Todos os jobs', hint: `${total} ${total === 1 ? 'job' : 'jobs'}` }, ...groups.flatMap(([g, list]) => list.map((j) => opt(j, `${g} (${list.length})`)))]
   }, [jobs, agent])
   useEffect(() => { if (agent && job && !jobs.some((j) => j.id === job && j.agent_id === agent)) setJob(0) }, [agent, job, jobs])
 
@@ -103,7 +104,7 @@ export default function Runs({ me, jobFilter, restoreParam = 0 }: { me: User; jo
         <h1 className="text-2xl font-semibold">Histórico</h1>
         <p className="text-sm text-muted">Cada backup e cada restauração, com o log completo.</p>
       </div>
-      <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid gap-3 md:grid-cols-2">
         <Combo label="Servidor" options={serverOptions} value={agent} onChange={setAgent} placeholder="Buscar servidor…" empty="Nenhum servidor com esse nome." />
         <Combo label="Job" options={jobOptions} value={job} onChange={setJob} placeholder="Buscar job…" empty="Nenhum job com esse nome." />
       </div>
@@ -169,23 +170,23 @@ const fmtShort = (d: string | null) => (d ? new Date(d).toLocaleString('pt-BR', 
 
 function RestoreTable({ list, onOpen }: { list: Restore[]; onOpen: (id: number) => void }) {
   return (
-    <Card className="tabela-cards-caixa overflow-x-auto p-0">
-      <table className="tabela-cards w-full text-sm">
+    <Card className="tabela-cards-caixa p-0">
+      <table className="tabela-cards w-full text-sm sm:table-fixed">
         <thead className="border-b border-border text-left text-muted">
-          <tr><th className="p-3">Quando</th><th className="p-3">Backup</th><th className="p-3">O quê</th><th className="p-3">Estado</th><th className="p-3">Para onde</th></tr>
+          <tr><th className="w-[17%] p-3">Quando</th><th className="w-[18%] p-3">Backup</th><th className="w-[19%] p-3">O quê</th><th className="w-[26%] p-3">Estado</th><th className="w-[20%] p-3">Para onde</th></tr>
         </thead>
         <tbody>
           {list.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">Nenhuma restauração encontrada.</td></tr>}
           {list.map((x) => (
             <tr key={x.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => onOpen(x.id)}>
-              <td className="p-3 whitespace-nowrap">{fmtDate(x.started_at ?? x.created_at)}<div className="text-xs text-muted">#{x.id}{x.username ? ` · ${x.username}` : ''}</div></td>
-              <td className="p-3 whitespace-nowrap"><b>{x.job_name}</b><div className="text-xs text-muted">{x.source_agent_name}{x.backup_at ? ` · de ${fmtShort(x.backup_at)}` : ''}</div></td>
-              <td className="p-3"><Badge tone="off">{RESTORE_KIND[x.kind] ?? x.kind}</Badge><div className="mt-1 max-w-56 truncate text-xs text-muted" title={x.what}>{x.what}</div></td>
+              <td className="p-3"><div className="break-words">{fmtDate(x.started_at ?? x.created_at)}</div><div className="truncate text-xs text-muted" title={x.username}>#{x.id}{x.username ? ` · ${x.username}` : ''}</div></td>
+              <td className="p-3"><b className="block break-words">{x.job_name}</b><div className="break-words text-xs text-muted">{x.source_agent_name}{x.backup_at ? ` · de ${fmtShort(x.backup_at)}` : ''}</div></td>
+              <td className="p-3"><Badge tone="off">{RESTORE_KIND[x.kind] ?? x.kind}</Badge><div className="mt-1 line-clamp-2 break-words text-xs text-muted" title={x.what}>{x.what}</div></td>
               <td className="p-3" data-card={x.status === 'running' && !x.cancel_requested ? 'full' : undefined}><RestoreStatus x={x} />
-                {x.status === 'running' && !x.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={{ status: 'running', phase: x.phase, progress_pct: x.progress_pct, progress: x.progress }} size="sm" /></div>}
-                {x.status === 'failed' && x.error && <div className="mt-1 max-w-56 truncate text-xs text-danger" title={x.error}>{x.error}</div>}
+                {x.status === 'running' && !x.cancel_requested && <div className="mt-1 w-full min-w-0"><RunProgress run={{ status: 'running', phase: x.phase, progress_pct: x.progress_pct, progress: x.progress }} size="sm" /></div>}
+                {x.status === 'failed' && x.error && <div className="mt-1 line-clamp-2 break-words text-xs text-danger" title={x.error}>{x.error}</div>}
                 {!restoreActive(x.status) && <div className="mt-1 text-xs text-muted">{fmtDuration(x.started_at, x.finished_at)}{x.bytes > 0 ? ` · ${fmtBytes(x.bytes)}` : ''}</div>}</td>
-              <td className="p-3"><div className="max-w-56 truncate" title={x.destination}>{x.destination || '—'}</div>{x.agent_id !== 0 && x.agent_id !== x.source_agent_id && <div className="text-xs text-muted">em {x.agent_name}</div>}</td>
+              <td className="p-3"><div className="line-clamp-2 break-words" title={x.destination}>{x.destination || '—'}</div>{x.agent_id !== 0 && x.agent_id !== x.source_agent_id && <div className="truncate text-xs text-muted">em {x.agent_name}</div>}</td>
             </tr>
           ))}
         </tbody>
@@ -215,17 +216,35 @@ function RestoreDetail({ id, me, onChange, onRun }: { id: number; me: User; onCh
       {active && x.cancel_requested && <div role="status" className="flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 text-danger"><Spinner className="mt-0.5 h-4 w-4 shrink-0" /><span><b>Cancelando, aguarde…</b> O que já foi restaurado fica onde está.</span></div>}
       {x.status === 'failed' && <FailureDetails status="failed" error={x.error || 'a restauração falhou'} />}
       {x.status === 'canceled' && <div className="rounded-lg border border-border bg-bg px-3 py-2 text-muted">Cancelada{x.error && x.error !== 'cancelado pelo usuário' ? `: ${x.error}` : ''}. O que já tinha sido restaurado ficou onde está{x.kind === 'files' || x.kind === 'extract' ? ' (a pasta de restauração pode estar incompleta)' : ''}.</div>}
+      <div className="grid items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="min-w-0 rounded-lg border border-border bg-bg p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted">Origem</div>
+          <div className="mt-1 font-semibold">{x.source_agent_name || '—'}</div>
+          <div className="text-muted">{x.job_name}{x.backup_at ? ` · backup de ${fmtDate(x.backup_at)}` : ''}</div>
+          {x.backup_name && <div className="mt-1 truncate font-mono text-xs text-muted" title={x.backup_name}>{x.backup_name}</div>}
+          {x.run_id > 0 && <button type="button" className="mt-2 text-xs text-primary hover:underline" onClick={() => onRun(x.run_id)}>Ver este backup →</button>}
+        </div>
+        <div className="flex items-center justify-center text-xl text-muted" aria-hidden="true"><span className="max-sm:rotate-90">→</span></div>
+        <div className="min-w-0 rounded-lg border border-border bg-bg p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted">Destino</div>
+          {x.kind === 'download' || x.destination === 'navegador' ? <>
+            <div className="mt-1 font-semibold">Download pelo navegador</div>
+            <div className="text-muted">{x.agent_id === 0 ? 'baixado pelo Coruja, direto da nuvem' : `preparado em ${x.agent_name}`}</div>
+          </> : <>
+            <div className="mt-1 font-semibold">{x.agent_id === 0 ? 'Coruja (direto da nuvem)' : x.agent_name || '—'}{x.agent_id !== 0 && x.agent_id === x.source_agent_id && <span className="font-normal text-muted"> (o mesmo servidor)</span>}</div>
+            <div className="break-words text-muted">{x.destination || '—'}</div>
+          </>}
+        </div>
+      </div>
+      <div><div className="text-xs text-muted">O que foi pedido</div><div className="break-words">{x.what || '—'}</div></div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-        <Item k="Pedido por" v={x.username || '—'} /><Item k="Início" v={fmtDate(x.started_at ?? x.created_at)} /><Item k="Fim" v={fmtDate(x.finished_at)} />
-        <Item k="Duração" v={fmtDuration(x.started_at, x.finished_at)} /><Item k="Restaurado" v={x.bytes ? fmtBytes(x.bytes) : '—'} /><Item k="Itens" v={x.items ? String(x.items) : '—'} />
-        <div className="col-span-2 sm:col-span-3"><Item k="O quê" v={x.what || '—'} /></div>
-        <div className="col-span-2 sm:col-span-3"><Item k="Para onde" v={`${x.destination || '—'}${x.agent_id !== 0 && x.agent_id !== x.source_agent_id ? ` (no servidor ${x.agent_name})` : x.agent_id === 0 ? ' (pelo Coruja, direto da nuvem)' : ''}`} /></div>
-        <div className="col-span-2 sm:col-span-3"><Item k={`Backup (${x.source_agent_name}${x.backup_at ? `, ${fmtDate(x.backup_at)}` : ''})`} v={x.backup_name || '—'} mono /></div>
+        <div className="col-span-2 min-w-0 sm:col-span-1"><dt className="text-xs text-muted">Pedido por</dt><dd className="truncate" title={x.username}>{x.username || '—'}</dd></div>
+        <Item k="Início" v={fmtDate(x.started_at ?? x.created_at)} /><Item k="Fim" v={fmtDate(x.finished_at)} />
+        <Item k={active ? 'Até agora' : 'Duração'} v={fmtDuration(x.started_at, x.finished_at ?? (active ? new Date().toISOString() : null))} /><Item k="Restaurado" v={x.bytes ? fmtBytes(x.bytes) : '—'} /><Item k="Itens" v={x.items ? String(x.items) : '—'} />
       </dl>
-      {x.run_id > 0 && <button type="button" className="text-sm text-primary hover:underline" onClick={() => onRun(x.run_id)}>Ver o backup de origem →</button>}
       <div>
         <div className="mb-1 font-medium">Log</div>
-        <pre ref={box} className="max-h-72 overflow-auto rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed">
+        <pre ref={box} className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed">
           {logs.length === 0 ? <span className="text-muted">Sem registros.</span> : logs.map((l) => <div key={l.seq} className={color(l.level)}><span className="text-muted">{new Date(l.at).toLocaleTimeString('pt-BR')} </span>{l.text}</div>)}
         </pre>
       </div>

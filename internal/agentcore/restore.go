@@ -269,12 +269,13 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 			}
 			rel = rel[len(strip)+1:]
 		}
-		ok, n, err := writeEntryOpen(ctx, root, h, r, rel, al.logf, op)
+		m.Note(rel)
+		// conta os bytes enquanto grava (e não só no fim de cada arquivo): com um arquivo de vários GiB, a barra
+		// ficava parada em 0% até ele terminar e a restauração parecia travada
+		ok, n, err := writeEntryOpen(ctx, root, h, m.Reader(r), rel, al.logf, op)
 		if ok {
 			items++
 			size += n
-			m.Add(n)
-			m.Note(rel)
 			al.items.Store(int64(items))
 			al.bytes.Store(size)
 		}

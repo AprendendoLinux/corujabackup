@@ -216,17 +216,35 @@ function RestoreDetail({ id, me, onChange, onRun }: { id: number; me: User; onCh
       {active && x.cancel_requested && <div role="status" className="flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 text-danger"><Spinner className="mt-0.5 h-4 w-4 shrink-0" /><span><b>Cancelando, aguarde…</b> O que já foi restaurado fica onde está.</span></div>}
       {x.status === 'failed' && <FailureDetails status="failed" error={x.error || 'a restauração falhou'} />}
       {x.status === 'canceled' && <div className="rounded-lg border border-border bg-bg px-3 py-2 text-muted">Cancelada{x.error && x.error !== 'cancelado pelo usuário' ? `: ${x.error}` : ''}. O que já tinha sido restaurado ficou onde está{x.kind === 'files' || x.kind === 'extract' ? ' (a pasta de restauração pode estar incompleta)' : ''}.</div>}
+      <div className="grid items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="min-w-0 rounded-lg border border-border bg-bg p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted">Origem</div>
+          <div className="mt-1 font-semibold">{x.source_agent_name || '—'}</div>
+          <div className="text-muted">{x.job_name}{x.backup_at ? ` · backup de ${fmtDate(x.backup_at)}` : ''}</div>
+          {x.backup_name && <div className="mt-1 truncate font-mono text-xs text-muted" title={x.backup_name}>{x.backup_name}</div>}
+          {x.run_id > 0 && <button type="button" className="mt-2 text-xs text-primary hover:underline" onClick={() => onRun(x.run_id)}>Ver este backup →</button>}
+        </div>
+        <div className="flex items-center justify-center text-xl text-muted" aria-hidden="true"><span className="max-sm:rotate-90">→</span></div>
+        <div className="min-w-0 rounded-lg border border-border bg-bg p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted">Destino</div>
+          {x.kind === 'download' || x.destination === 'navegador' ? <>
+            <div className="mt-1 font-semibold">Download pelo navegador</div>
+            <div className="text-muted">{x.agent_id === 0 ? 'baixado pelo Coruja, direto da nuvem' : `preparado em ${x.agent_name}`}</div>
+          </> : <>
+            <div className="mt-1 font-semibold">{x.agent_id === 0 ? 'Coruja (direto da nuvem)' : x.agent_name || '—'}{x.agent_id !== 0 && x.agent_id === x.source_agent_id && <span className="font-normal text-muted"> (o mesmo servidor)</span>}</div>
+            <div className="break-words text-muted">{x.destination || '—'}</div>
+          </>}
+        </div>
+      </div>
+      <div><div className="text-xs text-muted">O que foi pedido</div><div className="break-words">{x.what || '—'}</div></div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-        <Item k="Pedido por" v={x.username || '—'} /><Item k="Início" v={fmtDate(x.started_at ?? x.created_at)} /><Item k="Fim" v={fmtDate(x.finished_at)} />
-        <Item k="Duração" v={fmtDuration(x.started_at, x.finished_at)} /><Item k="Restaurado" v={x.bytes ? fmtBytes(x.bytes) : '—'} /><Item k="Itens" v={x.items ? String(x.items) : '—'} />
-        <div className="col-span-2 sm:col-span-3"><Item k="O quê" v={x.what || '—'} /></div>
-        <div className="col-span-2 sm:col-span-3"><Item k="Para onde" v={`${x.destination || '—'}${x.agent_id !== 0 && x.agent_id !== x.source_agent_id ? ` (no servidor ${x.agent_name})` : x.agent_id === 0 ? ' (pelo Coruja, direto da nuvem)' : ''}`} /></div>
-        <div className="col-span-2 sm:col-span-3"><Item k={`Backup (${x.source_agent_name}${x.backup_at ? `, ${fmtDate(x.backup_at)}` : ''})`} v={x.backup_name || '—'} mono /></div>
+        <div className="col-span-2 min-w-0 sm:col-span-1"><dt className="text-xs text-muted">Pedido por</dt><dd className="truncate" title={x.username}>{x.username || '—'}</dd></div>
+        <Item k="Início" v={fmtDate(x.started_at ?? x.created_at)} /><Item k="Fim" v={fmtDate(x.finished_at)} />
+        <Item k={active ? 'Até agora' : 'Duração'} v={fmtDuration(x.started_at, x.finished_at ?? (active ? new Date().toISOString() : null))} /><Item k="Restaurado" v={x.bytes ? fmtBytes(x.bytes) : '—'} /><Item k="Itens" v={x.items ? String(x.items) : '—'} />
       </dl>
-      {x.run_id > 0 && <button type="button" className="text-sm text-primary hover:underline" onClick={() => onRun(x.run_id)}>Ver o backup de origem →</button>}
       <div>
         <div className="mb-1 font-medium">Log</div>
-        <pre ref={box} className="max-h-72 overflow-auto rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed">
+        <pre ref={box} className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed">
           {logs.length === 0 ? <span className="text-muted">Sem registros.</span> : logs.map((l) => <div key={l.seq} className={color(l.level)}><span className="text-muted">{new Date(l.at).toLocaleTimeString('pt-BR')} </span>{l.text}</div>)}
         </pre>
       </div>

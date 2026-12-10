@@ -37,8 +37,9 @@ func (c *Core) openArchive(ctx context.Context, act *pb.AgentAction, name string
 	if err != nil {
 		return nil, "", err
 	}
+	spec, foreign := c.specOf(act)
 	p := filepath.Join(dir, name)
-	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+	if st, err := os.Stat(p); !foreign && err == nil && st.Mode().IsRegular() {
 		f, err := os.Open(p)
 		if err != nil {
 			return nil, "", err
@@ -52,9 +53,6 @@ func (c *Core) openArchive(ctx context.Context, act *pb.AgentAction, name string
 		}
 		return limitedFile{io.LimitReader(f, end-off), f}, "agente", nil
 	}
-	c.mu.Lock()
-	spec := c.jobs[act.JobId]
-	c.mu.Unlock()
 	n := int64(0)
 	if end > 0 {
 		n = end - off

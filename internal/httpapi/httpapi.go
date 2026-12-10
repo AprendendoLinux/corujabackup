@@ -42,6 +42,10 @@ type AgentHub interface {
 	FetchDownload(ctx context.Context, agentID int64, act *pb.AgentAction, wait time.Duration) (io.ReadCloser, string, error)
 	Links() map[string]agentsrv.LinkState
 	Wake()
+	// SourceSpec: a definição do job (de outro agente) para o agente target restaurar a execução runUID (0.0.65).
+	SourceSpec(ctx context.Context, j store.Job, target int64, runUID string) *pb.JobSpec
+	// WatchMikrotikKey: a restauração uid aplica o backup no roteador do job; se a chave SSH mudar, o job é atualizado.
+	WatchMikrotikKey(uid string, jobID int64)
 }
 
 // CloudAdmin é o que a API precisa do gerenciador de contas de nuvem (cloudmgr.Manager).
@@ -239,6 +243,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/runs/{id}/databases", s.authed(roleOperator, s.runDatabases))
 	mux.HandleFunc("POST /api/runs/{id}/restore-db", s.authed(roleOperator, s.restoreDatabases))
 	mux.HandleFunc("GET /api/downloads/{token}", s.authed(roleOperator, s.serveDownload))
+	mux.HandleFunc("GET /api/runs/{id}/members", s.authed(roleOperator, s.runMembers))
+	mux.HandleFunc("POST /api/runs/{id}/restore-mikrotik", s.authed(roleAdmin, s.restoreMikrotik))
+	mux.HandleFunc("GET /api/restores", s.authed(roleAny, s.listRestores))
+	mux.HandleFunc("GET /api/restores/{id}", s.authed(roleAny, s.getRestore))
+	mux.HandleFunc("POST /api/restores/{id}/cancel", s.authed(roleOperator, s.cancelRestore))
 	mux.HandleFunc("POST /api/clouds/oauth/begin", s.authed(roleAdmin, s.beginCloudWeb))
 	mux.HandleFunc("POST /api/clouds/oauth/finish", s.authed(roleAdmin, s.finishCloudWeb))
 	mux.HandleFunc("GET /api/clouds/{id}/folders", s.authed(roleOperator, s.destFolders))

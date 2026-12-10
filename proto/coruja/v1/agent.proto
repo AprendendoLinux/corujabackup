@@ -330,6 +330,36 @@ message AgentAction {
   bool open_perms = 17;            // extract/restore_files: o que for restaurado sai com permissão 777 (leitura, gravação e execução para todos)
   int64 copy_id = 18;              // reupload: 0 = storage principal; senão, a cópia em outro storage (0.0.47)
   bool remove_local = 19;          // reupload: o job não guarda no agente e, com este envio, o principal e as cópias têm o arquivo
+  // Restauração em outro servidor (0.0.65): a definição do job de origem (storage, cópias, banco), só para esta ação. O agente
+  // não a guarda nem a agenda; lê o backup do storage (nunca do próprio disco) e restaura nele mesmo.
+  JobSpec source_job = 20;
+  DbTarget db_target = 21;         // restore_db (0.0.65): onde restaurar (ausente = no banco do job, como antes)
+  bool db_dumps = 22;              // download (0.0.65): paths são bancos; entrega os arquivos de dump deles (um ou um .zip)
+  // Restaurações com registro próprio (0.0.65): o uid da restauração no Server. O agente o devolve no ActionLog (com o
+  // andamento) e aceita CancelRun com ele para interromper a ação.
+  string action_uid = 23;
+  MikrotikRestore mikrotik = 24;   // restore_mikrotik: o que aplicar e em qual roteador
+  bool members = 25;               // download: paths são nomes de arquivos dentro do backup (ex.: os do MikroTik)
+  int64 size = 26;                 // tamanho de file_name (para o andamento; 0 = desconhecido)
+  repeated int64 chain_size = 27;  // tamanho de cada arquivo de chain
+}
+
+// MikrotikRestore: restauração de um backup de MikroTik direto no equipamento (0.0.65).
+message MikrotikRestore {
+  string file = 1;                 // arquivo do backup a aplicar (ex.: sede.backup, config.rsc)
+  string mode = 2;                 // "backup_load" (.backup; o roteador reinicia) | "reset_apply" (zera e aplica o .rsc) | "import" (/import do .rsc)
+  MikrotikSpec router = 3;         // roteador de destino (ausente = o do job); host_key vazio = aceita a chave vista
+  string backup_password = 4;      // senha do .backup (vazio = a do job)
+}
+
+// DbTarget: onde a restauração de banco grava (0.0.65).
+message DbTarget {
+  string mode = 1;                 // "existing" (outro servidor de banco) | "new_container" (cria um contêiner) | "dump_dir" (só os arquivos do dump)
+  DbSpec db = 2;                   // existing: conexão (o motor é o do backup)
+  string container_name = 3;       // new_container: nome do contêiner novo
+  int32 port = 4;                  // new_container: porta publicada no servidor (0 = não publica)
+  string password = 5;             // new_container: senha do administrador do banco (root / postgres)
+  string image = 6;                // new_container: imagem (vazio = a mesma versão do backup)
 }
 
 message ActionLog {
@@ -344,4 +374,17 @@ message ActionLog {
   string cloud_verified_by = 9;
   string path = 10;                // extract: onde ficou (caminho dentro do agente)
   int64 copy_id = 11;              // reupload de uma cópia em outro storage (0.0.47)
+  // restaurações (0.0.65): o uid da restauração e o andamento, como nos backups
+  string action_uid = 12;
+  string phase = 13;
+  int32 progress_pct = 14;
+  int64 progress_done = 15;
+  int64 progress_total = 16;
+  string progress_unit = 17;
+  string phase_detail = 18;
+  int64 progress_rate = 19;
+  int64 progress_eta_s = 20;
+  int64 bytes = 21;                // restaurado (ou baixado) até agora
+  int64 items = 22;
+  string host_key = 23;            // restore_mikrotik: impressão digital SSH do roteador depois da restauração
 }

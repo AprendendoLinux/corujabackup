@@ -48,6 +48,8 @@ type chunkWriter struct {
 	buf   []byte
 	first bool
 	n     int64
+	m     *Meter // andamento (0.0.65): o que já foi enviado
+	al    *actionLog
 }
 
 func (w *chunkWriter) Write(p []byte) (int, error) {
@@ -74,6 +76,10 @@ func (w *chunkWriter) flush() error {
 		m.Id, m.FileName, w.first = w.id, w.name, true
 	}
 	w.n += int64(len(w.buf))
+	w.m.Add(int64(len(w.buf)))
+	if w.al != nil {
+		w.al.bytes.Store(w.n)
+	}
 	pb.FixUTF8(m)
 	err := w.s.Send(m)
 	w.buf = make([]byte, 0, chunkSize)
@@ -99,6 +105,16 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if len(act.Paths) == 0 || len(act.Paths) > 5000 {
 		return fail(errors.New("escolha o que baixar"))
 	}
+	if act.Members { // arquivos de dentro do backup, pelo nome (0.0.65; ex.: os do MikroTik)
+		w := &chunkWriter{s: s, id: act.DownloadId, buf: make([]byte, 0, chunkSize), m: MeterFrom(ctx), al: al}
+		fname, err := c.membersDownload(ctx, act, al, w)
+		return c.endDownload(ctx, s, w, fname, err, al, fail)
+	}
+	if act.DbDumps { // dumps de bancos (0.0.65)
+		w := &chunkWriter{s: s, id: act.DownloadId, buf: make([]byte, 0, chunkSize), m: MeterFrom(ctx), al: al}
+		fname, err := c.dumpDownload(ctx, act, al, w)
+		return c.endDownload(ctx, s, w, fname, err, al, fail)
+	}
 	cat, err := c.catalogFor(ctx, act, al)
 	if err != nil {
 		return fail(err)
@@ -119,7 +135,9 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if single != "" {
 		fname = path.Base(single)
 	}
-	w := &chunkWriter{s: s, id: act.DownloadId, name: fname, buf: make([]byte, 0, chunkSize)}
+	tb, _ := selectedBytes(cat, groups)
+	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, tb)
+	w := &chunkWriter{s: s, id: act.DownloadId, name: fname, buf: make([]byte, 0, chunkSize), m: MeterFrom(ctx), al: al}
 	if single != "" {
 		found := false
 		err = c.eachSelected(ctx, act, al, cat, groups, chainShas(act), func(h *tar.Header, r io.Reader, _ string) error {
@@ -142,24 +160,7 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 			err = cerr
 		}
 	}
-	if err == nil && (len(w.buf) > 0 || !w.first) {
-		err = w.flush()
-	}
-	if errors.Is(err, io.EOF) || (err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "transport")) {
-		return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
-	}
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := s.CloseAndRecv(); err != nil {
-		if errors.Is(err, io.EOF) {
-			return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
-		}
-		return err
-	}
-	al.logf("info", "download entregue: %s (%s)", fname, HumanBytes(w.n))
-	al.flush("ok", "download entregue", nil)
-	return nil
+	return c.endDownload(ctx, s, w, fname, err, al, fail)
 }
 
 // eachMember percorre o .tar.gz chamando fn para os itens aceitos por keep.
@@ -244,5 +245,27 @@ func zipEntry(ctx context.Context, zw *zip.Writer, h *tar.Header, r io.Reader, r
 		_, err = io.Copy(out, ctxRd(ctx, r))
 		return err
 	}
+	return nil
+}
+
+// endDownload termina o envio ao Server (o último pedaço e a confirmação) e registra o resultado.
+func (c *Core) endDownload(ctx context.Context, s grpc.ClientStreamingClient[pb.DownloadChunk, pb.DownloadDone], w *chunkWriter, fname string, err error, al *actionLog, fail func(error) error) error {
+	if err == nil && (len(w.buf) > 0 || !w.first) {
+		err = w.flush()
+	}
+	if errors.Is(err, io.EOF) || (err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "transport")) {
+		return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := s.CloseAndRecv(); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("o download foi interrompido (o navegador cancelou ou a conexão caiu)")
+		}
+		return err
+	}
+	al.logf("info", "download entregue: %s (%s)", fname, HumanBytes(w.n))
+	al.flush("ok", "download entregue", nil)
 	return nil
 }

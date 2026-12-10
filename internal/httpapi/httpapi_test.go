@@ -44,6 +44,9 @@ type fakeHub struct {
 	callErr error
 	wakes   int
 	online  map[int64]time.Time // agentes conectados (nil = nenhum)
+	grants  []string            // restaurações em outro servidor autorizadas (agente:job:execução)
+	watched []string            // restaurações no roteador do job (uid:job)
+	lastAct *pb.AgentAction
 }
 
 func (f *fakeHub) Online() map[int64]time.Time {
@@ -78,8 +81,17 @@ func (f *fakeHub) FetchDownload(_ context.Context, _ int64, a *pb.AgentAction, _
 	if a.Zip {
 		name = "backup ção.zip"
 	}
-	f.actions = append(f.actions, a)
+	f.actions, f.lastAct = append(f.actions, a), a
 	return io.NopCloser(strings.NewReader("conteudo:" + strings.Join(a.Paths, ","))), name, nil
+}
+
+func (f *fakeHub) WatchMikrotikKey(uid string, jobID int64) {
+	f.watched = append(f.watched, fmt.Sprintf("%s:%d", uid, jobID))
+}
+
+func (f *fakeHub) SourceSpec(_ context.Context, j store.Job, target int64, runUID string) *pb.JobSpec {
+	f.grants = append(f.grants, fmt.Sprintf("%d:%d:%s", target, j.ID, runUID))
+	return &pb.JobSpec{JobId: j.ID, Name: j.Name, Kind: j.Kind}
 }
 
 func (f *fakeHub) Action(_ int64, a *pb.AgentAction) error {
@@ -87,6 +99,7 @@ func (f *fakeHub) Action(_ int64, a *pb.AgentAction) error {
 		return agentsrv.ErrOffline
 	}
 	f.actions = append(f.actions, a)
+	f.lastAct = a
 	return nil
 }
 func (f *fakeHub) Call(_ context.Context, _ int64, kind string, payload []byte, _ time.Duration) ([]byte, error) {

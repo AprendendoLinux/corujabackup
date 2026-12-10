@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react'
-import { CLOUD_LABEL, STATUS, api, fmtBytes } from '../api'
+import { CLOUD_LABEL, RESTORE_KIND, Restore, STATUS, api, fmtBytes } from '../api'
+import { RunProgress } from '../Progress'
 import { Badge, Button, Card } from '../ui'
 import Icon from '../Icon'
 import { Day, Legend, Meter, STATUS_SERIES, StatusColumns, VolumeArea, finished } from '../Charts'
@@ -96,6 +97,18 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
   const [ov, setOv] = useState<Overview | null>(null)
   const [health, setHealth] = useState<Health | null>(null)
   const [err, setErr] = useState('')
+  const [restoring, setRestoring] = useState<Restore[]>([]) // restaurações em andamento (0.0.65)
+  useEffect(() => {
+    let live = true
+    let t = 0
+    const load = () => api<{ restores: Restore[] }>('GET', '/api/restores?active=1').then((r) => {
+      if (!live) return
+      setRestoring(r.restores)
+      t = window.setTimeout(load, r.restores.length ? 2000 : 15000)
+    }).catch(() => { if (live) t = window.setTimeout(load, 15000) })
+    load()
+    return () => { live = false; clearTimeout(t) }
+  }, [])
   useEffect(() => {
     let live = true
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -146,6 +159,22 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
       </ul>
 
       {err && <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{err}</div>}
+
+      {restoring.length > 0 && (
+        <Card className="space-y-3">
+          <h2 className="font-semibold">Restaurando agora</h2>
+          <ul className="divide-y divide-border">
+            {restoring.map((x) => (
+              <li key={x.id} className="py-2 first:pt-0 last:pb-0">
+                <a href={`#/historico?restauracao=${x.id}`} className="block rounded-lg hover:bg-bg">
+                  <div className="flex flex-wrap items-baseline gap-x-2 text-sm"><b>{x.job_name}</b><span className="text-muted">{RESTORE_KIND[x.kind] ?? x.kind} em {x.destination || x.agent_name}{x.username ? ` · por ${x.username}` : ''}</span></div>
+                  <div className="mt-1 max-w-xl"><RunProgress run={{ status: 'running', phase: x.phase, progress_pct: x.progress_pct, progress: x.progress, cancel_requested: x.cancel_requested }} size="sm" /></div>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {ov && t && prev && (<>
         <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicadores do período">

@@ -38,6 +38,20 @@ As credenciais ficam cifradas no Server e viajam para o agente só pelo canal TL
 
 ## Restaurar
 
+### Pelo Coruja, direto no equipamento (0.0.65)
+
+Em **Restaurar**, escolha o servidor e o roteador e, na linha do tempo, o backup. Aparecem os arquivos de dentro dele, cada um com **⬇ Baixar**; o `.backup` e os `.rsc` têm também **"Restaurar no equipamento…"** (só administradores, digitando RESTAURAR para confirmar):
+
+- **Carregar o .backup** (mesmo modelo): o roteador volta exatamente como estava, com usuários e senhas, e reinicia. A senha é a do .backup do job (ou outra, informada na hora).
+- **Zerar e aplicar o .rsc** (recomendado para o export, serve para outro modelo): apaga a configuração atual, reinicia e aplica o script no boot. O usuário do Coruja é recriado antes de tudo (com a senha ou a chave do job) e volta ao grupo dele no fim, então o backup continua funcionando. Cada comando que o roteador recusar vai para o log da restauração e o resto segue. O usuário do backup não costuma ter permissão para zerar: marque "Usar outro usuário só nesta restauração" e informe o admin.
+- **Importar por cima** (`/import`): só para um roteador já zerado.
+
+O destino pode ser o roteador do job ou **outro roteador** (ex.: o equipamento novo), com endereço, usuário e senha e "Testar a conexão" para conferir a impressão digital. O Coruja espera o roteador voltar e confere; se a chave SSH do roteador do job mudar, o job passa a confiar na nova, com registro no log e na auditoria. O andamento e o resultado ficam no **Histórico**, aba **Restaurações**.
+
+Os três modos foram testados de ponta a ponta num RouterOS 7.24 (CHR): com `CORUJA_TEST_MIKROTIK=<endereço>` (usuário `coruja`/`Senha-Coruja-123` num grupo próprio e `admin`/`Admin-Teste-123`), `go test ./internal/mikrotik ./internal/agentcore -run 'Roteador|RouterOS'` repete os testes num roteador de laboratório. **Nunca** aponte esses testes para um roteador em uso: eles zeram a configuração.
+
+### À mão
+
 Em **Histórico**, abra a execução e use **Extrair no agente** (o que estiver só no storage de rede é trazido sozinho) ou baixe o arquivo. Depois, envie ao roteador (Winbox: Files, ou SFTP/SCP).
 
 - **`.backup`** (mesmo modelo): `/system backup load name=<arquivo>.backup password=<senha do job>`. O roteador reinicia com a configuração do backup.

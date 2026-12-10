@@ -516,9 +516,10 @@ func (c *Core) openDirBackup(ctx context.Context, act *pb.AgentAction, name stri
 	if !isDirBackup(name) {
 		return nil, errors.New("nome de backup inválido")
 	}
-	c.mu.Lock()
-	spec := c.jobs[act.JobId]
-	c.mu.Unlock()
+	spec, foreign := c.specOf(act)
+	if foreign && spec.Dest == nil {
+		return nil, errors.New("este backup em pasta não está num storage de rede: só o servidor de origem tem os arquivos")
+	}
 	if spec != nil && spec.Dest != nil {
 		cfg, err := destConfig(spec.Dest)
 		if err != nil {

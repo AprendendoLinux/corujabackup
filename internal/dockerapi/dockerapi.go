@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -249,18 +250,46 @@ type CreateOptions struct {
 	Cmd    []string
 	Memory int64 // bytes (0 = sem limite)
 	Labels map[string]string
+	// Contêiner permanente (0.0.65, servidor de banco criado na restauração em outro servidor). Vazios = descartável e sem rede.
+	Name    string         // nome do contêiner
+	Network string         // "" = sem rede ("none"); "bridge" = a rede padrão do Docker
+	Ports   map[string]int // porta do contêiner ("3306/tcp") → porta publicada no servidor
+	Binds   []string       // volumes ("nome:/var/lib/mysql")
+	Restart string         // política de reinício ("unless-stopped")
 }
 
 func (c *Client) Create(ctx context.Context, o CreateOptions) (string, error) {
-	body := map[string]any{"Image": o.Image, "Env": o.Env, "Labels": o.Labels,
-		"HostConfig": map[string]any{"Memory": o.Memory, "AutoRemove": false, "NetworkMode": "none"}}
+	network := o.Network
+	if network == "" {
+		network = "none"
+	}
+	host := map[string]any{"Memory": o.Memory, "AutoRemove": false, "NetworkMode": network}
+	body := map[string]any{"Image": o.Image, "Env": o.Env, "Labels": o.Labels, "HostConfig": host}
 	if len(o.Cmd) > 0 {
 		body["Cmd"] = o.Cmd
+	}
+	if len(o.Binds) > 0 {
+		host["Binds"] = o.Binds
+	}
+	if o.Restart != "" {
+		host["RestartPolicy"] = map[string]any{"Name": o.Restart}
+	}
+	if len(o.Ports) > 0 {
+		exposed, bind := map[string]any{}, map[string]any{}
+		for cp, hp := range o.Ports {
+			exposed[cp] = map[string]any{}
+			bind[cp] = []map[string]string{{"HostPort": fmt.Sprint(hp)}}
+		}
+		body["ExposedPorts"], host["PortBindings"] = exposed, bind
+	}
+	path := "/containers/create"
+	if o.Name != "" {
+		path += "?name=" + url.QueryEscape(o.Name)
 	}
 	var out struct {
 		ID string `json:"Id"`
 	}
-	if err := c.do(ctx, "POST", "/containers/create", body, &out); err != nil {
+	if err := c.do(ctx, "POST", path, body, &out); err != nil {
 		return "", err
 	}
 	return out.ID, nil
@@ -273,6 +302,11 @@ func (c *Client) Start(ctx context.Context, id string) error {
 // Remove apaga o contêiner (e seus volumes anônimos), mesmo em execução.
 func (c *Client) Remove(ctx context.Context, id string) error {
 	return c.do(ctx, "DELETE", "/containers/"+id+"?force=true&v=true", nil, nil)
+}
+
+// RemoveVolume apaga um volume nomeado (já sem contêiner usando).
+func (c *Client) RemoveVolume(ctx context.Context, name string) error {
+	return c.do(ctx, "DELETE", "/volumes/"+pathEsc(name), nil, nil)
 }
 
 // Pull baixa a imagem se ainda não existir localmente.

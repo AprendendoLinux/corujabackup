@@ -51,7 +51,7 @@ export default function App() {
   const [brand, setBrand] = useState<Branding>({ name: 'Coruja Backup', theme: 'coruja', themes: [], has_logo: false })
   const [phase, setPhase] = useState<Phase>('loading')
   const [me, setMe] = useState<Me | null>(null)
-  const [version, setVersion] = useState('0.0.64')
+  const [version, setVersion] = useState('0.0.65')
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const route = useRoute()
@@ -197,7 +197,7 @@ export default function App() {
               : page === 'jobs' ? <Jobs me={me.user} />
               : page === 'nuvem' || page === 'storages' ? <Clouds me={me.user} />
               : page === 'restaurar' ? <Restore me={me.user} jobParam={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} />
-              : page === 'historico' ? <Runs me={me.user} jobFilter={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} />
+              : page === 'historico' ? <Runs me={me.user} jobFilter={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} restoreParam={Number(new URLSearchParams(route.split('?')[1] ?? '').get('restauracao') ?? 0)} />
               : page === 'usuarios' && isAdmin ? <Users me={me.user} />
               : page === 'auditoria' && isAdmin ? <Audit />
               : page === 'notificacoes' && isAdmin ? <Notifications />

@@ -80,6 +80,28 @@ func TestCatalogoNavegarVersoesERestaurar(t *testing.T) {
 		t.Fatalf("versões: %+v", vs)
 	}
 
+	// sem catálogo (outro servidor, 0.0.65): a lista do último incremental é montada lendo a cadeia inteira; b.txt,
+	// apagado no inc2, não aparece, e a.txt aponta para o inc1
+	st2, _ := NewState(t.TempDir())
+	c2 := New(Config{HostRoot: root, HostWriteRoot: root, BackupDir: bk}, st2, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cat2, err := c2.catalogFor(ctx, &pb.AgentAction{JobId: 1, FileName: names[2], Subdir: "cat", Chain: names}, &actionLog{c: c2, act: &pb.AgentAction{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2 := map[string]CatalogEntry{}
+	for _, e := range CatalogDir(cat2, "/srv") {
+		got2[e.Name] = e
+	}
+	if len(got2) != len(got) || got2["a.txt"].Here || !got2["dir"].Here || got2["a.txt"].Size != got["a.txt"].Size {
+		t.Fatalf("catálogo pela cadeia: %+v (esperado %+v)", got2, got)
+	}
+	if _, ok := got2["b.txt"]; ok {
+		t.Fatal("b.txt foi apagado no último incremental")
+	}
+	if m, _ := cat2.Files.Get("/srv/a.txt"); cat2.Archives[m.A] != names[1] {
+		t.Fatalf("a.txt deveria estar no inc1: %s", cat2.Archives[m.A])
+	}
+
 	act := func(name string, paths []string, original bool, target string) *pb.AgentAction {
 		return &pb.AgentAction{Kind: "restore_files", JobId: 1, FileName: name, Subdir: "cat", Paths: paths, Original: original, Target: target}
 	}

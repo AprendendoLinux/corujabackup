@@ -802,7 +802,8 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	if !from.IsZero() {
 		start, stop = from, to.AddDate(0, 0, 1)
 	}
-	runs, err := s.Store.ListRunsBetween(r.Context(), jobID, status, start, stop, limit)
+	agentID, _ := strconv.ParseInt(q.Get("agent_id"), 10, 64)
+	runs, err := s.Store.ListRunsOf(r.Context(), agentID, jobID, status, start, stop, limit)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -836,6 +837,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		}
 	}
 	out := map[string]any{"run": run, "logs": logs, "job": info}
+	out["restores"] = s.Store.RestoreCount(r.Context(), run.ID)
 	cs, _ := s.Store.RunCopies(r.Context(), id)
 	for i := range cs {
 		if s.Clouds != nil {

@@ -16,17 +16,26 @@ import (
 
 // Fases informadas à interface (o texto mostrado fica na interface).
 const (
-	PhaseArchiving    = "archiving"    // compactando os arquivos
-	PhaseVerifying    = "verifying"    // conferindo o arquivo gerado no agente
-	PhaseUploading    = "uploading"    // enviando ao storage principal
-	PhaseRemoteCheck  = "remote_check" // relendo do storage para conferir
-	PhaseCopying      = "copying"      // enviando às cópias em outros storages
-	PhaseCopyCheck    = "copy_check"   // relendo da cópia para conferir
-	PhaseDumping      = "dumping"      // exportando os bancos
-	PhaseRestoreTest  = "restore_test" // teste de restauração num servidor descartável
-	PhasePacking      = "packing"      // empacotando os dumps / exportações
-	PhaseExporting    = "exporting"    // lendo a configuração do roteador
-	PhaseStep         = "step"         // job com várias etapas: a etapa em andamento
+	PhaseArchiving   = "archiving"    // compactando os arquivos
+	PhaseVerifying   = "verifying"    // conferindo o arquivo gerado no agente
+	PhaseUploading   = "uploading"    // enviando ao storage principal
+	PhaseRemoteCheck = "remote_check" // relendo do storage para conferir
+	PhaseCopying     = "copying"      // enviando às cópias em outros storages
+	PhaseCopyCheck   = "copy_check"   // relendo da cópia para conferir
+	PhaseDumping     = "dumping"      // exportando os bancos
+	PhaseRestoreTest = "restore_test" // teste de restauração num servidor descartável
+	PhasePacking     = "packing"      // empacotando os dumps / exportações
+	PhaseExporting   = "exporting"    // lendo a configuração do roteador
+	PhaseStep        = "step"         // job com várias etapas: a etapa em andamento
+	// restaurações (0.0.65)
+	PhaseFetching     = "fetching"     // buscando o backup no storage (e conferindo o SHA-256)
+	PhaseCataloging   = "cataloging"   // montando a lista de arquivos do backup
+	PhaseRestoring    = "restoring"    // gravando os arquivos restaurados
+	PhaseRestoreDB    = "restoring_db" // restaurando um banco
+	PhaseCreatingDB   = "creating_db"  // criando o servidor de banco novo (imagem e espera até ficar pronto)
+	PhaseSending      = "sending"      // enviando ao navegador (download)
+	PhaseRouter       = "router"       // aplicando no roteador MikroTik
+	PhaseRebooting    = "rebooting"    // aguardando o roteador reiniciar e voltar
 	UnitBytes         = "bytes"
 	UnitItems         = "items"
 	progressEvery     = time.Second

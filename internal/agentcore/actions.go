@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
@@ -34,6 +35,9 @@ type actionLog struct {
 	mu   sync.Mutex
 	buf  []*pb.LogLine
 	last time.Time
+	m    *Meter // andamento da ação (0.0.65): fase, quanto já foi, velocidade, estimativa
+	// quanto foi restaurado (ou baixado) até agora, informado junto com o andamento
+	bytes, items atomic.Int64
 }
 
 func (a *actionLog) logf(level, f string, args ...any) {
@@ -50,7 +54,13 @@ func (a *actionLog) flush(state, msg string, mod func(*pb.ActionLog)) {
 	lines := a.buf
 	a.buf = nil
 	a.mu.Unlock()
-	m := &pb.ActionLog{RunUid: a.act.RunUid, Kind: a.act.Kind, State: state, Message: msg, Logs: lines}
+	m := &pb.ActionLog{RunUid: a.act.RunUid, Kind: a.act.Kind, State: state, Message: msg, Logs: lines, ActionUid: a.act.ActionUid,
+		Bytes: a.bytes.Load(), Items: a.items.Load()}
+	if state == "running" && a.m != nil {
+		st := a.m.State()
+		m.Phase, m.ProgressPct, m.ProgressDone, m.ProgressTotal, m.ProgressUnit = st.Phase, int32(st.Pct), st.Done, st.Total, st.Unit
+		m.PhaseDetail, m.ProgressRate, m.ProgressEtaS = st.Detail, st.Rate, st.ETA
+	}
 	if mod != nil {
 		mod(m)
 	}
@@ -69,9 +79,16 @@ func (c *Core) HandleAction(parent context.Context, act *pb.AgentAction) {
 	c.mu.Unlock()
 	go func() {
 		defer func() { c.mu.Lock(); delete(c.actions, key); c.mu.Unlock() }()
-		al := &actionLog{c: c, act: act}
+		al := &actionLog{c: c, act: act, m: NewMeter(nil)}
 		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
+		ctx = WithMeter(ctx, al.m)
+		if act.ActionUid != "" { // pode ser cancelada pelo Server, como um backup (0.0.65)
+			c.mu.Lock()
+			c.running[act.ActionUid] = cancel
+			c.mu.Unlock()
+			defer func() { c.mu.Lock(); delete(c.running, act.ActionUid); c.mu.Unlock() }()
+		}
 		// envia o andamento a cada 2 s
 		done := make(chan struct{})
 		go func() {
@@ -102,11 +119,16 @@ func (c *Core) HandleAction(parent context.Context, act *pb.AgentAction) {
 			err = c.download(ctx, act, al)
 		case "restore_db":
 			err = c.restoreDB(ctx, act, al)
+		case "restore_mikrotik":
+			err = c.restoreMikrotik(ctx, act, al)
 		default:
 			err = fmt.Errorf("ação desconhecida: %s", act.Kind)
 		}
 		close(done)
-		if err != nil {
+		if err != nil && ctx.Err() != nil && parent.Err() == nil { // cancelada pelo usuário
+			al.logf("warn", "cancelado pelo usuário: o que já tinha sido restaurado fica como está")
+			al.flush("canceled", "cancelado pelo usuário", nil)
+		} else if err != nil {
 			al.logf("error", "falhou: %v", err)
 			al.flush("failed", err.Error(), nil)
 		}
@@ -209,7 +231,15 @@ func (c *Core) extract(ctx context.Context, act *pb.AgentAction, al *actionLog) 
 	}
 	var n int
 	var size int64
+	var total int64
+	for _, file := range files {
+		if st, err := os.Stat(file); err == nil {
+			total += st.Size()
+		}
+	}
+	MeterFrom(ctx).Phase(PhaseRestoring, "", UnitBytes, total) // conta o arquivo compactado lido
 	for i, file := range files {
+		MeterFrom(ctx).Detail(fmt.Sprintf("%s (%d de %d)", filepath.Base(file), i+1, len(files)))
 		if len(files) > 1 {
 			al.logf("info", "aplicando %d de %d: %s", i+1, len(files), filepath.Base(file))
 		} else {
@@ -221,6 +251,8 @@ func (c *Core) extract(ctx context.Context, act *pb.AgentAction, al *actionLog) 
 			return err
 		}
 		n, size = n+k, size+sz
+		al.items.Store(int64(n))
+		al.bytes.Store(size)
 		if man != nil && len(man.Deleted) > 0 {
 			removed := applyDeletions(dest, man.Deleted)
 			al.logf("info", "%d item(ns) apagado(s) na origem desde o backup anterior foram removidos da restauração", removed)
@@ -301,7 +333,11 @@ func (c *Core) obtain(ctx context.Context, act *pb.AgentAction, al *actionLog, n
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fetched, err
 		}
+		m := MeterFrom(ctx)
+		m.Phase(PhaseFetching, name, UnitBytes, sizeOf(act, name))
+		stop := watchFetch(ctx, m, p, 0)
 		err := c.fetchStored(ctx, spec, name, p, shaOf[name], al)
+		stop()
 		if err != nil && len(spec.Copies) > 0 && ctx.Err() == nil { // o storage principal falhou: tenta as cópias
 			al.logf("warn", "%v; tentando as cópias em outros storages", err)
 			if cerr := c.openFromCopies(ctx, spec, func(cs *pb.JobSpec) error {
@@ -369,7 +405,7 @@ func extractSel(ctx context.Context, archive, dest, strip string, logf func(leve
 		return 0, 0, nil, err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	gz, err := gzip.NewReader(MeterFrom(ctx).Reader(f))
 	if err != nil {
 		return 0, 0, nil, err
 	}

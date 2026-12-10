@@ -388,7 +388,16 @@ func (s *Store) ListRuns(ctx context.Context, jobID int64, status string, limit 
 // ListRunsBetween é ListRuns com um intervalo [from, to) opcional (zero = sem limite), pelo horário de início (ou o
 // agendado, nas perdidas).
 func (s *Store) ListRunsBetween(ctx context.Context, jobID int64, status string, from, to time.Time, limit int) ([]Run, error) {
+	return s.ListRunsOf(ctx, 0, jobID, status, from, to, limit)
+}
+
+// ListRunsOf é ListRunsBetween só das execuções de um servidor (agentID 0 = todos; 0.0.65, filtro do Histórico).
+func (s *Store) ListRunsOf(ctx context.Context, agentID, jobID int64, status string, from, to time.Time, limit int) ([]Run, error) {
 	q, args := runSelect+"WHERE 1=1", []any{}
+	if agentID > 0 {
+		q += " AND r.agent_id=?"
+		args = append(args, agentID)
+	}
 	if !from.IsZero() {
 		q += " AND COALESCE(r.started_at, r.scheduled_for, r.created_at) >= ?"
 		args = append(args, from.UTC())
@@ -477,6 +486,9 @@ func (s *Store) StatsSince(ctx context.Context, since time.Time) (RunStats, erro
 }
 
 func (s *Store) PurgeRuns(ctx context.Context, olderThan time.Time) error {
+	if _, err := s.DB.ExecContext(ctx, "DELETE FROM restores WHERE created_at < ? AND status NOT IN ('queued','running')", olderThan.UTC()); err != nil {
+		return err
+	}
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM runs WHERE created_at < ? AND status NOT IN ('queued','running')", olderThan.UTC())
 	return err
 }

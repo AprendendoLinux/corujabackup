@@ -61,6 +61,7 @@ type Hooks struct {
 const (
 	PhaseDump        = "dumping"
 	PhaseRestoreTest = "restore_test"
+	PhaseRestore     = "restoring_db" // restauração de um banco (0.0.65): bytes do dump entregues ao servidor
 )
 
 func (h Hooks) log(level, f string, a ...any) {

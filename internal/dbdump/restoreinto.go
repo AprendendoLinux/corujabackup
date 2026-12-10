@@ -34,11 +34,15 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 	if exists && !overwrite {
 		return 0, fmt.Errorf("o banco %q já existe no servidor: escolha outro nome (ou, como administrador, sobrescreva)", target)
 	}
-	in, err := os.Open(f.Path)
+	file, err := os.Open(f.Path)
 	if err != nil {
 		return 0, err
 	}
-	defer in.Close()
+	defer file.Close()
+	var in io.Reader = file
+	if h.Progress != nil { // andamento (0.0.65): quanto do dump já foi entregue ao servidor de banco
+		in = &progressReader{r: file, total: f.Bytes, report: func(n, t int64) { h.progress(PhaseRestore, target, "bytes", n, t) }}
+	}
 	var cmd Cmd
 	owned := 0 // MySQL/MariaDB: objetos que passaram a ser de quem restaura
 	switch cfg.Engine {
@@ -152,4 +156,22 @@ func renameMySQLDump(in io.Reader, out io.Writer, from, to string, owned *int) e
 			return err
 		}
 	}
+}
+
+// progressReader conta o que foi lido e informa a cada 1 MiB.
+type progressReader struct {
+	r        io.Reader
+	n, total int64
+	last     int64
+	report   func(done, total int64)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.n += int64(n)
+	if p.n-p.last >= 1<<20 || err != nil {
+		p.last = p.n
+		p.report(p.n, p.total)
+	}
+	return n, err
 }

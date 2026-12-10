@@ -200,9 +200,10 @@ func (c *Core) restoreDB(ctx context.Context, act *pb.AgentAction, al *actionLog
 	if err != nil {
 		return err
 	}
-	hooks := dbdump.Hooks{Logf: al.logf}
+	hooks := dbdump.Hooks{Logf: al.logf, Progress: dbProgress(MeterFrom(ctx))}
 	var runner dbdump.Runner
 	if mode == "new_container" {
+		MeterFrom(ctx).Phase(PhaseCreatingDB, t.ContainerName, "", 0)
 		cfg, err = dbdump.NewServer(ctx, c.docker, dbdump.NewServerOptions{Engine: engine, Version: contents.Version, Image: t.Image,
 			Name: t.ContainerName, Port: int(t.Port), Password: t.Password}, hooks)
 		if err != nil {
@@ -234,6 +235,7 @@ func (c *Core) restoreDB(ctx context.Context, act *pb.AgentAction, al *actionLog
 			return fmt.Errorf("o dump de %s não foi encontrado no arquivo", src)
 		}
 		tgt := act.Targets[i]
+		MeterFrom(ctx).SetStep(i+1, len(act.Paths))
 		n, err := dbdump.RestoreInto(ctx, runner, cfg, f, tgt, act.Original, hooks)
 		if err != nil {
 			return fmt.Errorf("banco %s: %w", src, err)
@@ -247,6 +249,8 @@ func (c *Core) restoreDB(ctx context.Context, act *pb.AgentAction, al *actionLog
 			al.logf("warn", "banco %s restaurado em %s com %d tabela(s)/coleção(ões); o backup tinha %d", src, tgt, n, f.Tables)
 		}
 		ok++
+		al.items.Store(int64(ok))
+		al.bytes.Add(f.Bytes)
 	}
 	al.logf("info", "restauração de bancos concluída: %d banco(s)", ok)
 	al.flush("ok", fmt.Sprintf("%d banco(s) restaurado(s)", ok), nil)
@@ -286,6 +290,12 @@ func (c *Core) writeDumps(ctx context.Context, act *pb.AgentAction, al *actionLo
 		want[byDB[src].Name] = src
 	}
 	n := 0
+	var total int64
+	for _, src := range act.Paths {
+		total += byDB[src].Bytes
+	}
+	m := MeterFrom(ctx)
+	m.Phase(PhaseRestoring, "", UnitBytes, total)
 	err = eachMember(ctx, archive, func(rel string) bool { return want[path.Base(rel)] != "" }, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
@@ -295,13 +305,16 @@ func (c *Core) writeDumps(ctx context.Context, act *pb.AgentAction, al *actionLo
 		if err != nil {
 			return err
 		}
-		m, err := io.Copy(f, ctxRd(ctx, r))
+		m.Detail(want[path.Base(rel)])
+		k, err := io.Copy(m.Writer(f), ctxRd(ctx, r))
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
 		if err == nil {
-			al.logf("info", "dump do banco %s: %s (%s)", want[path.Base(rel)], p, HumanBytes(m))
+			al.logf("info", "dump do banco %s: %s (%s)", want[path.Base(rel)], p, HumanBytes(k))
 			n++
+			al.items.Store(int64(n))
+			al.bytes.Add(k)
 		}
 		return err
 	})
@@ -349,6 +362,7 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 	if len(want) == 1 {
 		fname = byDB[act.Paths[0]].Name
 		w.name = fname
+		MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, byDB[act.Paths[0]].Bytes)
 		return fname, eachMember(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, _ string) error {
 			if h.Typeflag != tar.TypeReg {
 				return nil
@@ -358,12 +372,25 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 		})
 	}
 	w.name = fname
+	var total int64
+	for _, db := range act.Paths {
+		total += byDB[db].Bytes
+	}
+	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, total)
+	return fname, zipFlat(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, w)
+}
+
+// zipFlat grava num .zip os arquivos de dentro do backup aceitos por keep, pelo nome sem a pasta.
+func zipFlat(ctx context.Context, archive string, keep func(rel string) bool, w io.Writer) error {
 	zw := zip.NewWriter(w)
-	err = eachMember(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, rel string) error {
+	err := eachMember(ctx, archive, keep, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
 		}
-		zh := &zip.FileHeader{Name: path.Base(rel), Method: zip.Store, Modified: h.ModTime} // já comprimido
+		zh := &zip.FileHeader{Name: path.Base(rel), Method: zip.Deflate, Modified: h.ModTime}
+		if strings.HasSuffix(rel, ".gz") || strings.HasSuffix(rel, ".zst") || strings.HasSuffix(rel, ".backup") {
+			zh.Method = zip.Store // já comprimido ou cifrado
+		}
 		zf, err := zw.CreateHeader(zh)
 		if err != nil {
 			return err
@@ -374,5 +401,5 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 	if cerr := zw.Close(); err == nil {
 		err = cerr
 	}
-	return fname, err
+	return err
 }

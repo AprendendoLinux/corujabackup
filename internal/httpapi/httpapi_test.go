@@ -45,6 +45,7 @@ type fakeHub struct {
 	wakes   int
 	online  map[int64]time.Time // agentes conectados (nil = nenhum)
 	grants  []string            // restaurações em outro servidor autorizadas (agente:job:execução)
+	watched []string            // restaurações no roteador do job (uid:job)
 	lastAct *pb.AgentAction
 }
 
@@ -82,6 +83,10 @@ func (f *fakeHub) FetchDownload(_ context.Context, _ int64, a *pb.AgentAction, _
 	}
 	f.actions, f.lastAct = append(f.actions, a), a
 	return io.NopCloser(strings.NewReader("conteudo:" + strings.Join(a.Paths, ","))), name, nil
+}
+
+func (f *fakeHub) WatchMikrotikKey(uid string, jobID int64) {
+	f.watched = append(f.watched, fmt.Sprintf("%s:%d", uid, jobID))
 }
 
 func (f *fakeHub) SourceSpec(_ context.Context, j store.Job, target int64, runUID string) *pb.JobSpec {

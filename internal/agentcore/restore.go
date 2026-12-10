@@ -58,10 +58,12 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 	if err != nil {
 		return nil, err
 	}
+	MeterFrom(ctx).Phase(PhaseCataloging, act.FileName, UnitBytes, sizeOf(act, act.FileName))
+	rd := MeterFrom(ctx).Reader(rc)
 	h := sha256.New()
-	cat, err = catalogFromReader(ctx, io.TeeReader(ctxRd(ctx, rc), h), act.FileName)
+	cat, err = catalogFromReader(ctx, io.TeeReader(ctxRd(ctx, rd), h), act.FileName)
 	if err == nil {
-		_, err = io.Copy(h, ctxRd(ctx, rc)) // o resto (fim do tar): o arquivo inteiro passa pela conferência
+		_, err = io.Copy(h, ctxRd(ctx, rd)) // o resto (fim do tar): o arquivo inteiro passa pela conferência
 	}
 	rc.Close()
 	if err != nil {
@@ -85,12 +87,16 @@ func (c *Core) catalogFor(ctx context.Context, act *pb.AgentAction, al *actionLo
 // que sumiu sai da lista. Cada arquivo vindo de fora é conferido pelo SHA-256.
 func (c *Core) catalogFromChain(ctx context.Context, act *pb.AgentAction, al *actionLog) (*Snapshot, error) {
 	all := map[string]fileMeta{}
+	m := MeterFrom(ctx)
+	m.Phase(PhaseCataloging, "", UnitBytes, chainTotal(act, act.Chain))
 	for i, nm := range act.Chain {
 		al.logf("info", "montando a lista de arquivos: lendo %s (%d de %d da cadeia)", nm, i+1, len(act.Chain))
-		rc, where, err := c.openArchive(ctx, act, nm, 0, 0)
+		m.Detail(fmt.Sprintf("%s (%d de %d da cadeia)", nm, i+1, len(act.Chain)))
+		rc0, where, err := c.openArchive(ctx, act, nm, 0, 0)
 		if err != nil {
 			return nil, err
 		}
+		rc := readCloser{m.Reader(rc0), rc0}
 		h := sha256.New()
 		var deleted []string
 		err = func() error {
@@ -228,6 +234,9 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 		where = c.shownPath(dest) + " (arquivos com o mesmo nome são substituídos)"
 	}
 	al.logf("info", "restaurando %d item(ns) de %d arquivo(s) de backup para %s", n, len(groups), where)
+	tb, _ := selectedBytes(cat, groups)
+	m := MeterFrom(ctx)
+	m.Phase(PhaseRestoring, "", UnitBytes, tb)
 	fresh := !act.Original && act.DestDir == "" // pasta nova em restores/: apagada se a restauração falhar
 	root, err := extractRoot(dest)
 	if err != nil {
@@ -264,6 +273,10 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 		if ok {
 			items++
 			size += n
+			m.Add(n)
+			m.Note(rel)
+			al.items.Store(int64(items))
+			al.bytes.Store(size)
 		}
 		return err
 	})

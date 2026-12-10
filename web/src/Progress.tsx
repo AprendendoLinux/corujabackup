@@ -18,6 +18,15 @@ export const PHASES: Record<string, string> = {
   packing: 'Empacotando',
   exporting: 'Lendo o roteador',
   step: 'Etapa',
+  // restaurações (0.0.65)
+  fetching: 'Buscando no storage',
+  cataloging: 'Montando a lista de arquivos',
+  restoring: 'Restaurando os arquivos',
+  restoring_db: 'Restaurando o banco',
+  creating_db: 'Criando o servidor de banco',
+  sending: 'Enviando ao navegador',
+  router: 'No roteador',
+  rebooting: 'Aguardando o roteador reiniciar',
 }
 
 /** Percentual da fase em curso (null = sem total conhecido). Agentes antigos só informam o do envio. */

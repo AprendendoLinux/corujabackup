@@ -3030,9 +3030,16 @@ type AgentAction struct {
 	RemoveLocal bool                   `protobuf:"varint,19,opt,name=remove_local,json=removeLocal,proto3" json:"remove_local,omitempty"` // reupload: o job não guarda no agente e, com este envio, o principal e as cópias têm o arquivo
 	// Restauração em outro servidor (0.0.65): a definição do job de origem (storage, cópias, banco), só para esta ação. O agente
 	// não a guarda nem a agenda; lê o backup do storage (nunca do próprio disco) e restaura nele mesmo.
-	SourceJob     *JobSpec  `protobuf:"bytes,20,opt,name=source_job,json=sourceJob,proto3" json:"source_job,omitempty"`
-	DbTarget      *DbTarget `protobuf:"bytes,21,opt,name=db_target,json=dbTarget,proto3" json:"db_target,omitempty"` // restore_db (0.0.65): onde restaurar (ausente = no banco do job, como antes)
-	DbDumps       bool      `protobuf:"varint,22,opt,name=db_dumps,json=dbDumps,proto3" json:"db_dumps,omitempty"`   // download (0.0.65): paths são bancos; entrega os arquivos de dump deles (um ou um .zip)
+	SourceJob *JobSpec  `protobuf:"bytes,20,opt,name=source_job,json=sourceJob,proto3" json:"source_job,omitempty"`
+	DbTarget  *DbTarget `protobuf:"bytes,21,opt,name=db_target,json=dbTarget,proto3" json:"db_target,omitempty"` // restore_db (0.0.65): onde restaurar (ausente = no banco do job, como antes)
+	DbDumps   bool      `protobuf:"varint,22,opt,name=db_dumps,json=dbDumps,proto3" json:"db_dumps,omitempty"`   // download (0.0.65): paths são bancos; entrega os arquivos de dump deles (um ou um .zip)
+	// Restaurações com registro próprio (0.0.65): o uid da restauração no Server. O agente o devolve no ActionLog (com o
+	// andamento) e aceita CancelRun com ele para interromper a ação.
+	ActionUid     string           `protobuf:"bytes,23,opt,name=action_uid,json=actionUid,proto3" json:"action_uid,omitempty"`
+	Mikrotik      *MikrotikRestore `protobuf:"bytes,24,opt,name=mikrotik,proto3" json:"mikrotik,omitempty"`                            // restore_mikrotik: o que aplicar e em qual roteador
+	Members       bool             `protobuf:"varint,25,opt,name=members,proto3" json:"members,omitempty"`                             // download: paths são nomes de arquivos dentro do backup (ex.: os do MikroTik)
+	Size          int64            `protobuf:"varint,26,opt,name=size,proto3" json:"size,omitempty"`                                   // tamanho de file_name (para o andamento; 0 = desconhecido)
+	ChainSize     []int64          `protobuf:"varint,27,rep,packed,name=chain_size,json=chainSize,proto3" json:"chain_size,omitempty"` // tamanho de cada arquivo de chain
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3221,6 +3228,110 @@ func (x *AgentAction) GetDbDumps() bool {
 	return false
 }
 
+func (x *AgentAction) GetActionUid() string {
+	if x != nil {
+		return x.ActionUid
+	}
+	return ""
+}
+
+func (x *AgentAction) GetMikrotik() *MikrotikRestore {
+	if x != nil {
+		return x.Mikrotik
+	}
+	return nil
+}
+
+func (x *AgentAction) GetMembers() bool {
+	if x != nil {
+		return x.Members
+	}
+	return false
+}
+
+func (x *AgentAction) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *AgentAction) GetChainSize() []int64 {
+	if x != nil {
+		return x.ChainSize
+	}
+	return nil
+}
+
+// MikrotikRestore: restauração de um backup de MikroTik direto no equipamento (0.0.65).
+type MikrotikRestore struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	File           string                 `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`                                           // arquivo do backup a aplicar (ex.: sede.backup, config.rsc)
+	Mode           string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`                                           // "backup_load" (.backup; o roteador reinicia) | "reset_apply" (zera e aplica o .rsc) | "import" (/import do .rsc)
+	Router         *MikrotikSpec          `protobuf:"bytes,3,opt,name=router,proto3" json:"router,omitempty"`                                       // roteador de destino (ausente = o do job); host_key vazio = aceita a chave vista
+	BackupPassword string                 `protobuf:"bytes,4,opt,name=backup_password,json=backupPassword,proto3" json:"backup_password,omitempty"` // senha do .backup (vazio = a do job)
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MikrotikRestore) Reset() {
+	*x = MikrotikRestore{}
+	mi := &file_coruja_v1_agent_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MikrotikRestore) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MikrotikRestore) ProtoMessage() {}
+
+func (x *MikrotikRestore) ProtoReflect() protoreflect.Message {
+	mi := &file_coruja_v1_agent_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MikrotikRestore.ProtoReflect.Descriptor instead.
+func (*MikrotikRestore) Descriptor() ([]byte, []int) {
+	return file_coruja_v1_agent_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *MikrotikRestore) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *MikrotikRestore) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *MikrotikRestore) GetRouter() *MikrotikSpec {
+	if x != nil {
+		return x.Router
+	}
+	return nil
+}
+
+func (x *MikrotikRestore) GetBackupPassword() string {
+	if x != nil {
+		return x.BackupPassword
+	}
+	return ""
+}
+
 // DbTarget: onde a restauração de banco grava (0.0.65).
 type DbTarget struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3236,7 +3347,7 @@ type DbTarget struct {
 
 func (x *DbTarget) Reset() {
 	*x = DbTarget{}
-	mi := &file_coruja_v1_agent_proto_msgTypes[32]
+	mi := &file_coruja_v1_agent_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3248,7 +3359,7 @@ func (x *DbTarget) String() string {
 func (*DbTarget) ProtoMessage() {}
 
 func (x *DbTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_coruja_v1_agent_proto_msgTypes[32]
+	mi := &file_coruja_v1_agent_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3261,7 +3372,7 @@ func (x *DbTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DbTarget.ProtoReflect.Descriptor instead.
 func (*DbTarget) Descriptor() ([]byte, []int) {
-	return file_coruja_v1_agent_proto_rawDescGZIP(), []int{32}
+	return file_coruja_v1_agent_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DbTarget) GetMode() string {
@@ -3319,13 +3430,26 @@ type ActionLog struct {
 	CloudVerifiedBy string                 `protobuf:"bytes,9,opt,name=cloud_verified_by,json=cloudVerifiedBy,proto3" json:"cloud_verified_by,omitempty"`
 	Path            string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                    // extract: onde ficou (caminho dentro do agente)
 	CopyId          int64                  `protobuf:"varint,11,opt,name=copy_id,json=copyId,proto3" json:"copy_id,omitempty"` // reupload de uma cópia em outro storage (0.0.47)
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// restaurações (0.0.65): o uid da restauração e o andamento, como nos backups
+	ActionUid     string `protobuf:"bytes,12,opt,name=action_uid,json=actionUid,proto3" json:"action_uid,omitempty"`
+	Phase         string `protobuf:"bytes,13,opt,name=phase,proto3" json:"phase,omitempty"`
+	ProgressPct   int32  `protobuf:"varint,14,opt,name=progress_pct,json=progressPct,proto3" json:"progress_pct,omitempty"`
+	ProgressDone  int64  `protobuf:"varint,15,opt,name=progress_done,json=progressDone,proto3" json:"progress_done,omitempty"`
+	ProgressTotal int64  `protobuf:"varint,16,opt,name=progress_total,json=progressTotal,proto3" json:"progress_total,omitempty"`
+	ProgressUnit  string `protobuf:"bytes,17,opt,name=progress_unit,json=progressUnit,proto3" json:"progress_unit,omitempty"`
+	PhaseDetail   string `protobuf:"bytes,18,opt,name=phase_detail,json=phaseDetail,proto3" json:"phase_detail,omitempty"`
+	ProgressRate  int64  `protobuf:"varint,19,opt,name=progress_rate,json=progressRate,proto3" json:"progress_rate,omitempty"`
+	ProgressEtaS  int64  `protobuf:"varint,20,opt,name=progress_eta_s,json=progressEtaS,proto3" json:"progress_eta_s,omitempty"`
+	Bytes         int64  `protobuf:"varint,21,opt,name=bytes,proto3" json:"bytes,omitempty"` // restaurado (ou baixado) até agora
+	Items         int64  `protobuf:"varint,22,opt,name=items,proto3" json:"items,omitempty"`
+	HostKey       string `protobuf:"bytes,23,opt,name=host_key,json=hostKey,proto3" json:"host_key,omitempty"` // restore_mikrotik: impressão digital SSH do roteador depois da restauração
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ActionLog) Reset() {
 	*x = ActionLog{}
-	mi := &file_coruja_v1_agent_proto_msgTypes[33]
+	mi := &file_coruja_v1_agent_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3337,7 +3461,7 @@ func (x *ActionLog) String() string {
 func (*ActionLog) ProtoMessage() {}
 
 func (x *ActionLog) ProtoReflect() protoreflect.Message {
-	mi := &file_coruja_v1_agent_proto_msgTypes[33]
+	mi := &file_coruja_v1_agent_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3350,7 +3474,7 @@ func (x *ActionLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionLog.ProtoReflect.Descriptor instead.
 func (*ActionLog) Descriptor() ([]byte, []int) {
-	return file_coruja_v1_agent_proto_rawDescGZIP(), []int{33}
+	return file_coruja_v1_agent_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ActionLog) GetRunUid() string {
@@ -3428,6 +3552,90 @@ func (x *ActionLog) GetCopyId() int64 {
 		return x.CopyId
 	}
 	return 0
+}
+
+func (x *ActionLog) GetActionUid() string {
+	if x != nil {
+		return x.ActionUid
+	}
+	return ""
+}
+
+func (x *ActionLog) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *ActionLog) GetProgressPct() int32 {
+	if x != nil {
+		return x.ProgressPct
+	}
+	return 0
+}
+
+func (x *ActionLog) GetProgressDone() int64 {
+	if x != nil {
+		return x.ProgressDone
+	}
+	return 0
+}
+
+func (x *ActionLog) GetProgressTotal() int64 {
+	if x != nil {
+		return x.ProgressTotal
+	}
+	return 0
+}
+
+func (x *ActionLog) GetProgressUnit() string {
+	if x != nil {
+		return x.ProgressUnit
+	}
+	return ""
+}
+
+func (x *ActionLog) GetPhaseDetail() string {
+	if x != nil {
+		return x.PhaseDetail
+	}
+	return ""
+}
+
+func (x *ActionLog) GetProgressRate() int64 {
+	if x != nil {
+		return x.ProgressRate
+	}
+	return 0
+}
+
+func (x *ActionLog) GetProgressEtaS() int64 {
+	if x != nil {
+		return x.ProgressEtaS
+	}
+	return 0
+}
+
+func (x *ActionLog) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *ActionLog) GetItems() int64 {
+	if x != nil {
+		return x.Items
+	}
+	return 0
+}
+
+func (x *ActionLog) GetHostKey() string {
+	if x != nil {
+		return x.HostKey
+	}
+	return ""
 }
 
 var File_coruja_v1_agent_proto protoreflect.FileDescriptor
@@ -3719,7 +3927,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12\x18\n" +
-	"\apayload\x18\x04 \x01(\fR\apayload\"\xf4\x04\n" +
+	"\apayload\x18\x04 \x01(\fR\apayload\"\x98\x06\n" +
 	"\vAgentAction\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x17\n" +
@@ -3746,14 +3954,26 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"source_job\x18\x14 \x01(\v2\x12.coruja.v1.JobSpecR\tsourceJob\x120\n" +
 	"\tdb_target\x18\x15 \x01(\v2\x13.coruja.v1.DbTargetR\bdbTarget\x12\x19\n" +
-	"\bdb_dumps\x18\x16 \x01(\bR\adbDumps\"\xae\x01\n" +
+	"\bdb_dumps\x18\x16 \x01(\bR\adbDumps\x12\x1d\n" +
+	"\n" +
+	"action_uid\x18\x17 \x01(\tR\tactionUid\x126\n" +
+	"\bmikrotik\x18\x18 \x01(\v2\x1a.coruja.v1.MikrotikRestoreR\bmikrotik\x12\x18\n" +
+	"\amembers\x18\x19 \x01(\bR\amembers\x12\x12\n" +
+	"\x04size\x18\x1a \x01(\x03R\x04size\x12\x1d\n" +
+	"\n" +
+	"chain_size\x18\x1b \x03(\x03R\tchainSize\"\x93\x01\n" +
+	"\x0fMikrotikRestore\x12\x12\n" +
+	"\x04file\x18\x01 \x01(\tR\x04file\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\x12/\n" +
+	"\x06router\x18\x03 \x01(\v2\x17.coruja.v1.MikrotikSpecR\x06router\x12'\n" +
+	"\x0fbackup_password\x18\x04 \x01(\tR\x0ebackupPassword\"\xae\x01\n" +
 	"\bDbTarget\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12!\n" +
 	"\x02db\x18\x02 \x01(\v2\x11.coruja.v1.DbSpecR\x02db\x12%\n" +
 	"\x0econtainer_name\x18\x03 \x01(\tR\rcontainerName\x12\x12\n" +
 	"\x04port\x18\x04 \x01(\x05R\x04port\x12\x1a\n" +
 	"\bpassword\x18\x05 \x01(\tR\bpassword\x12\x14\n" +
-	"\x05image\x18\x06 \x01(\tR\x05image\"\xca\x02\n" +
+	"\x05image\x18\x06 \x01(\tR\x05image\"\xc8\x05\n" +
 	"\tActionLog\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -3768,7 +3988,20 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x11cloud_verified_by\x18\t \x01(\tR\x0fcloudVerifiedBy\x12\x12\n" +
 	"\x04path\x18\n" +
 	" \x01(\tR\x04path\x12\x17\n" +
-	"\acopy_id\x18\v \x01(\x03R\x06copyId2\x91\x02\n" +
+	"\acopy_id\x18\v \x01(\x03R\x06copyId\x12\x1d\n" +
+	"\n" +
+	"action_uid\x18\f \x01(\tR\tactionUid\x12\x14\n" +
+	"\x05phase\x18\r \x01(\tR\x05phase\x12!\n" +
+	"\fprogress_pct\x18\x0e \x01(\x05R\vprogressPct\x12#\n" +
+	"\rprogress_done\x18\x0f \x01(\x03R\fprogressDone\x12%\n" +
+	"\x0eprogress_total\x18\x10 \x01(\x03R\rprogressTotal\x12#\n" +
+	"\rprogress_unit\x18\x11 \x01(\tR\fprogressUnit\x12!\n" +
+	"\fphase_detail\x18\x12 \x01(\tR\vphaseDetail\x12#\n" +
+	"\rprogress_rate\x18\x13 \x01(\x03R\fprogressRate\x12$\n" +
+	"\x0eprogress_eta_s\x18\x14 \x01(\x03R\fprogressEtaS\x12\x14\n" +
+	"\x05bytes\x18\x15 \x01(\x03R\x05bytes\x12\x14\n" +
+	"\x05items\x18\x16 \x01(\x03R\x05items\x12\x19\n" +
+	"\bhost_key\x18\x17 \x01(\tR\ahostKey2\x91\x02\n" +
 	"\fAgentService\x12=\n" +
 	"\x06Enroll\x12\x18.coruja.v1.EnrollRequest\x1a\x19.coruja.v1.EnrollResponse\x12@\n" +
 	"\aConnect\x12\x17.coruja.v1.AgentMessage\x1a\x18.coruja.v1.ServerMessage(\x010\x01\x12?\n" +
@@ -3788,43 +4021,44 @@ func file_coruja_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_coruja_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_coruja_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_coruja_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_coruja_v1_agent_proto_goTypes = []any{
-	(RunReport_State)(0),   // 0: coruja.v1.RunReport.State
-	(*FetchRequest)(nil),   // 1: coruja.v1.FetchRequest
-	(*FetchChunk)(nil),     // 2: coruja.v1.FetchChunk
-	(*DownloadChunk)(nil),  // 3: coruja.v1.DownloadChunk
-	(*DownloadDone)(nil),   // 4: coruja.v1.DownloadDone
-	(*EnrollRequest)(nil),  // 5: coruja.v1.EnrollRequest
-	(*EnrollResponse)(nil), // 6: coruja.v1.EnrollResponse
-	(*AgentMessage)(nil),   // 7: coruja.v1.AgentMessage
-	(*Hello)(nil),          // 8: coruja.v1.Hello
-	(*Heartbeat)(nil),      // 9: coruja.v1.Heartbeat
-	(*ServerMessage)(nil),  // 10: coruja.v1.ServerMessage
-	(*Welcome)(nil),        // 11: coruja.v1.Welcome
-	(*Ack)(nil),            // 12: coruja.v1.Ack
-	(*Revoked)(nil),        // 13: coruja.v1.Revoked
-	(*JobSpec)(nil),        // 14: coruja.v1.JobSpec
-	(*CopySpec)(nil),       // 15: coruja.v1.CopySpec
-	(*CopyResult)(nil),     // 16: coruja.v1.CopyResult
-	(*MikrotikSpec)(nil),   // 17: coruja.v1.MikrotikSpec
-	(*DestSpec)(nil),       // 18: coruja.v1.DestSpec
-	(*SyncJobs)(nil),       // 19: coruja.v1.SyncJobs
-	(*RunNow)(nil),         // 20: coruja.v1.RunNow
-	(*CancelRun)(nil),      // 21: coruja.v1.CancelRun
-	(*ReportAck)(nil),      // 22: coruja.v1.ReportAck
-	(*LogLine)(nil),        // 23: coruja.v1.LogLine
-	(*RunReport)(nil),      // 24: coruja.v1.RunReport
-	(*UploadRequest)(nil),  // 25: coruja.v1.UploadRequest
-	(*UploadSession)(nil),  // 26: coruja.v1.UploadSession
-	(*UploadDone)(nil),     // 27: coruja.v1.UploadDone
-	(*UploadVerdict)(nil),  // 28: coruja.v1.UploadVerdict
-	(*DbSpec)(nil),         // 29: coruja.v1.DbSpec
-	(*Rpc)(nil),            // 30: coruja.v1.Rpc
-	(*RpcResult)(nil),      // 31: coruja.v1.RpcResult
-	(*AgentAction)(nil),    // 32: coruja.v1.AgentAction
-	(*DbTarget)(nil),       // 33: coruja.v1.DbTarget
-	(*ActionLog)(nil),      // 34: coruja.v1.ActionLog
+	(RunReport_State)(0),    // 0: coruja.v1.RunReport.State
+	(*FetchRequest)(nil),    // 1: coruja.v1.FetchRequest
+	(*FetchChunk)(nil),      // 2: coruja.v1.FetchChunk
+	(*DownloadChunk)(nil),   // 3: coruja.v1.DownloadChunk
+	(*DownloadDone)(nil),    // 4: coruja.v1.DownloadDone
+	(*EnrollRequest)(nil),   // 5: coruja.v1.EnrollRequest
+	(*EnrollResponse)(nil),  // 6: coruja.v1.EnrollResponse
+	(*AgentMessage)(nil),    // 7: coruja.v1.AgentMessage
+	(*Hello)(nil),           // 8: coruja.v1.Hello
+	(*Heartbeat)(nil),       // 9: coruja.v1.Heartbeat
+	(*ServerMessage)(nil),   // 10: coruja.v1.ServerMessage
+	(*Welcome)(nil),         // 11: coruja.v1.Welcome
+	(*Ack)(nil),             // 12: coruja.v1.Ack
+	(*Revoked)(nil),         // 13: coruja.v1.Revoked
+	(*JobSpec)(nil),         // 14: coruja.v1.JobSpec
+	(*CopySpec)(nil),        // 15: coruja.v1.CopySpec
+	(*CopyResult)(nil),      // 16: coruja.v1.CopyResult
+	(*MikrotikSpec)(nil),    // 17: coruja.v1.MikrotikSpec
+	(*DestSpec)(nil),        // 18: coruja.v1.DestSpec
+	(*SyncJobs)(nil),        // 19: coruja.v1.SyncJobs
+	(*RunNow)(nil),          // 20: coruja.v1.RunNow
+	(*CancelRun)(nil),       // 21: coruja.v1.CancelRun
+	(*ReportAck)(nil),       // 22: coruja.v1.ReportAck
+	(*LogLine)(nil),         // 23: coruja.v1.LogLine
+	(*RunReport)(nil),       // 24: coruja.v1.RunReport
+	(*UploadRequest)(nil),   // 25: coruja.v1.UploadRequest
+	(*UploadSession)(nil),   // 26: coruja.v1.UploadSession
+	(*UploadDone)(nil),      // 27: coruja.v1.UploadDone
+	(*UploadVerdict)(nil),   // 28: coruja.v1.UploadVerdict
+	(*DbSpec)(nil),          // 29: coruja.v1.DbSpec
+	(*Rpc)(nil),             // 30: coruja.v1.Rpc
+	(*RpcResult)(nil),       // 31: coruja.v1.RpcResult
+	(*AgentAction)(nil),     // 32: coruja.v1.AgentAction
+	(*MikrotikRestore)(nil), // 33: coruja.v1.MikrotikRestore
+	(*DbTarget)(nil),        // 34: coruja.v1.DbTarget
+	(*ActionLog)(nil),       // 35: coruja.v1.ActionLog
 }
 var file_coruja_v1_agent_proto_depIdxs = []int32{
 	8,  // 0: coruja.v1.AgentMessage.hello:type_name -> coruja.v1.Hello
@@ -3833,7 +4067,7 @@ var file_coruja_v1_agent_proto_depIdxs = []int32{
 	25, // 3: coruja.v1.AgentMessage.upload_request:type_name -> coruja.v1.UploadRequest
 	27, // 4: coruja.v1.AgentMessage.upload_done:type_name -> coruja.v1.UploadDone
 	31, // 5: coruja.v1.AgentMessage.rpc_result:type_name -> coruja.v1.RpcResult
-	34, // 6: coruja.v1.AgentMessage.action_log:type_name -> coruja.v1.ActionLog
+	35, // 6: coruja.v1.AgentMessage.action_log:type_name -> coruja.v1.ActionLog
 	11, // 7: coruja.v1.ServerMessage.welcome:type_name -> coruja.v1.Welcome
 	12, // 8: coruja.v1.ServerMessage.ack:type_name -> coruja.v1.Ack
 	13, // 9: coruja.v1.ServerMessage.revoked:type_name -> coruja.v1.Revoked
@@ -3855,22 +4089,24 @@ var file_coruja_v1_agent_proto_depIdxs = []int32{
 	23, // 25: coruja.v1.RunReport.logs:type_name -> coruja.v1.LogLine
 	16, // 26: coruja.v1.RunReport.copies:type_name -> coruja.v1.CopyResult
 	14, // 27: coruja.v1.AgentAction.source_job:type_name -> coruja.v1.JobSpec
-	33, // 28: coruja.v1.AgentAction.db_target:type_name -> coruja.v1.DbTarget
-	29, // 29: coruja.v1.DbTarget.db:type_name -> coruja.v1.DbSpec
-	23, // 30: coruja.v1.ActionLog.logs:type_name -> coruja.v1.LogLine
-	5,  // 31: coruja.v1.AgentService.Enroll:input_type -> coruja.v1.EnrollRequest
-	7,  // 32: coruja.v1.AgentService.Connect:input_type -> coruja.v1.AgentMessage
-	3,  // 33: coruja.v1.AgentService.Download:input_type -> coruja.v1.DownloadChunk
-	1,  // 34: coruja.v1.AgentService.FetchBackup:input_type -> coruja.v1.FetchRequest
-	6,  // 35: coruja.v1.AgentService.Enroll:output_type -> coruja.v1.EnrollResponse
-	10, // 36: coruja.v1.AgentService.Connect:output_type -> coruja.v1.ServerMessage
-	4,  // 37: coruja.v1.AgentService.Download:output_type -> coruja.v1.DownloadDone
-	2,  // 38: coruja.v1.AgentService.FetchBackup:output_type -> coruja.v1.FetchChunk
-	35, // [35:39] is the sub-list for method output_type
-	31, // [31:35] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	34, // 28: coruja.v1.AgentAction.db_target:type_name -> coruja.v1.DbTarget
+	33, // 29: coruja.v1.AgentAction.mikrotik:type_name -> coruja.v1.MikrotikRestore
+	17, // 30: coruja.v1.MikrotikRestore.router:type_name -> coruja.v1.MikrotikSpec
+	29, // 31: coruja.v1.DbTarget.db:type_name -> coruja.v1.DbSpec
+	23, // 32: coruja.v1.ActionLog.logs:type_name -> coruja.v1.LogLine
+	5,  // 33: coruja.v1.AgentService.Enroll:input_type -> coruja.v1.EnrollRequest
+	7,  // 34: coruja.v1.AgentService.Connect:input_type -> coruja.v1.AgentMessage
+	3,  // 35: coruja.v1.AgentService.Download:input_type -> coruja.v1.DownloadChunk
+	1,  // 36: coruja.v1.AgentService.FetchBackup:input_type -> coruja.v1.FetchRequest
+	6,  // 37: coruja.v1.AgentService.Enroll:output_type -> coruja.v1.EnrollResponse
+	10, // 38: coruja.v1.AgentService.Connect:output_type -> coruja.v1.ServerMessage
+	4,  // 39: coruja.v1.AgentService.Download:output_type -> coruja.v1.DownloadDone
+	2,  // 40: coruja.v1.AgentService.FetchBackup:output_type -> coruja.v1.FetchChunk
+	37, // [37:41] is the sub-list for method output_type
+	33, // [33:37] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_coruja_v1_agent_proto_init() }
@@ -3906,7 +4142,7 @@ func file_coruja_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_coruja_v1_agent_proto_rawDesc), len(file_coruja_v1_agent_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

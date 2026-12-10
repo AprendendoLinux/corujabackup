@@ -59,6 +59,14 @@ export type Run = {
   copies_total?: number; copies_ok?: number // cópias em outros storages (0.0.47)
 }
 export type RunLog = { seq: number; at: string; level: string; text: string }
+/** Restauração com registro próprio (0.0.65). */
+export type Restore = {
+  id: number; uid: string; kind: 'files' | 'database' | 'extract' | 'download' | 'mikrotik'; run_id: number; job_id: number; job_name: string; job_kind: string
+  backup_name: string; backup_at: string | null; source_agent_id: number; source_agent_name: string; agent_id: number; agent_name: string; username: string
+  what: string; destination: string; status: string; phase: string; progress_pct: number; progress?: RunProgressData; bytes: number; items: number; error: string
+  cancel_requested: boolean; started_at: string | null; finished_at: string | null; created_at: string
+}
+export const RESTORE_KIND: Record<string, string> = { files: 'Arquivos', database: 'Bancos', extract: 'Backup inteiro', download: 'Download', mikrotik: 'MikroTik' }
 export type Job = {
   id: number; name: string; agent_id: number; kind: string; enabled: boolean; cron: string; timezone: string
   paths: string[]; excludes: string[]; dest_subdir: string; keep: number; version: number

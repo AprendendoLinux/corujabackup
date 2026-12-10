@@ -85,6 +85,7 @@ func (s *Server) downloadRun(w http.ResponseWriter, r *http.Request, cu *ctxUser
 	}
 	defer body.Close()
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.download", run.JobName+" / "+name, s.clientIP(r))
+	x, xerr := s.newRestore(r.Context(), cu, store.RestoreDownload, run, job, 0, "", "o arquivo do backup ("+name+"), da nuvem", "navegador", nil)
 	h := w.Header()
 	h.Set("Content-Type", "application/gzip")
 	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
@@ -92,7 +93,11 @@ func (s *Server) downloadRun(w http.ResponseWriter, r *http.Request, cu *ctxUser
 	if size > 0 {
 		h.Set("Content-Length", fmt.Sprint(size))
 	}
-	_, _ = io.Copy(w, body)
+	if xerr != nil {
+		_, _ = io.Copy(w, body)
+		return
+	}
+	s.trackedCopy(r.Context(), x, w, body, size)
 }
 
 func (s *Server) runForAction(w http.ResponseWriter, r *http.Request) (*store.Run, *store.Job, bool) {
@@ -206,12 +211,16 @@ func (s *Server) extractRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		}
 		act.Chain, act.ChainSha256 = chain, shas
 	}
-	err := s.Agents.Action(run.AgentID, act)
-	if s.actionErr(w, err) {
+	dest := "pasta restores/" + in.Target
+	if in.Open {
+		dest += " (permissões 777)"
+	}
+	x, ok := s.sendRestore(w, r, cu, store.RestoreExtract, run, job, target{agent: run.AgentID, subdir: job.DestSubdir}, "o backup inteiro", dest, act)
+	if !ok {
 		return
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.extract", run.JobName+" / "+run.OutputName+" -> "+in.Target+map[bool]string{true: " (permissões 777)"}[in.Open], s.clientIP(r))
-	writeJSON(w, 202, map[string]string{"target": in.Target})
+	writeJSON(w, 202, map[string]any{"target": in.Target, "restore_id": x.ID})
 }
 
 // runPrefix é o prefixo com que o backup foi gravado (o do próprio nome): a cadeia continua certa mesmo depois de o

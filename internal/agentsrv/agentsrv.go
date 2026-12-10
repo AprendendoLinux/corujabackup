@@ -733,6 +733,23 @@ func (s *Server) Action(agentID int64, act *pb.AgentAction) error {
 	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_Action{Action: act}})
 }
 
+// RestoreKindOf diz que tipo de restauração uma ação do agente é ("" = não é restauração: reenvio, índice...).
+func RestoreKindOf(actionKind string) string {
+	switch actionKind {
+	case "restore_files":
+		return store.RestoreFiles
+	case "restore_db":
+		return store.RestoreDatabase
+	case "extract":
+		return store.RestoreExtract
+	case "download":
+		return store.RestoreDownload
+	case "restore_mikrotik":
+		return store.RestoreMikrotik
+	}
+	return ""
+}
+
 func (s *Server) applyAction(ctx context.Context, agentID int64, al *pb.ActionLog) {
 	ms := func(v int64) time.Time {
 		if v <= 0 {
@@ -751,6 +768,30 @@ func (s *Server) applyAction(ctx context.Context, agentID int64, al *pb.ActionLo
 			lv = "info"
 		}
 		res.Lines = append(res.Lines, store.RunLog{At: ms(l.UnixMs), Level: lv, Text: l.Text})
+	}
+	// restaurações com registro próprio (0.0.65): o log e o andamento vão para a restauração, não para o backup
+	uid := al.ActionUid
+	if uid == "" {
+		if k := RestoreKindOf(al.Kind); k != "" {
+			uid = s.Store.OpenRestoreUID(ctx, al.RunUid, agentID, k) // agente que não devolve o uid da ação
+		}
+	}
+	if uid != "" {
+		u := store.RestoreUpdate{State: al.State, Message: clip(al.Message, 4000), Lines: res.Lines, Phase: clip(al.Phase, 20), Pct: int(al.ProgressPct),
+			Bytes: al.Bytes, Items: al.Items}
+		if al.Phase != "" || al.ProgressDone > 0 || al.ProgressTotal > 0 {
+			u.Progress = &store.Progress{Done: al.ProgressDone, Total: al.ProgressTotal, Unit: clip(al.ProgressUnit, 10), Detail: clip(al.PhaseDetail, 300),
+				Rate: al.ProgressRate, ETA: al.ProgressEtaS}
+		}
+		if err := s.Store.ApplyRestore(ctx, agentID, uid, u); err == nil {
+			if al.State == "ok" && al.HostKey != "" && al.Kind == "restore_mikrotik" {
+				s.mikrotikKeyChanged(ctx, uid, al.HostKey)
+			}
+			return
+		} else if !errors.Is(err, store.ErrNotFound) {
+			slog.Warn("andamento da restauração não gravado", "agente", agentID, "restauração", uid, "erro", err.Error())
+			return
+		}
 	}
 	owner := agentID
 	if o, ok := runOwner(agentID, al.RunUid); ok { // restauração em outro servidor (0.0.65): o log vai para a execução de origem

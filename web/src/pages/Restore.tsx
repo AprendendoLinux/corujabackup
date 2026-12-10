@@ -6,6 +6,8 @@ import { Badge, Button, Card, CopyBox, ErrorBox, Field, Input, Modal, Spinner } 
 import { confirmar } from '../Dialogs'
 import { FolderList, FolderPicker } from '../Picker'
 import { Combo, ComboOption } from '../Combo'
+import { RestoreWatch } from '../RestoreWatch'
+import { MikrotikRestore } from './MikrotikRestore'
 
 type Entry = { name: string; dir: boolean; link?: boolean; size: number; modified: number; here: boolean; files?: number }
 type Listing = { dir: string; entries: Entry[]; files: number; incremental: boolean; chain: number }
@@ -55,30 +57,30 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
   }, [jobParam])
   // servidores com algo para restaurar, em ordem alfabética (0.0.63): escolhe-se o servidor e, nele, arquivos ou um banco
   const servers = useMemo(() => {
-    const m = new Map<number, { id: number; name: string; online: boolean; files: Job[]; dbs: Job[]; mikrotik: number }>()
+    const m = new Map<number, { id: number; name: string; online: boolean; files: Job[]; dbs: Job[]; mts: Job[] }>()
     for (const j of jobs) {
       if (j.kind === 'group') continue
       let sv = m.get(j.agent_id)
-      if (!sv) { sv = { id: j.agent_id, name: j.agent_name, online: j.agent_online, files: [], dbs: [], mikrotik: 0 }; m.set(j.agent_id, sv) }
+      if (!sv) { sv = { id: j.agent_id, name: j.agent_name, online: j.agent_online, files: [], dbs: [], mts: [] }; m.set(j.agent_id, sv) }
       if (j.kind === 'database') sv.dbs.push(j)
-      else if (j.kind === 'mikrotik') sv.mikrotik++
+      else if (j.kind === 'mikrotik') sv.mts.push(j)
       else sv.files.push(j)
     }
     const order = (a: Job, b: Job) => label(a).localeCompare(label(b), 'pt-BR')
-    return [...m.values()].map((v) => ({ ...v, files: v.files.sort(order), dbs: v.dbs.sort(order) })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+    return [...m.values()].map((v) => ({ ...v, files: v.files.sort(order), dbs: v.dbs.sort(order), mts: v.mts.sort(order) })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
   }, [jobs])
   const server = servers.find((v) => v.id === agentId)
   // mais de um job com etapas no mesmo servidor: o nome do job aparece junto, para distinguir etapas de mesmo nome
   const parents = useMemo(() => new Map(jobs.filter((j) => j.kind === 'group').map((j) => [j.id, j])), [jobs])
-  const manyParents = server ? new Set([...server.files, ...server.dbs].map((j) => j.parent_id ?? 0)).size > 1 : false
+  const manyParents = server ? new Set([...server.files, ...server.dbs, ...server.mts].map((j) => j.parent_id ?? 0)).size > 1 : false
   function pickServer(id: number) { setAgentId(id); setJobId(firstOf(jobs, id)); try { localStorage.setItem(SERVER_KEY, String(id)) } catch { /* tudo bem */ } }
   // seletores com busca (0.0.64): servidores com falha no último backup primeiro; os itens agrupados em Arquivos e Bancos de dados
   const serverOptions = useMemo<ComboOption[]>(() => {
     const opts = servers.map((v) => {
-      const items = [...v.files, ...v.dbs]
+      const items = [...v.files, ...v.dbs, ...v.mts]
       const failed = items.filter((j) => j.last_run?.status === 'failed').length
       const n = items.length
-      const what = n ? `${n} ${n === 1 ? 'item' : 'itens'} (${[v.files.length && 'arquivos', v.dbs.length && `${v.dbs.length} ${v.dbs.length === 1 ? 'banco' : 'bancos'}`].filter(Boolean).join(', ')})` : 'só MikroTik'
+      const what = `${n} ${n === 1 ? 'item' : 'itens'} (${[v.files.length && 'arquivos', v.dbs.length && `${v.dbs.length} ${v.dbs.length === 1 ? 'banco' : 'bancos'}`, v.mts.length && `${v.mts.length} MikroTik`].filter(Boolean).join(', ')})`
       return { id: v.id, label: v.name, dot: v.online ? 'ok' as const : 'off' as const, warn: failed > 0, hint: failed ? `${what} · ${failed} com falha no último backup` : what, failed }
     })
     if (!opts.some((o) => o.failed)) return opts
@@ -90,13 +92,13 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
       const lr = j.last_run
       const parent = j.parent_id ? parents.get(j.parent_id) : undefined
       const off = parent ? !parent.enabled : !j.enabled // etapa não tem agenda própria: vale a do job principal
-      const what = j.kind === 'database'
+      const what = j.kind === 'mikrotik' ? `roteador ${j.mikrotik?.host ?? ''}`.trim() : j.kind === 'database'
         ? [ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco', j.db?.mode === 'docker' ? j.db.container : j.db?.host].filter(Boolean).join(' · ')
         : j.backup_mode === 'incremental' ? 'full + incrementais' : 'completo a cada execução'
       const last = !lr ? 'sem backups ainda' : lr.status === 'failed' ? `último backup falhou (${fmtWhen(lr.started_at ?? lr.created_at)})` : `último: ${fmtWhen(lr.started_at ?? lr.created_at)} · ${fmtBytes(lr.bytes_output)}`
       return { id: j.id, label: label(j), group, warn: lr?.status === 'failed', hint: `${manyParents && parent ? `${parent.name} · ` : ''}${what} · ${last}`, search: j.name, tag: off ? <Badge tone="off">desativado</Badge> : undefined }
     }
-    return [...server.files.map((j) => opt(j, 'Arquivos')), ...server.dbs.map((j) => opt(j, `Bancos de dados (${server.dbs.length})`))]
+    return [...server.files.map((j) => opt(j, 'Arquivos')), ...server.dbs.map((j) => opt(j, `Bancos de dados (${server.dbs.length})`)), ...server.mts.map((j) => opt(j, `MikroTik (${server.mts.length})`))]
   }, [server, parents, manyParents])
   // confere onde os backups ficam (pasta do agente, storage, nuvem) o que ainda existe: marca apagados e cadeias incompletas
   useEffect(() => {
@@ -137,15 +139,12 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold">Restaurar</h1>
-        <p className="mt-1 text-sm text-muted">Escolha o servidor e o que restaurar (os arquivos ou um dos bancos) e, depois, um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, ou restaure os bancos.</p>
+        <p className="mt-1 text-sm text-muted">Escolha o servidor e o que restaurar (os arquivos, um dos bancos ou um roteador MikroTik) e, depois, um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, restaure os bancos ou aplique a configuração no roteador.</p>
       </div>
       {servers.length > 0 && (
         <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Combo label={`Servidor (${servers.length})`} options={serverOptions} value={agentId} onChange={pickServer} placeholder="Buscar servidor…" empty="Nenhum servidor com esse nome." />
-          {server && (server.files.length + server.dbs.length > 0
-            ? <Combo label="O que restaurar" options={itemOptions} value={jobId} onChange={setJobId} placeholder="Buscar arquivos ou banco…" empty="Nada com esse nome neste servidor." />
-            : <div className="self-end rounded-lg border border-border px-3 py-2.5 text-sm text-muted">Este servidor não tem backups de arquivos nem de bancos.</div>)}
-          {server && server.mikrotik > 0 && <p className="text-xs text-muted md:col-start-2">{server.mikrotik} roteador(es) MikroTik: a restauração da configuração é feita pelo <a className="underline" href="#/historico">Histórico</a>.</p>}
+          {server && <Combo label="O que restaurar" options={itemOptions} value={jobId} onChange={setJobId} placeholder="Buscar arquivos, banco ou roteador…" empty="Nada com esse nome neste servidor." />}
         </div>
       )}
       {job && (!job.agent_online || pickVia || via !== 0) && (
@@ -192,6 +191,7 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
             <div className="min-w-0 space-y-3">
               {(pres(run.id)?.state ?? 'ok') !== 'ok' && <Unrestorable p={pres(run.id)!} />}
               {job.kind === 'database' && <DbRestore key={`${run.id}-${reader}`} me={me} run={run} agents={agents} via={reader} />}
+              {job.kind === 'mikrotik' && <MikrotikRestore key={`${run.id}-${reader}`} me={me} job={job} run={run} via={reader} />}
               {job.kind === 'files' && <Browser key={`${run.id}-${reader}`} me={me} job={job} run={run} byArchive={byArchive} onPick={(id) => setRunId(id)} agents={agents} via={reader} />}
             </div>
           )}
@@ -203,9 +203,10 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
 
 const SERVER_KEY = 'coruja.restaurar.servidor'
 function readServer() { try { return Number(localStorage.getItem(SERVER_KEY)) || 0 } catch { return 0 } }
-const restorable = (j: Job) => j.kind === 'files' || j.kind === 'database'
+const restorable = (j: Job) => j.kind === 'files' || j.kind === 'database' || j.kind === 'mikrotik'
 const label = (j: Job) => j.step_label || j.name
-const byServer = (a: Job, b: Job) => a.agent_name.localeCompare(b.agent_name, 'pt-BR') || (a.kind === 'database' ? 1 : 0) - (b.kind === 'database' ? 1 : 0) || label(a).localeCompare(label(b), 'pt-BR')
+const kindOrder = (j: Job) => (j.kind === 'database' ? 1 : j.kind === 'mikrotik' ? 2 : 0)
+const byServer = (a: Job, b: Job) => a.agent_name.localeCompare(b.agent_name, 'pt-BR') || kindOrder(a) - kindOrder(b) || label(a).localeCompare(label(b), 'pt-BR')
 /** O primeiro item do servidor: os arquivos, senão o primeiro banco. */
 function firstOf(jobs: Job[], agentId: number): number {
   return [...jobs].filter((j) => j.agent_id === agentId && restorable(j)).sort(byServer)[0]?.id ?? 0
@@ -464,33 +465,18 @@ function RestoreForm({ me, run, paths: initial, onDone, agents, via }: { me: Use
   }
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [logs, setLogs] = useState<RunLog[] | null>(null)
-  const [done, setDone] = useState<'' | 'ok' | 'failed'>('')
-  const since = useRef(0)
+  const [rid, setRid] = useState(0) // a restauração registrada (0.0.65)
+  const [done, setDone] = useState('')
   async function go() {
     if (original && !(await confirmar({ title: other ? `Restaurar nos mesmos caminhos em ${toName}?` : 'Sobrescrever no local original?', message: `Os ${paths.length} item(ns) marcados vão para os mesmos caminhos ${other ? `no servidor ${toName}` : 'no agente'}, SUBSTITUINDO os arquivos que estiverem lá agora.${openPerms ? ' Eles ficam com permissão 777 (qualquer usuário lê e altera).' : ''} Não há como desfazer.`, confirmLabel: 'Restaurar e sobrescrever', danger: true }))) return
     if (mode === 'dest' && !(await confirmar({ title: `Restaurar em ${dest}${other ? ` (${toName})` : ''}?`, message: `Os ${paths.length} item(ns) marcados vão para ${dest} (ex.: ${example}). Se já houver arquivos com o mesmo nome lá, eles são SUBSTITUÍDOS; o resto da pasta não é tocado.`, confirmLabel: 'Restaurar nesta pasta', danger: true }))) return
     setErr(''); setBusy(true)
     try {
-      const before = await api<{ logs: RunLog[] }>('GET', `/api/runs/${run.id}`)
-      since.current = Math.max(10000, ...before.logs.map((l) => l.seq))
-      await api('POST', `/api/runs/${run.id}/restore${viaQ(run, to)}`, { paths, original, target: mode === 'restores' ? target : '', dest: mode === 'dest' ? dest : '', open_perms: openPerms })
-      setLogs([])
+      const r = await api<{ restore_id: number }>('POST', `/api/runs/${run.id}/restore${viaQ(run, to)}`, { paths, original, target: mode === 'restores' ? target : '', dest: mode === 'dest' ? dest : '', open_perms: openPerms })
+      setRid(r.restore_id)
     } catch (x) { setErr((x as ApiError).message); setBusy(false) }
   }
-  useEffect(() => {
-    if (logs === null || done) return
-    const t = setInterval(async () => {
-      try {
-        const d = await api<{ logs: RunLog[] }>('GET', `/api/runs/${run.id}`)
-        const fresh = d.logs.filter((l) => l.seq > since.current)
-        setLogs(fresh)
-        if (fresh.some((l) => l.text.startsWith('restauração concluída'))) { setDone('ok'); setBusy(false); onDone() }
-        if (fresh.some((l) => l.level === 'error')) { setDone('failed'); setBusy(false) }
-      } catch { /* tenta de novo */ }
-    }, 2000)
-    return () => clearInterval(t)
-  }, [logs, done, run.id, onDone])
+  const finished = useCallback((st: string) => { setDone(st); setBusy(false); if (st === 'ok') onDone() }, [onDone])
   return (
     <div className="space-y-4 text-sm">
       <p>{paths.length} item(ns) do backup <b>{run.backup_kind === 'incremental' ? 'incremental' : 'full'}</b> de <b>{run.started_at ? new Date(run.started_at).toLocaleString('pt-BR') : '—'}</b> <span className="text-muted">({run.output_name})</span>. Pastas marcadas incluem tudo o que há dentro delas.</p>
@@ -530,14 +516,8 @@ function RestoreForm({ me, run, paths: initial, onDone, agents, via }: { me: Use
         </label>
       </fieldset>
       <ErrorBox message={err} />
-      {logs !== null && (
-        <div className="max-h-52 overflow-y-auto rounded-lg bg-bg p-3 font-mono text-xs">
-          {logs.length === 0 && <span className="inline-flex items-center gap-2 text-muted"><Spinner /> Aguardando o agente…</span>}
-          {logs.map((l) => <div key={l.seq} className={l.level === 'error' ? 'text-danger' : l.level === 'warn' ? 'text-accent' : ''}>{l.text}</div>)}
-        </div>
-      )}
-      {done === 'ok' && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">Restauração concluída.</div>}
-      {done === '' && <Button variant={original ? 'danger' : 'primary'} onClick={go} disabled={busy || (mode === 'restores' && !target.trim()) || (mode === 'dest' && !dest)}>{busy ? 'Restaurando…' : original ? 'Restaurar e sobrescrever' : mode === 'dest' ? 'Restaurar nesta pasta' : 'Restaurar na pasta'}</Button>}
+      {rid > 0 && <RestoreWatch id={rid} onDone={finished} />}
+      {rid === 0 && <Button variant={original ? 'danger' : 'primary'} onClick={go} disabled={busy || (mode === 'restores' && !target.trim()) || (mode === 'dest' && !dest)}>{busy ? 'Restaurando…' : original ? 'Restaurar e sobrescrever' : mode === 'dest' ? 'Restaurar nesta pasta' : 'Restaurar na pasta'}</Button>}
       {picking && <FolderPicker title={`Restaurar em qual pasta de ${toName}?`} intro="Navegue até a pasta que vai receber os itens (ou crie uma nova). Eles entram nela a partir da pasta onde estavam."
         rootLabel="Raiz" newHint="Pasta nova: será criada na restauração." initial={dest.replace(/^\//, '')} load={loadDisk} onClose={() => { setPicking(false); if (!dest) setMode('restores') }}
         onPick={(p) => { setDest('/' + p.replace(/^\/+/, '')); setPicking(false) }} />}
@@ -596,9 +576,8 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
   const [targets, setTargets] = useState<Record<string, string>>({})
   const [overwrite, setOverwrite] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [logs, setLogs] = useState<RunLog[] | null>(null)
-  const [done, setDone] = useState<'' | 'ok' | 'failed'>('')
-  const since = useRef(0)
+  const [rid, setRid] = useState(0) // a restauração registrada (0.0.65)
+  const [done, setDone] = useState('')
   const stamp = (run.started_at ?? '').slice(0, 10).replace(/-/g, '')
   const [to, setTo] = useState(via || run.agent_id)
   const other = to !== run.agent_id
@@ -668,25 +647,11 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
     const dest = mode === 'job' ? undefined : mode === 'existing' ? { mode, db: dbIn() } : mode === 'new_container' ? { mode, name: nc.name.trim(), port: Number(nc.port) || 0, image: nc.image.trim(), password: nc.password }
       : { mode, dir: dd.where === 'dir' ? dd.dir : '', folder: dd.where === 'restores' ? dd.folder.trim() : '' }
     try {
-      const before = await api<{ logs: RunLog[] }>('GET', `/api/runs/${run.id}`)
-      since.current = Math.max(10000, ...before.logs.map((l) => l.seq))
-      await api('POST', `/api/runs/${run.id}/restore-db${viaQ(run, to)}`, { databases: list, overwrite: overwrite && (mode === 'job' || mode === 'existing'), dest })
-      setLogs([])
+      const r = await api<{ restore_id: number }>('POST', `/api/runs/${run.id}/restore-db${viaQ(run, to)}`, { databases: list, overwrite: overwrite && (mode === 'job' || mode === 'existing'), dest })
+      setRid(r.restore_id)
     } catch (x) { setErr((x as ApiError).message); setBusy(false) }
   }
-  useEffect(() => {
-    if (logs === null || done) return
-    const t = setInterval(async () => {
-      try {
-        const d = await api<{ logs: RunLog[] }>('GET', `/api/runs/${run.id}`)
-        const fresh = d.logs.filter((l) => l.seq > since.current)
-        setLogs(fresh)
-        if (fresh.some((l) => l.text.startsWith('restauração de bancos concluída'))) { setDone('ok'); setBusy(false) }
-        else if (fresh.some((l) => l.level === 'error')) { setDone('failed'); setBusy(false) }
-      } catch { /* tenta de novo */ }
-    }, 2000)
-    return () => clearInterval(t)
-  }, [logs, done, run.id])
+  const finished = useCallback((st: string) => { setDone(st); setBusy(false) }, [])
   const locked = busy || done !== ''
   const option = (m: DbMode, title: string, text: React.ReactNode, enabled = true, tone = 'border-primary') => (
     <label className={`flex items-start gap-2.5 rounded-lg border p-3 ${mode === m ? tone : 'border-border'} ${enabled ? '' : 'opacity-60'}`}>
@@ -810,16 +775,10 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
             ))}
           </tbody>
         </table>
-        {logs !== null && (
-          <div className="max-h-56 overflow-y-auto rounded-lg bg-bg p-3 font-mono text-xs">
-            {logs.length === 0 && <span className="inline-flex items-center gap-2 text-muted"><Spinner /> Aguardando o agente…</span>}
-            {logs.map((l) => <div key={l.seq} className={l.level === 'error' ? 'text-danger' : l.level === 'warn' ? 'text-accent' : ''}>{l.text}</div>)}
-          </div>
-        )}
-        {done === 'ok' && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">
-          {mode === 'new_container' ? <>Restauração concluída. Servidor novo: contêiner <b>{nc.name}</b> em {toName}{nc.port ? <>, porta <b>{nc.port}</b></> : ' (sem porta publicada)'}, usuário <b>{DEFAULT_USER[engine]}</b>, com a senha que você anotou.</> : 'Restauração concluída.'}</div>}
+        {rid > 0 && <RestoreWatch id={rid} onDone={finished}
+          okText={mode === 'new_container' ? <>Restauração concluída. Servidor novo: contêiner <b>{nc.name}</b> em {toName}{nc.port ? <>, porta <b>{nc.port}</b></> : ' (sem porta publicada)'}, usuário <b>{DEFAULT_USER[engine]}</b>, com a senha que você anotou.</> : undefined} />}
         <div className="flex flex-wrap gap-2">
-          {done === '' && <Button variant={overwrite ? 'danger' : 'primary'} disabled={busy || !ready} onClick={go}>{busy ? 'Restaurando…' : mode === 'dump_dir' ? `Gravar ${picked.length} dump(s)` : overwrite ? `Apagar e restaurar ${picked.length} banco(s)` : `Restaurar ${picked.length} banco(s)`}</Button>}
+          {rid === 0 && <Button variant={overwrite ? 'danger' : 'primary'} disabled={busy || !ready} onClick={go}>{busy ? 'Restaurando…' : mode === 'dump_dir' ? `Gravar ${picked.length} dump(s)` : overwrite ? `Apagar e restaurar ${picked.length} banco(s)` : `Restaurar ${picked.length} banco(s)`}</Button>}
           <Button variant="ghost" disabled={dlBusy || picked.length === 0} onClick={download} title="Baixa pelo navegador o dump dos bancos marcados, como está no backup">{dlBusy ? 'Preparando…' : picked.length > 1 ? '⬇ Baixar os dumps (.zip)' : '⬇ Baixar o dump'}</Button>
         </div>
         {picking && <FolderPicker title={`Gravar os dumps em qual pasta de ${toName}?`} intro="Navegue até a pasta que vai receber os arquivos do dump (ou crie uma nova)."

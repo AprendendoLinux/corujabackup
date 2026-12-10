@@ -21,6 +21,10 @@ func (s *Server) WatchMissed(ctx context.Context) {
 	defer t.Stop()
 	for {
 		s.CheckMissed(ctx, time.Now())
+		// restaurações sem notícia do agente há 10 minutos (0.0.65): ele envia o andamento a cada 2 s enquanto restaura
+		if n, err := s.Store.FailStaleRestores(ctx, time.Now().Add(-10*time.Minute)); err == nil && n > 0 {
+			slog.Warn("restaurações dadas como perdidas", "quantidade", n)
+		}
 		select {
 		case <-t.C:
 		case <-ctx.Done():

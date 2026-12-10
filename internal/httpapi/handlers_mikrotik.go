@@ -2,12 +2,15 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/mikrotik"
+	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
+	"google.golang.org/protobuf/proto"
 )
 
 // mtIn é o roteador informado no job. Senhas e chave vazias = manter as já salvas.
@@ -116,4 +119,132 @@ func (s *Server) applyMikrotik(j *store.Job, in *mtIn, agentVersion, agentName s
 	}
 	j.Paths, j.Excludes, j.BackupMode = []string{}, []string{}, "full"
 	return ""
+}
+
+// ---------------------------------------------------------------- restauração no equipamento (0.0.65)
+
+func mikrotikRun(w http.ResponseWriter, job *store.Job) bool {
+	if job.Kind != "mikrotik" {
+		writeErr(w, 409, "esta execução não é de um job de MikroTik")
+		return false
+	}
+	return true
+}
+
+// runMembers lista os arquivos de dentro de um backup (config.rsc, o .backup...), para baixar ou restaurar.
+func (s *Server) runMembers(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	run, job, ok := s.runForAction(w, r)
+	if !ok || !mikrotikRun(w, job) {
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
+		return
+	}
+	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, otherServerAgent) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não abre o backup do MikroTik pela interface: atualize-o para a versão 0.0.65 ou mais nova")
+		return
+	}
+	req := map[string]any{"job_id": job.ID, "archive": run.OutputName, "subdir": t.subdir, "sha256": run.SHA256}
+	if t.source != nil {
+		b, _ := proto.Marshal(t.source)
+		req["source"] = b
+	}
+	payload, _ := json.Marshal(req)
+	s.agentCall(w, r, t.agent, "archive_members", payload, 3*time.Minute)
+}
+
+// restoreMikrotik aplica um arquivo do backup num roteador: o do job ou outro. Só administradores, com confirmação.
+func (s *Server) restoreMikrotik(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	run, job, ok := s.runForAction(w, r)
+	if !ok || !mikrotikRun(w, job) {
+		return
+	}
+	if cu.User.Role != "admin" {
+		writeErr(w, 403, "só administradores restauram a configuração de um roteador")
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
+		return
+	}
+	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, otherServerAgent) {
+		writeErr(w, 422, "o agente "+a.Name+" (versão "+a.AgentVersion+") não restaura no roteador: atualize-o para a versão 0.0.65 ou mais nova")
+		return
+	}
+	var in struct {
+		File           string `json:"file"`
+		Mode           string `json:"mode"`
+		BackupPassword string `json:"backup_password"`
+		Router         *struct {
+			Other      bool   `json:"other"` // outro roteador (senão, o do job)
+			Host       string `json:"host"`
+			Port       int    `json:"port"`
+			User       string `json:"user"`     // vazio = o usuário do job
+			Password   string `json:"password"` // com User: a senha desse usuário
+			PrivateKey string `json:"private_key"`
+			HostKey    string `json:"host_key"` // outro roteador: a impressão digital conferida no teste
+		} `json:"router"`
+		Confirm string `json:"confirm"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.File = strings.TrimSpace(in.File)
+	if in.File == "" || len(in.File) > 255 || strings.ContainsAny(in.File, "/\\\x00") {
+		writeErr(w, 400, "escolha o arquivo do backup")
+		return
+	}
+	modes := map[string]string{mikrotik.ModeBackupLoad: "carregar o .backup", mikrotik.ModeResetApply: "zerar e aplicar o .rsc", mikrotik.ModeImport: "importar o .rsc"}
+	if modes[in.Mode] == "" {
+		writeErr(w, 400, "modo de restauração desconhecido")
+		return
+	}
+	if strings.TrimSpace(in.Confirm) != "RESTAURAR" {
+		writeErr(w, 400, "para confirmar, digite RESTAURAR")
+		return
+	}
+	jc, err := job.OpenMikrotik(s.Box)
+	if err != nil || jc == nil {
+		writeErr(w, 500, "não foi possível ler a configuração do roteador do job")
+		return
+	}
+	act := &pb.AgentAction{Kind: "restore_mikrotik", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256, SourceJob: t.source,
+		Mikrotik: &pb.MikrotikRestore{File: in.File, Mode: in.Mode, BackupPassword: in.BackupPassword}}
+	other := in.Router != nil && in.Router.Other
+	where := "roteador do job (" + jc.Host + ")"
+	if other {
+		rt := in.Router
+		c, msg := buildMikrotik(&mtIn{Host: rt.Host, Port: rt.Port, User: rt.User, Password: rt.Password, PrivateKey: rt.PrivateKey, HostKey: rt.HostKey, Export: true}, nil)
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		if c.HostKey == "" {
+			writeErr(w, 400, "teste a conexão com o outro roteador e confirme a impressão digital dele")
+			return
+		}
+		act.Mikrotik.Router = &pb.MikrotikSpec{Host: c.Host, Port: int32(c.Port), User: c.User, Password: c.Password, PrivateKey: c.PrivateKey, HostKey: c.HostKey}
+		where = "outro roteador: " + c.Host
+		if c.Port != 0 && c.Port != 22 {
+			where += fmt.Sprintf(":%d", c.Port)
+		}
+	} else if in.Router != nil && strings.TrimSpace(in.Router.User) != "" { // o roteador do job, com outro usuário (ex.: o admin, para zerar)
+		u := strings.TrimSpace(in.Router.User)
+		if in.Router.Password == "" && in.Router.PrivateKey == "" {
+			writeErr(w, 400, "informe a senha do usuário "+u)
+			return
+		}
+		act.Mikrotik.Router = &pb.MikrotikSpec{User: u, Password: in.Router.Password, PrivateKey: strings.TrimSpace(in.Router.PrivateKey)}
+		where += ", com o usuário " + u
+	}
+	x, ok := s.sendRestore(w, r, cu, store.RestoreMikrotik, run, job, t, in.File+" ("+modes[in.Mode]+")", where, act)
+	if !ok {
+		return
+	}
+	if !other { // o roteador do job: se a chave SSH mudar, o job passa a confiar na nova (com registro)
+		s.Agents.WatchMikrotikKey(x.UID, job.ID)
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_mikrotik", fmt.Sprintf("%s / %s: %s (%s) -> %s%s", run.JobName, run.OutputName, in.File, modes[in.Mode], where, t.where()), s.clientIP(r))
+	writeJSON(w, 202, map[string]any{"ok": true, "restore_id": x.ID})
 }

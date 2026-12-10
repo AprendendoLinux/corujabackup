@@ -256,10 +256,7 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	}
 	act := &pb.AgentAction{Kind: "restore_files", RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256,
 		Chain: chain, ChainSha256: shas, Paths: in.Paths, Original: in.Original, Target: in.Target, DestDir: in.Dest, OpenPerms: in.Open, SourceJob: t.source}
-	if s.actionErr(w, s.Agents.Action(t.agent, act)) {
-		return
-	}
-	where := "pasta " + in.Target
+	where := "pasta restores/" + in.Target
 	switch {
 	case in.Original:
 		where = "LOCAL ORIGINAL"
@@ -273,8 +270,12 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 	if len(in.Paths) > 5 {
 		sample += fmt.Sprintf(" e mais %d", len(in.Paths)-5)
 	}
+	x, ok := s.sendRestore(w, r, cu, store.RestoreFiles, run, job, t, fmt.Sprintf("%d item(ns): %s", len(in.Paths), sample), where, act)
+	if !ok {
+		return
+	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_files", fmt.Sprintf("%s / %s -> %s%s: %s", run.JobName, run.OutputName, where, t.where(), sample), s.clientIP(r))
-	writeJSON(w, 202, map[string]any{"target": in.Target, "original": in.Original, "dest": in.Dest})
+	writeJSON(w, 202, map[string]any{"target": in.Target, "original": in.Original, "dest": in.Dest, "restore_id": x.ID})
 }
 
 // ---------------------------------------------------------------- download para o navegador
@@ -327,8 +328,9 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 	if !ok {
 		return
 	}
-	dumps := job.Kind == "database" // dumps dos bancos (0.0.65)
-	if !dumps && !filesRun(w, job) {
+	dumps := job.Kind == "database"   // dumps dos bancos (0.0.65)
+	members := job.Kind == "mikrotik" // arquivos de dentro do backup do roteador (0.0.65)
+	if !dumps && !members && !filesRun(w, job) {
 		return
 	}
 	t, ok := s.pickTarget(w, r, cu, job, run)
@@ -336,7 +338,7 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	need, why := downloadAgent, "0.0.24"
-	if dumps {
+	if dumps || members {
 		need, why = otherServerAgent, "0.0.65"
 	}
 	if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, need) {
@@ -359,13 +361,17 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 			writeErr(w, 400, "nome de banco inválido: "+p)
 			return
 		}
-		if !dumps && (!strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsRune(p, 0)) {
+		if members && (p == "" || len(p) > 255 || strings.ContainsAny(p, "/\\\x00")) {
+			writeErr(w, 400, "nome de arquivo inválido: "+p)
+			return
+		}
+		if !dumps && !members && (!strings.HasPrefix(p, "/") || len(p) > 4096 || strings.ContainsRune(p, 0)) {
 			writeErr(w, 400, "caminho inválido: "+p)
 			return
 		}
 	}
 	var chain, shas []string
-	if !dumps {
+	if !dumps && !members {
 		var msg string
 		if chain, shas, msg = s.chainFor(r, job, run); msg != "" {
 			writeErr(w, 409, msg)
@@ -373,10 +379,24 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 		}
 	}
 	act := &pb.AgentAction{RunUid: run.UID, JobId: job.ID, FileName: run.OutputName, Subdir: t.subdir, Sha256: run.SHA256,
-		Chain: chain, ChainSha256: shas, Paths: in.Paths, Zip: in.Zip, DbDumps: dumps, SourceJob: t.source}
+		Chain: chain, ChainSha256: shas, Paths: in.Paths, Zip: in.Zip, DbDumps: dumps, Members: members, SourceJob: t.source}
+	sample := strings.Join(in.Paths[:min(len(in.Paths), 5)], ", ")
+	if len(in.Paths) > 5 {
+		sample += fmt.Sprintf(" e mais %d", len(in.Paths)-5)
+	}
+	what := fmt.Sprintf("%d item(ns): %s", len(in.Paths), sample)
+	if dumps {
+		what = "dumps: " + sample
+	}
+	x, err := s.newRestore(r.Context(), cu, store.RestoreDownload, run, job, t.agent, t.name, what, "navegador", act)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
 	// o pedido do navegador pode acabar antes do download: o fluxo vive no contexto do Server, até ser buscado ou expirar
 	rc, name, err := s.Agents.FetchDownload(context.WithoutCancel(r.Context()), t.agent, act, 90*time.Second)
 	if err != nil {
+		_ = s.Store.DeleteRestore(r.Context(), x.ID)
 		if errors.Is(err, agentsrv.ErrOffline) {
 			writeErr(w, 409, "o agente está offline")
 			return
@@ -389,16 +409,14 @@ func (s *Server) prepareDownload(w http.ResponseWriter, r *http.Request, cu *ctx
 	dlMu.Lock()
 	dlTokens[tok] = &readyDownload{rc: rc, name: name, userID: cu.User.ID, exp: time.Now().Add(2 * time.Minute)}
 	dlMu.Unlock()
-	sample := strings.Join(in.Paths[:min(len(in.Paths), 5)], ", ")
-	if len(in.Paths) > 5 {
-		sample += fmt.Sprintf(" e mais %d", len(in.Paths)-5)
-	}
 	kind := "run.download_files"
 	if dumps {
 		kind = "run.download_dumps"
+	} else if members {
+		kind = "run.download_mikrotik"
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, kind, fmt.Sprintf("%s / %s%s: %s", run.JobName, run.OutputName, t.where(), sample), s.clientIP(r))
-	writeJSON(w, 200, map[string]string{"url": "/api/downloads/" + tok, "name": name})
+	writeJSON(w, 200, map[string]any{"url": "/api/downloads/" + tok, "name": name, "restore_id": x.ID})
 }
 
 // serveDownload entrega o download preparado (uma vez, só a quem pediu).
@@ -628,13 +646,22 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 			desc = append(desc, d.Source)
 		}
 	}
-	if s.actionErr(w, s.Agents.Action(t.agent, act)) {
-		return
-	}
 	how := "banco novo"
 	if in.Overwrite {
 		how = "SOBRESCREVENDO"
 	}
+	what := strings.Join(desc, ", ")
+	if mode == "dump_dir" {
+		what = "dumps: " + what
+	}
+	rdest := dest
+	if in.Overwrite {
+		rdest += " (sobrescrevendo)"
+	}
+	x, ok := s.sendRestore(w, r, cu, store.RestoreDatabase, run, job, t, what, rdest, act)
+	if !ok {
+		return
+	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_db", fmt.Sprintf("%s / %s (%s, %s)%s: %s", run.JobName, run.OutputName, how, dest, t.where(), strings.Join(desc, ", ")), s.clientIP(r))
-	writeJSON(w, 202, map[string]any{"ok": true, "folder": act.Target, "dir": act.DestDir})
+	writeJSON(w, 202, map[string]any{"ok": true, "folder": act.Target, "dir": act.DestDir, "restore_id": x.ID})
 }

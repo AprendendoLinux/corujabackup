@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Job, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Job, Restore, RESTORE_KIND, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { Combo, ComboOption } from '../Combo'
+import { RestoreWatch, cancelRestore, restoreActive, useRestore } from '../RestoreWatch'
 import { FailureDetails, RunProgress } from '../Progress'
 import { Badge, Button, Card, CopyBox, ErrorBox, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
@@ -16,83 +18,224 @@ export function StatusBadge({ s, canceling }: { s: string; canceling?: boolean }
   return <Badge tone={v.tone}>{v.label}</Badge>
 }
 
-export default function Runs({ me, jobFilter }: { me: User; jobFilter: number }) {
+export default function Runs({ me, jobFilter, restoreParam = 0 }: { me: User; jobFilter: number; restoreParam?: number }) {
+  const [tab, setTab] = useState<'backups' | 'restores'>(restoreParam ? 'restores' : 'backups')
   const [runs, setRuns] = useState<Run[]>([])
+  const [restores, setRestores] = useState<Restore[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
   const [status, setStatus] = useState('')
+  const [agent, setAgent] = useState(0)
   const [job, setJob] = useState(jobFilter)
+  const [runFilter, setRunFilter] = useState(0) // "Restaurado N vezes · ver": as restaurações de um backup
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<number | null>(null)
+  const [openRestore, setOpenRestore] = useState<number | null>(restoreParam || null)
   const [period, setPeriod] = useState<Period | null>(null) // null = todo o período (as mais recentes)
   const limit = period ? 500 : 200
+  useEffect(() => { if (restoreParam) { setTab('restores'); setOpenRestore(restoreParam) } }, [restoreParam])
 
-  const load = useCallback(() => {
+  // job com etapas: o filtro inclui as etapas dele (nas restaurações, cada etapa tem o próprio registro)
+  const jobIds = useMemo(() => (job ? [job, ...jobs.filter((j) => j.parent_id === job).map((j) => j.id)] : []), [job, jobs])
+  const periodQ = useCallback((q: URLSearchParams) => {
+    if (!period) return
+    const cur = period.preset === 'custom' ? period : presetPeriod(period.preset)
+    q.set('from', cur.from); q.set('to', cur.to); q.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone)
+  }, [period])
+  const loadRuns = useCallback(() => {
     const q = new URLSearchParams({ limit: String(limit) })
     if (status) q.set('status', status)
     if (job) q.set('job_id', String(job))
-    if (period) {
-      const cur = period.preset === 'custom' ? period : presetPeriod(period.preset)
-      q.set('from', cur.from); q.set('to', cur.to); q.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone)
-    }
-    api<{ runs: Run[] }>('GET', `/api/runs?${q}`).then((r) => { setRuns(r.runs); setErr('') }).catch((x) => setErr((x as ApiError).message))
-  }, [status, job, period, limit])
-  const anyRunning = runs.some((r) => r.status === 'running' || r.status === 'queued')
+    if (agent) q.set('agent_id', String(agent))
+    periodQ(q)
+    return api<{ runs: Run[] }>('GET', `/api/runs?${q}`).then((r) => { setRuns(r.runs); setErr('') }).catch((x) => setErr((x as ApiError).message))
+  }, [status, job, agent, periodQ, limit])
+  const loadRestores = useCallback(() => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (status && tab === 'restores') q.set('status', status)
+    if (jobIds.length) q.set('job', jobIds.join(','))
+    if (agent) q.set('agent', String(agent))
+    if (runFilter) q.set('run', String(runFilter))
+    periodQ(q)
+    return api<{ restores: Restore[] }>('GET', `/api/restores?${q}`).then((r) => { setRestores(r.restores); setErr('') }).catch((x) => setErr((x as ApiError).message))
+  }, [status, tab, jobIds, agent, runFilter, periodQ, limit])
+  const load = useCallback(() => { loadRuns(); loadRestores() }, [loadRuns, loadRestores])
+  const anyRunning = runs.some((r) => r.status === 'running' || r.status === 'queued') || restores.some((r) => restoreActive(r.status))
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setInterval(load, anyRunning ? 2000 : 5000); return () => clearInterval(t) }, [load, anyRunning])
   useEffect(() => { api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => setJobs(r.jobs)).catch(() => {}) }, [])
   useEffect(() => setJob(jobFilter), [jobFilter])
+  function pickTab(t: 'backups' | 'restores') { setTab(t); setStatus('') }
 
-  const sel = 'rounded-lg border border-border bg-surface px-2.5 py-2 text-sm'
+  // seletores com busca, como no Restaurar (0.0.65): o servidor e o job ("tokio · mysql-prod-9.0"), agrupados por tipo
+  const serverOptions = useMemo<ComboOption[]>(() => {
+    const m = new Map<number, { name: string; online: boolean; n: number }>()
+    for (const j of jobs) {
+      const v = m.get(j.agent_id) ?? { name: j.agent_name, online: j.agent_online, n: 0 }
+      if (j.kind !== 'group') v.n++
+      m.set(j.agent_id, v)
+    }
+    const list = [...m.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'pt-BR'))
+      .map(([id, v]) => ({ id, label: v.name, dot: v.online ? 'ok' as const : 'off' as const, hint: `${v.n} ${v.n === 1 ? 'job' : 'jobs'}` }))
+    return [{ id: 0, label: 'Todos os servidores', hint: `${list.length} servidor(es)` }, ...list]
+  }, [jobs])
+  const jobOptions = useMemo<ComboOption[]>(() => {
+    const parents = new Map(jobs.filter((j) => j.kind === 'group').map((j) => [j.id, j]))
+    const mine = jobs.filter((j) => !agent || j.agent_id === agent)
+    const name = (j: Job) => `${j.agent_name} · ${j.step_label || j.name}`
+    const order = (a: Job, b: Job) => name(a).localeCompare(name(b), 'pt-BR')
+    const of = (kind: string) => mine.filter((j) => j.kind === kind).sort(order)
+    const opt = (j: Job, group: string): ComboOption => {
+      const p = j.parent_id ? parents.get(j.parent_id) : undefined
+      return { id: j.id, label: name(j), group, hint: p ? `etapa de ${p.name}` : j.kind === 'group' ? 'todas as etapas' : undefined, search: j.name }
+    }
+    const groups: [string, Job[]][] = [['Jobs com etapas (todas as etapas)', of('group')], ['Arquivos', of('files')], ['Bancos de dados', of('database')], ['MikroTik', of('mikrotik')]]
+    return [{ id: 0, label: 'Todos os jobs' }, ...groups.flatMap(([g, list]) => list.map((j) => opt(j, `${g} (${list.length})`)))]
+  }, [jobs, agent])
+  useEffect(() => { if (agent && job && !jobs.some((j) => j.id === job && j.agent_id === agent)) setJob(0) }, [agent, job, jobs])
+
+  const runFilterRun = runFilter ? restores.find((x) => x.run_id === runFilter) : undefined
+  const filtered = period || status || job !== 0 || agent !== 0 || runFilter !== 0
+  const statuses = tab === 'backups' ? Object.entries(STATUS) : (['running', 'ok', 'failed', 'canceled'] as const).map((k) => [k, STATUS[k]] as const)
+  const tabCls = (t: string) => `-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-text'}`
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold">Histórico</h1>
-        <p className="text-sm text-muted">Cada execução de backup, com o log completo.</p>
+        <p className="text-sm text-muted">Cada backup e cada restauração, com o log completo.</p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <Combo label="Servidor" options={serverOptions} value={agent} onChange={setAgent} placeholder="Buscar servidor…" empty="Nenhum servidor com esse nome." />
+        <Combo label="Job" options={jobOptions} value={job} onChange={setJob} placeholder="Buscar job…" empty="Nenhum job com esse nome." />
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <select aria-label="Filtrar por job" className={sel} value={job} onChange={(e) => setJob(Number(e.target.value))}>
-          <option value={0}>Todos os jobs</option>
-          {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-        </select>
-        <select aria-label="Filtrar por estado" className={sel} value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label="Filtrar por estado" className="rounded-lg border border-border bg-surface px-2.5 py-2 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Todos os estados</option>
-          {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+          {statuses.map(([k, v]) => <option key={k} value={k}>{k === 'running' && tab === 'restores' ? 'Em andamento' : v.label}</option>)}
         </select>
         <PeriodPicker value={period} onChange={setPeriod} allowAll align="left" />
-        {(period || status || job !== 0) && <button type="button" className="text-sm text-primary hover:underline" onClick={() => { setPeriod(null); setStatus(''); setJob(0) }}>Limpar filtros</button>}
+        {filtered && <button type="button" className="text-sm text-primary hover:underline" onClick={() => { setPeriod(null); setStatus(''); setJob(0); setAgent(0); setRunFilter(0) }}>Limpar filtros</button>}
       </div>
-      {runs.length >= limit && <p className="-mt-3 text-xs text-muted">Mostrando as {limit} execuções mais recentes{period ? ' do período' : ''}. Escolha um período menor para ver as mais antigas.</p>}
+      <div role="tablist" aria-label="O que mostrar" className="flex gap-1 border-b border-border">
+        <button role="tab" type="button" aria-selected={tab === 'backups'} className={tabCls('backups')} onClick={() => pickTab('backups')}>Backups</button>
+        <button role="tab" type="button" aria-selected={tab === 'restores'} className={tabCls('restores')} onClick={() => pickTab('restores')}>
+          Restaurações ({restores.length >= limit ? `${limit}+` : restores.length}){restores.some((r) => restoreActive(r.status)) && <span className="ml-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-primary align-middle" aria-label="em andamento" />}
+        </button>
+      </div>
       <ErrorBox message={err} />
-      <Card className="tabela-cards-caixa overflow-x-auto p-0">
-        <table className="tabela-cards w-full text-sm">
-          <thead className="border-b border-border text-left text-muted">
-            <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Storage</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
-          </thead>
-          <tbody>
-            {runs.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
-            {runs.map((r) => (
-              <tr key={r.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => setOpen(r.id)}>
-                <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
-                <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
-                <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
-                <td className="p-3" data-card={r.status === 'running' && !r.cancel_requested ? 'full' : undefined}><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && !r.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={r} size="sm" /></div>}</td>
-                <td data-card="full" className="p-3"><StorageCell r={r} /></td>
-                <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
-                <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
-                <td className="p-3 text-muted">{r.files || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-      {open !== null && <Modal title="Detalhe da execução" onClose={() => setOpen(null)}><Detail key={open} id={open} me={me} onChange={load} onOpen={setOpen} /></Modal>}
+      {tab === 'backups' && <>
+        {runs.length >= limit && <p className="-mt-3 text-xs text-muted">Mostrando as {limit} execuções mais recentes{period ? ' do período' : ''}. Escolha um período menor para ver as mais antigas.</p>}
+        <Card className="tabela-cards-caixa overflow-x-auto p-0">
+          <table className="tabela-cards w-full text-sm">
+            <thead className="border-b border-border text-left text-muted">
+              <tr><th className="p-3">Quando</th><th className="p-3">Job</th><th className="p-3">Tipo</th><th className="p-3">Estado</th><th className="p-3">Storage</th><th className="p-3">Duração</th><th className="p-3">Tamanho</th><th className="p-3">Itens</th></tr>
+            </thead>
+            <tbody>
+              {runs.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-muted">Nenhuma execução encontrada.</td></tr>}
+              {runs.map((r) => (
+                <tr key={r.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => setOpen(r.id)}>
+                  <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
+                  <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
+                  <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
+                  <td className="p-3" data-card={r.status === 'running' && !r.cancel_requested ? 'full' : undefined}><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && !r.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={r} size="sm" /></div>}</td>
+                  <td data-card="full" className="p-3"><StorageCell r={r} /></td>
+                  <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
+                  <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
+                  <td className="p-3 text-muted">{r.files || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </>}
+      {tab === 'restores' && <>
+        {runFilter !== 0 && <p className="-mt-2 text-sm">Restaurações do backup <b className="font-mono">{runFilterRun?.backup_name ?? `#${runFilter}`}</b> · <button type="button" className="text-primary hover:underline" onClick={() => setRunFilter(0)}>ver todas</button></p>}
+        <RestoreTable list={restores} onOpen={setOpenRestore} />
+        {restores.length >= limit && <p className="text-xs text-muted">Mostrando as {limit} restaurações mais recentes{period ? ' do período' : ''}.</p>}
+      </>}
+      {open !== null && <Modal title="Detalhe da execução" onClose={() => setOpen(null)}><Detail key={open} id={open} me={me} onChange={load} onOpen={setOpen}
+        onRestores={(runId) => { setOpen(null); setRunFilter(runId); setTab('restores'); setStatus('') }} /></Modal>}
+      {openRestore !== null && <Modal title="Detalhe da restauração" onClose={() => setOpenRestore(null)}><RestoreDetail key={openRestore} id={openRestore} me={me} onChange={loadRestores}
+        onRun={(id) => { setOpenRestore(null); setOpen(id) }} /></Modal>}
+    </div>
+  )
+}
+
+function RestoreStatus({ x }: { x: Restore }) {
+  if (restoreActive(x.status)) return <StatusBadge s="running" canceling={x.cancel_requested} />
+  return <StatusBadge s={x.status} />
+}
+
+const fmtShort = (d: string | null) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
+
+function RestoreTable({ list, onOpen }: { list: Restore[]; onOpen: (id: number) => void }) {
+  return (
+    <Card className="tabela-cards-caixa overflow-x-auto p-0">
+      <table className="tabela-cards w-full text-sm">
+        <thead className="border-b border-border text-left text-muted">
+          <tr><th className="p-3">Quando</th><th className="p-3">Backup</th><th className="p-3">O quê</th><th className="p-3">Estado</th><th className="p-3">Para onde</th></tr>
+        </thead>
+        <tbody>
+          {list.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-muted">Nenhuma restauração encontrada.</td></tr>}
+          {list.map((x) => (
+            <tr key={x.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-bg" onClick={() => onOpen(x.id)}>
+              <td className="p-3 whitespace-nowrap">{fmtDate(x.started_at ?? x.created_at)}<div className="text-xs text-muted">#{x.id}{x.username ? ` · ${x.username}` : ''}</div></td>
+              <td className="p-3 whitespace-nowrap"><b>{x.job_name}</b><div className="text-xs text-muted">{x.source_agent_name}{x.backup_at ? ` · de ${fmtShort(x.backup_at)}` : ''}</div></td>
+              <td className="p-3"><Badge tone="off">{RESTORE_KIND[x.kind] ?? x.kind}</Badge><div className="mt-1 max-w-56 truncate text-xs text-muted" title={x.what}>{x.what}</div></td>
+              <td className="p-3" data-card={x.status === 'running' && !x.cancel_requested ? 'full' : undefined}><RestoreStatus x={x} />
+                {x.status === 'running' && !x.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={{ status: 'running', phase: x.phase, progress_pct: x.progress_pct, progress: x.progress }} size="sm" /></div>}
+                {x.status === 'failed' && x.error && <div className="mt-1 max-w-56 truncate text-xs text-danger" title={x.error}>{x.error}</div>}
+                {!restoreActive(x.status) && <div className="mt-1 text-xs text-muted">{fmtDuration(x.started_at, x.finished_at)}{x.bytes > 0 ? ` · ${fmtBytes(x.bytes)}` : ''}</div>}</td>
+              <td className="p-3"><div className="max-w-56 truncate" title={x.destination}>{x.destination || '—'}</div>{x.agent_id !== 0 && x.agent_id !== x.source_agent_id && <div className="text-xs text-muted">em {x.agent_name}</div>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  )
+}
+
+function RestoreDetail({ id, me, onChange, onRun }: { id: number; me: User; onChange: () => void; onRun: (runId: number) => void }) {
+  const { x, logs } = useRestore(id)
+  const [err, setErr] = useState('')
+  const box = useRef<HTMLPreElement>(null)
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight }, [logs.length])
+  useEffect(() => { if (x && !restoreActive(x.status)) onChange() }, [x?.status]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!x) return <p className="text-muted">Carregando…</p>
+  const active = restoreActive(x.status)
+  const canCancel = active && !x.cancel_requested && me.role !== 'viewer' && !(x.kind === 'mikrotik' && x.phase === 'rebooting')
+  const color = (l: string) => (l === 'error' ? 'text-danger' : l === 'warn' ? 'text-accent' : 'text-text')
+  return (
+    <div className="space-y-4 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        <b className="text-base">{x.job_name}</b><RestoreStatus x={x} /><Badge tone="off">{RESTORE_KIND[x.kind] ?? x.kind}</Badge>
+        {canCancel && <Button variant="danger" className="ml-auto" onClick={() => cancelRestore(x, setErr)}>Cancelar</Button>}
+      </div>
+      <ErrorBox message={err} />
+      {active && !x.cancel_requested && <div className="rounded-lg border border-border p-3"><RunProgress run={{ status: 'running', phase: x.phase, progress_pct: x.progress_pct, progress: x.progress }} /></div>}
+      {active && x.cancel_requested && <div role="status" className="flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 text-danger"><Spinner className="mt-0.5 h-4 w-4 shrink-0" /><span><b>Cancelando, aguarde…</b> O que já foi restaurado fica onde está.</span></div>}
+      {x.status === 'failed' && <FailureDetails status="failed" error={x.error || 'a restauração falhou'} />}
+      {x.status === 'canceled' && <div className="rounded-lg border border-border bg-bg px-3 py-2 text-muted">Cancelada{x.error && x.error !== 'cancelado pelo usuário' ? `: ${x.error}` : ''}. O que já tinha sido restaurado ficou onde está{x.kind === 'files' || x.kind === 'extract' ? ' (a pasta de restauração pode estar incompleta)' : ''}.</div>}
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+        <Item k="Pedido por" v={x.username || '—'} /><Item k="Início" v={fmtDate(x.started_at ?? x.created_at)} /><Item k="Fim" v={fmtDate(x.finished_at)} />
+        <Item k="Duração" v={fmtDuration(x.started_at, x.finished_at)} /><Item k="Restaurado" v={x.bytes ? fmtBytes(x.bytes) : '—'} /><Item k="Itens" v={x.items ? String(x.items) : '—'} />
+        <div className="col-span-2 sm:col-span-3"><Item k="O quê" v={x.what || '—'} /></div>
+        <div className="col-span-2 sm:col-span-3"><Item k="Para onde" v={`${x.destination || '—'}${x.agent_id !== 0 && x.agent_id !== x.source_agent_id ? ` (no servidor ${x.agent_name})` : x.agent_id === 0 ? ' (pelo Coruja, direto da nuvem)' : ''}`} /></div>
+        <div className="col-span-2 sm:col-span-3"><Item k={`Backup (${x.source_agent_name}${x.backup_at ? `, ${fmtDate(x.backup_at)}` : ''})`} v={x.backup_name || '—'} mono /></div>
+      </dl>
+      {x.run_id > 0 && <button type="button" className="text-sm text-primary hover:underline" onClick={() => onRun(x.run_id)}>Ver o backup de origem →</button>}
+      <div>
+        <div className="mb-1 font-medium">Log</div>
+        <pre ref={box} className="max-h-72 overflow-auto rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed">
+          {logs.length === 0 ? <span className="text-muted">Sem registros.</span> : logs.map((l) => <div key={l.seq} className={color(l.level)}><span className="text-muted">{new Date(l.at).toLocaleTimeString('pt-BR')} </span>{l.text}</div>)}
+        </pre>
+      </div>
     </div>
   )
 }
 
 type JobInfo = { kind?: string; has_cloud?: boolean; net_destination?: boolean; keep?: number; engine?: string }
 
-function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: () => void; onOpen: (id: number) => void }) {
+function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User; onChange: () => void; onOpen: (id: number) => void; onRestores: (runId: number) => void }) {
   const [run, setRun] = useState<Run | null>(null)
   const [steps, setSteps] = useState<Run[] | null>(null) // job com várias etapas: o resultado de cada uma
   const [groupRun, setGroupRun] = useState(0)            // etapa: a execução do job principal
@@ -104,6 +247,8 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
   const [err, setErr] = useState('')
   const [live, setLive] = useState(false)
   const [canceling, setCanceling] = useState(false)
+  const [restoreCount, setRestoreCount] = useState(0) // restaurações deste backup (0.0.65)
+  const [extractId, setExtractId] = useState(0)       // a extração pedida aqui, acompanhada com a barra
   const [pending, setPending] = useState(0) // segundos restantes de atualização após uma ação (reenviar/extrair)
   const box = useRef<HTMLPreElement>(null)
   const stick = useRef(true)
@@ -121,7 +266,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
   }, [])
 
   const load = useCallback(() => {
-    api<{ run: Run; logs: RunLog[]; job: JobInfo; steps?: Run[]; group_run_id?: number; copies?: RunCopy[]; pending_copies?: { copy_id: number; label: string }[] }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setCopies(d.copies ?? []); setPendingCopies(d.pending_copies ?? []); setJob(d.job ?? {}); merge(d.logs); setSteps(d.steps ?? null); setGroupRun(d.group_run_id ?? 0) }).catch((x) => setErr((x as ApiError).message))
+    api<{ run: Run; logs: RunLog[]; job: JobInfo; steps?: Run[]; group_run_id?: number; copies?: RunCopy[]; pending_copies?: { copy_id: number; label: string }[]; restores?: number }>('GET', `/api/runs/${id}`).then((d) => { setRun(d.run); setRestoreCount(d.restores ?? 0); setCopies(d.copies ?? []); setPendingCopies(d.pending_copies ?? []); setJob(d.job ?? {}); merge(d.logs); setSteps(d.steps ?? null); setGroupRun(d.group_run_id ?? 0) }).catch((x) => setErr((x as ApiError).message))
   }, [id, merge])
   useEffect(() => { load() }, [load])
 
@@ -150,7 +295,7 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
   const color = (l: string) => (l === 'error' ? 'text-danger' : l === 'warn' ? 'text-accent' : 'text-text')
   const canAct = me.role !== 'viewer' && !running && !!r.output_name
   const isDir = isDirBackup(r.output_name)
-  const post = (path: string, body?: unknown, ok?: string) => api('POST', path, body).then(() => { setErr(''); setPending(60); if (ok) setNote(ok) }).catch((x) => { setNote(''); setErr((x as ApiError).message) })
+  const post = (path: string, body?: unknown, ok?: string) => api<{ restore_id?: number }>('POST', path, body).then((d) => { setErr(''); if (d?.restore_id) { setExtractId(d.restore_id); setNote(''); return } setPending(60); if (ok) setNote(ok) }).catch((x) => { setNote(''); setErr((x as ApiError).message) })
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
@@ -226,7 +371,9 @@ function Detail({ id, me, onChange, onOpen }: { id: number; me: User; onChange: 
           ))}
         </div>
       )}
+      {restoreCount > 0 && <p className="text-sm">Restaurado <b>{restoreCount} {restoreCount === 1 ? 'vez' : 'vezes'}</b> · <button type="button" className="text-primary hover:underline" onClick={() => onRestores(r.id)}>ver</button></p>}
       {canAct && <RestorePanel run={r} job={job} onAction={(p, b) => post(p, b, 'Pedido enviado ao agente; acompanhe o log abaixo.')} />}
+      {extractId > 0 && <RestoreWatch id={extractId} onDone={() => load()} />}
 
       <div>
         <div className="mb-1 font-medium">Log</div>
@@ -259,10 +406,11 @@ function RestorePanel({ run, job, onAction }: { run: Run; job: JobInfo; onAction
         {<label className="flex items-center gap-1.5 text-xs" title="O que for extraído fica com leitura, gravação e execução para todos os usuários da máquina (sem precisar ser root para abrir)."><input type="checkbox" checked={openPerms} onChange={(e) => setOpenPerms(e.target.checked)} /> Liberar permissões (777)</label>}
         {job.kind === 'files' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🔎 Navegar e restaurar arquivos</a>}
         {job.kind === 'database' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🗄 Restaurar banco…</a>}
+        {job.kind === 'mikrotik' && <a className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg" href={`#/restaurar?job=${run.job_id}`}>🛜 Baixar arquivos ou restaurar no roteador…</a>}
         <button className="text-primary hover:underline" onClick={() => setGuide(!guide)}>{guide ? 'Ocultar guia' : 'Como restaurar manualmente'}</button>
       </div>
-      {isDir ? <p className="text-xs text-muted">Este backup é uma pasta com os arquivos abertos{run.cloud_path ? <> em <code>{run.cloud_path}</code></> : ''}: dá para abrir e copiar dela direto. “Copiar a pasta para o agente” traz tudo para <code>restores/&lt;pasta&gt;</code> dentro da pasta de backups do agente, conferindo cada arquivo pelo catálogo, sem sobrescrever nada. O andamento aparece no log abaixo.</p>
-      : <p className="text-xs text-muted">“Extrair no agente” descompacta o arquivo local em <code>restores/&lt;pasta&gt;</code> dentro da pasta de backups do agente, sem sobrescrever nada.{run.backup_kind === 'incremental' && ' Por ser incremental, o agente aplica em ordem o full da semana e os incrementais até este (buscando no storage de rede o que não estiver no agente) e remove o que tinha sido apagado na origem.'} O andamento aparece no log abaixo. Se a cópia local já foi removida, baixe da nuvem (ou, num storage de rede, use “Trazer do storage”).</p>}
+      {isDir ? <p className="text-xs text-muted">Este backup é uma pasta com os arquivos abertos{run.cloud_path ? <> em <code>{run.cloud_path}</code></> : ''}: dá para abrir e copiar dela direto. “Copiar a pasta para o agente” traz tudo para <code>restores/&lt;pasta&gt;</code> dentro da pasta de backups do agente, conferindo cada arquivo pelo catálogo, sem sobrescrever nada. O andamento aparece logo abaixo e fica registrado na aba Restaurações.</p>
+      : <p className="text-xs text-muted">“Extrair no agente” descompacta o arquivo local em <code>restores/&lt;pasta&gt;</code> dentro da pasta de backups do agente, sem sobrescrever nada.{run.backup_kind === 'incremental' && ' Por ser incremental, o agente aplica em ordem o full da semana e os incrementais até este (buscando no storage de rede o que não estiver no agente) e remove o que tinha sido apagado na origem.'} O andamento aparece logo abaixo e fica registrado na aba Restaurações. Se a cópia local já foi removida, baixe da nuvem (ou, num storage de rede, use “Trazer do storage”).</p>}
       {guide && <Guide run={run} job={job} />}
     </div>
   )

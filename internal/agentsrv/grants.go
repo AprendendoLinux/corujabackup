@@ -6,6 +6,7 @@ package agentsrv
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,4 +72,48 @@ func jobGranted(agentID, jobID int64) bool {
 func runOwner(agentID int64, runUID string) (int64, bool) {
 	g, ok := granted(grantKey{agent: agentID, run: runUID})
 	return g.owner, ok
+}
+
+// Restauração de MikroTik no roteador do próprio job (0.0.65): ao terminar, se a chave SSH do roteador mudou (ele foi
+// zerado, ou é um equipamento novo), o job passa a confiar na chave nova; senão, o próximo backup seria recusado.
+var mtRestores = struct {
+	sync.Mutex
+	m map[string]int64 // uid da restauração → job
+}{m: map[string]int64{}}
+
+// WatchMikrotikKey registra que a restauração uid aplica o backup no roteador do job jobID.
+func (s *Server) WatchMikrotikKey(uid string, jobID int64) {
+	mtRestores.Lock()
+	mtRestores.m[uid] = jobID
+	mtRestores.Unlock()
+}
+
+func (s *Server) mikrotikKeyChanged(ctx context.Context, uid, key string) {
+	mtRestores.Lock()
+	jobID, ok := mtRestores.m[uid]
+	delete(mtRestores.m, uid)
+	mtRestores.Unlock()
+	if !ok || s.Box == nil || !strings.HasPrefix(key, "SHA256:") {
+		return
+	}
+	j, err := s.Store.GetJob(ctx, jobID)
+	if err != nil {
+		return
+	}
+	c, err := j.OpenMikrotik(s.Box)
+	if err != nil || c == nil || c.HostKey == key {
+		return
+	}
+	old := c.HostKey
+	c.HostKey = key
+	sealed, err := store.SealMikrotik(s.Box, *c)
+	if err != nil || s.Store.SetJobSealed(ctx, jobID, sealed) != nil {
+		return
+	}
+	if x, err := s.Store.RestoreByUID(ctx, uid); err == nil {
+		_ = s.Store.AddRestoreLog(ctx, x.ID, store.RunLog{At: time.Now(), Level: "warn",
+			Text: "a chave SSH do roteador mudou (" + old + " → " + key + "): o job " + j.Name + " passa a confiar na chave nova"})
+		s.Store.Audit(ctx, x.UserID, x.Username, "job.mikrotik_key", j.Name+": chave SSH do roteador atualizada depois da restauração ("+key+")", "")
+	}
+	s.PushJobs(ctx, j.AgentID)
 }

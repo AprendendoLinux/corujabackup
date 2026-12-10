@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 
@@ -37,4 +38,11 @@ func SealMikrotik(box *secrets.Box, c mikrotik.Config) (string, error) {
 		return "", err
 	}
 	return box.Seal(string(b))
+}
+
+// SetJobSealed troca a configuração cifrada de um job (ex.: a chave SSH do roteador depois de uma restauração) e
+// avança a versão, para o agente receber a definição nova.
+func (s *Store) SetJobSealed(ctx context.Context, jobID int64, sealed string) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE jobs SET db_config=?, version=version+1 WHERE id=?", sealed, jobID)
+	return err
 }

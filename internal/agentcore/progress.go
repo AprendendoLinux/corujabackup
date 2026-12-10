@@ -32,6 +32,7 @@ const (
 	PhaseCataloging   = "cataloging"   // montando a lista de arquivos do backup
 	PhaseRestoring    = "restoring"    // gravando os arquivos restaurados
 	PhaseRestoreDB    = "restoring_db" // restaurando um banco
+	PhaseLocating     = "locating"     // procurando os dumps pedidos dentro do backup (0.0.67)
 	PhaseCreatingDB   = "creating_db"  // criando o servidor de banco novo (imagem e espera até ficar pronto)
 	PhaseSending      = "sending"      // enviando ao navegador (download)
 	PhaseRouter       = "router"       // aplicando no roteador MikroTik

@@ -66,8 +66,10 @@ func (c *Core) memberBytes(ctx context.Context, act *pb.AgentAction, al *actionL
 			return fmt.Errorf("%s é grande demais para um arquivo de roteador (%s)", name, HumanBytes(h.Size))
 		}
 		found = true
-		data, err = io.ReadAll(ctxRd(ctx, r))
-		return err
+		if data, err = io.ReadAll(ctxRd(ctx, r)); err != nil {
+			return err
+		}
+		return errEnough
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("%s não está neste backup", name)
@@ -100,8 +102,10 @@ func (c *Core) membersDownload(ctx context.Context, act *pb.AgentAction, al *act
 				return nil
 			}
 			found = true
-			_, err := io.Copy(w, ctxRd(ctx, r))
-			return err
+			if _, err := io.Copy(w, ctxRd(ctx, r)); err != nil {
+				return err
+			}
+			return errEnough
 		})
 		if err == nil && !found {
 			err = fmt.Errorf("%s não está neste backup", fname)
@@ -111,7 +115,7 @@ func (c *Core) membersDownload(ctx context.Context, act *pb.AgentAction, al *act
 	fname := strings.TrimSuffix(act.FileName, ".tar.gz") + "-arquivos.zip"
 	w.name = fname
 	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, 0)
-	return fname, zipFlat(ctx, files[0], keep, w)
+	return fname, zipFlat(ctx, files[0], keep, len(want), w)
 }
 
 // restoreMikrotik aplica um arquivo do backup num roteador.

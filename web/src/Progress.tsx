@@ -23,6 +23,7 @@ export const PHASES: Record<string, string> = {
   cataloging: 'Montando a lista de arquivos',
   restoring: 'Restaurando os arquivos',
   restoring_db: 'Restaurando o banco',
+  locating: 'Procurando os bancos no backup',
   creating_db: 'Criando o servidor de banco',
   sending: 'Enviando ao navegador',
   router: 'No roteador',

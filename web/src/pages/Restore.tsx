@@ -51,7 +51,7 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
       // veio de um job (ex.: "Restaurar" na lista de Jobs): abre o servidor dele; um job com etapas abre o primeiro item
       const from = r.jobs.find((j) => j.id === jobParam)
       const saved = readServer()
-      const first = from ?? r.jobs.find((j) => j.agent_id === saved && restorable(j)) ?? [...r.jobs].filter(restorable).sort(byServer)[0]
+      const first = from ?? r.jobs.find((j) => j.agent_id === saved && restorable(j) && j.kind !== 'mikrotik') ?? [...r.jobs].filter(restorable).sort(byServer)[0]
       if (first) { setAgentId(first.agent_id); setJobId(from && restorable(from) ? from.id : firstOf(r.jobs, first.agent_id)) }
     }).catch((x) => setErr((x as ApiError).message))
   }, [jobParam])
@@ -73,18 +73,36 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
   // mais de um job com etapas no mesmo servidor: o nome do job aparece junto, para distinguir etapas de mesmo nome
   const parents = useMemo(() => new Map(jobs.filter((j) => j.kind === 'group').map((j) => [j.id, j])), [jobs])
   const manyParents = server ? new Set([...server.files, ...server.dbs, ...server.mts].map((j) => j.parent_id ?? 0)).size > 1 : false
-  function pickServer(id: number) { setAgentId(id); setJobId(firstOf(jobs, id)); try { localStorage.setItem(SERVER_KEY, String(id)) } catch { /* tudo bem */ } }
+  // o primeiro seletor tem servidores e, à parte, os roteadores MikroTik (0.0.67): um roteador não é um "servidor", e
+  // ninguém o procuraria dentro do servidor que faz o backup dele. Roteador = id negativo (o do job)
+  function pickServer(id: number) {
+    if (id < 0) {
+      const j = jobs.find((x) => x.id === -id)
+      if (j) { setAgentId(j.agent_id); setJobId(j.id) }
+      return
+    }
+    setAgentId(id); setJobId(firstOf(jobs, id)); try { localStorage.setItem(SERVER_KEY, String(id)) } catch { /* tudo bem */ }
+  }
+  const routerMode = jobs.find((j) => j.id === jobId)?.kind === 'mikrotik'
   // seletores com busca (0.0.64): servidores com falha no último backup primeiro; os itens agrupados em Arquivos e Bancos de dados
   const serverOptions = useMemo<ComboOption[]>(() => {
-    const opts = servers.map((v) => {
-      const items = [...v.files, ...v.dbs, ...v.mts]
+    const opts = servers.filter((v) => v.files.length + v.dbs.length > 0).map((v) => {
+      const items = [...v.files, ...v.dbs]
       const failed = items.filter((j) => j.last_run?.status === 'failed').length
       const n = items.length
-      const what = `${n} ${n === 1 ? 'item' : 'itens'} (${[v.files.length && 'arquivos', v.dbs.length && `${v.dbs.length} ${v.dbs.length === 1 ? 'banco' : 'bancos'}`, v.mts.length && `${v.mts.length} MikroTik`].filter(Boolean).join(', ')})`
+      const what = `${n} ${n === 1 ? 'item' : 'itens'} (${[v.files.length && 'arquivos', v.dbs.length && `${v.dbs.length} ${v.dbs.length === 1 ? 'banco' : 'bancos'}`].filter(Boolean).join(', ')})`
       return { id: v.id, label: v.name, dot: v.online ? 'ok' as const : 'off' as const, warn: failed > 0, hint: failed ? `${what} · ${failed} com falha no último backup` : what, failed }
     })
-    if (!opts.some((o) => o.failed)) return opts
-    return [...opts.filter((o) => o.failed).map((o) => ({ ...o, group: 'Precisam de atenção' })), ...opts.filter((o) => !o.failed).map((o) => ({ ...o, group: 'Servidores' }))]
+    const anyFailed = opts.some((o) => o.failed)
+    const routers = servers.flatMap((v) => v.mts.map((j) => {
+      const lr = j.last_run
+      const last = !lr ? 'sem backups ainda' : lr.status === 'failed' ? 'último backup falhou' : `último: ${fmtWhen(lr.started_at ?? lr.created_at)}`
+      return { id: -j.id, label: label(j), dot: v.online ? 'ok' as const : 'off' as const, warn: lr?.status === 'failed', group: `Roteadores MikroTik (${servers.reduce((n, x) => n + x.mts.length, 0)})`,
+        hint: `${j.mikrotik?.host ? `${j.mikrotik.host} · ` : ''}backup feito por ${v.name} · ${last}`, search: `${j.name} ${j.mikrotik?.host ?? ''} mikrotik roteador` }
+    })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+    const srv = !anyFailed ? opts.map((o) => ({ ...o, group: routers.length ? 'Servidores' : undefined }))
+      : [...opts.filter((o) => o.failed).map((o) => ({ ...o, group: 'Precisam de atenção' })), ...opts.filter((o) => !o.failed).map((o) => ({ ...o, group: 'Servidores' }))]
+    return [...srv, ...routers]
   }, [servers])
   const itemOptions = useMemo<ComboOption[]>(() => {
     if (!server) return []
@@ -98,8 +116,9 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
       const last = !lr ? 'sem backups ainda' : lr.status === 'failed' ? `último backup falhou (${fmtWhen(lr.started_at ?? lr.created_at)})` : `último: ${fmtWhen(lr.started_at ?? lr.created_at)} · ${fmtBytes(lr.bytes_output)}`
       return { id: j.id, label: label(j), group, warn: lr?.status === 'failed', hint: `${manyParents && parent ? `${parent.name} · ` : ''}${what} · ${last}`, search: j.name, tag: off ? <Badge tone="off">desativado</Badge> : undefined }
     }
-    return [...server.files.map((j) => opt(j, 'Arquivos')), ...server.dbs.map((j) => opt(j, `Bancos de dados (${server.dbs.length})`)), ...server.mts.map((j) => opt(j, `MikroTik (${server.mts.length})`))]
-  }, [server, parents, manyParents])
+    if (routerMode) return []
+    return [...server.files.map((j) => opt(j, 'Arquivos')), ...server.dbs.map((j) => opt(j, `Bancos de dados (${server.dbs.length})`))]
+  }, [server, parents, manyParents, routerMode])
   // confere onde os backups ficam (pasta do agente, storage, nuvem) o que ainda existe: marca apagados e cadeias incompletas
   useEffect(() => {
     setPresence(null)
@@ -139,12 +158,12 @@ export default function Restore({ me, jobParam }: { me: User; jobParam: number }
     <div className="space-y-5">
       <div>
         <h1 className="text-2xl font-semibold">Restaurar</h1>
-        <p className="mt-1 text-sm text-muted">Escolha o servidor e o que restaurar (os arquivos, um dos bancos ou um roteador MikroTik) e, depois, um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, restaure os bancos ou aplique a configuração no roteador.</p>
+        <p className="mt-1 text-sm text-muted">Escolha o servidor e o que restaurar (os arquivos ou um dos bancos), ou um roteador MikroTik, e, depois, um backup na linha do tempo: navegue nos arquivos como estavam naquele momento e restaure ou baixe só o que precisar, restaure os bancos ou aplique a configuração no roteador.</p>
       </div>
       {servers.length > 0 && (
         <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <Combo label={`Servidor (${servers.length})`} options={serverOptions} value={agentId} onChange={pickServer} placeholder="Buscar servidor…" empty="Nenhum servidor com esse nome." />
-          {server && <Combo label="O que restaurar" options={itemOptions} value={jobId} onChange={setJobId} placeholder="Buscar arquivos, banco ou roteador…" empty="Nada com esse nome neste servidor." />}
+          <Combo label={serverOptions.some((o) => o.id < 0) ? 'Servidor ou roteador' : `Servidor (${servers.length})`} options={serverOptions} value={routerMode ? -jobId : agentId} onChange={pickServer} placeholder="Buscar servidor ou roteador…" empty="Nenhum servidor ou roteador com esse nome." />
+          {server && !routerMode && <Combo label="O que restaurar" options={itemOptions} value={jobId} onChange={setJobId} placeholder="Buscar arquivos ou banco…" empty="Nada com esse nome neste servidor." />}
         </div>
       )}
       {job && (!job.agent_online || pickVia || via !== 0) && (
@@ -209,7 +228,8 @@ const kindOrder = (j: Job) => (j.kind === 'database' ? 1 : j.kind === 'mikrotik'
 const byServer = (a: Job, b: Job) => a.agent_name.localeCompare(b.agent_name, 'pt-BR') || kindOrder(a) - kindOrder(b) || label(a).localeCompare(label(b), 'pt-BR')
 /** O primeiro item do servidor: os arquivos, senão o primeiro banco. */
 function firstOf(jobs: Job[], agentId: number): number {
-  return [...jobs].filter((j) => j.agent_id === agentId && restorable(j)).sort(byServer)[0]?.id ?? 0
+  const mine = [...jobs].filter((j) => j.agent_id === agentId && restorable(j)).sort(byServer)
+  return (mine.find((j) => j.kind !== 'mikrotik') ?? mine[0])?.id ?? 0
 }
 
 /** ?agent= nas chamadas quando quem lê/restaura não é o servidor do job (0.0.65). */

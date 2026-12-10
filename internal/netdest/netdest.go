@@ -728,7 +728,35 @@ type TestResult struct {
 	Free    int64  `json:"free,omitempty"`
 }
 
-// spacer é um storage que sabe informar o espaço livre (NFS e pasta local).
+// ErrNoSpace: o protocolo (ou o servidor) não informa o espaço do storage (FTP, S3, SFTP sem statvfs).
+var ErrNoSpace = errors.New("este storage não informa o espaço total e o livre")
+
+// Space conecta e só consulta o espaço total e o livre da pasta base, sem gravar nada (0.0.63): é o que alimenta a barra
+// de ocupação na tela de Storages.
+func Space(ctx context.Context, c Config, env Env) (total, free int64, err error) {
+	conn, _, err := Dial(ctx, c, env)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer conn.Close()
+	sp, ok := conn.(spacer)
+	if !ok {
+		return 0, 0, ErrNoSpace
+	}
+	total, free, err = sp.Space()
+	if err != nil {
+		return 0, 0, fmt.Errorf("%w: %v", ErrNoSpace, err)
+	}
+	if total <= 0 {
+		return 0, 0, ErrNoSpace
+	}
+	if free < 0 {
+		free = 0
+	}
+	return total, free, nil
+}
+
+// spacer é um storage que sabe informar o espaço livre (NFS, SFTP, SMB e pasta local).
 type spacer interface {
 	Space() (total, free int64, err error)
 }

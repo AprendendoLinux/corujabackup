@@ -345,6 +345,18 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 			return nil, err
 		}
 		return json.Marshal(r)
+	case "dest_space": // 0.0.63: só o espaço total e o livre do storage (para a barra de ocupação), sem gravar nada
+		var cfg netdest.Config
+		if err := json.Unmarshal(m.Payload, &cfg); err != nil {
+			return nil, fmt.Errorf("pedido inválido: %w", err)
+		}
+		tctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+		defer cancel()
+		total, free, err := netdest.Space(tctx, cfg, c.destEnv())
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]int64{"total": total, "free": free})
 	case "dest_test":
 		var cfg netdest.Config
 		if err := json.Unmarshal(m.Payload, &cfg); err != nil {

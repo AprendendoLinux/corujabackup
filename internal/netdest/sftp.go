@@ -166,3 +166,21 @@ func (s *sftpConn) Close() error {
 	_ = s.cl.Close()
 	return s.ssh.Close()
 }
+
+// Space devolve o espaço total e o livre (para o usuário) do disco da pasta base, pela extensão statvfs@openssh.com
+// (OpenSSH e a maioria dos servidores SFTP). Sem a extensão, devolve erro e o storage fica sem barra de espaço.
+func (s *sftpConn) Space() (total, free int64, err error) {
+	p := s.base
+	if p == "" {
+		p = "."
+	}
+	st, err := s.cl.StatVFS(p)
+	if err != nil {
+		return 0, 0, err
+	}
+	bs := st.Frsize
+	if bs == 0 {
+		bs = st.Bsize
+	}
+	return int64(st.Blocks * bs), int64(st.Bavail * bs), nil
+}

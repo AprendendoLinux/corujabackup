@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, User, api, ApiError, fmtBytes, fmtDate } from '../api'
-import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal } from '../ui'
+import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import { CLOUD_ICON } from '../icons'
 import NetDestination, { ACCESS_TYPES, AccessForm, NET_TYPES, TestDestination } from './NetDestination'
@@ -28,6 +28,43 @@ const PROVIDERS: { group: string; items: Prov[] }[] = [
 ]
 type Filter = 'todos' | 'nuvem' | 'rede' | 'problema' | 'semuso'
 const FILTERS: [Filter, string][] = [['todos', 'Todos'], ['nuvem', 'Nuvens'], ['rede', 'Rede'], ['problema', 'Com problema'], ['semuso', 'Sem uso']]
+
+// Storages de rede cujo espaço o agente mede (0.0.63): o S3 não tem teto e o FTP não informa.
+const SPACE_TYPES = ['nfs', 'sftp', 'smb', 'local']
+
+/** Ocupação do storage: barra, percentual, usado, total e livre; nos de rede, um botão para medir na hora. */
+function SpaceBar({ a, canMeasure, onMeasured, onError }: { a: CloudAccount; canMeasure: boolean; onMeasured: () => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const measurable = SPACE_TYPES.includes(a.type)
+  async function measure() {
+    setBusy(true)
+    try { await api('POST', `/api/destinations/${a.id}/space`); onError(''); onMeasured() } catch (x) { onError(`${a.name}: ${(x as ApiError).message}`) } finally { setBusy(false) }
+  }
+  const btn = measurable && canMeasure && (
+    <button type="button" onClick={measure} disabled={busy} className="inline-flex items-center gap-1 text-xs text-primary hover:underline disabled:opacity-60" title="Medir o espaço agora">
+      {busy ? <Spinner /> : <span aria-hidden>↻</span>}{a.quota_total > 0 ? <span className="sr-only">Medir o espaço de {a.name} agora</span> : 'medir agora'}
+    </button>
+  )
+  if (a.quota_total > 0) {
+    const pct = Math.min(100, Math.round((a.quota_used / a.quota_total) * 100))
+    const tone = pct > 90 ? 'bg-danger' : pct > 75 ? 'bg-accent' : 'bg-ok'
+    return (
+      <div title={`medido ${fmtDate(a.quota_checked_at)}`}>
+        <div className="flex items-baseline justify-between gap-2 text-xs">
+          <span><b className={`text-sm tabular-nums ${pct > 90 ? 'text-danger' : ''}`}>{pct}%</b> <span className="text-muted">ocupado</span></span>
+          {btn}
+        </div>
+        <div className="mt-1 h-2 overflow-hidden rounded-full bg-border" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${a.name}: ${pct}% ocupado`}>
+          <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(pct, 1)}%` }} />
+        </div>
+        <div className="mt-1 text-xs tabular-nums text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} · {fmtBytes(Math.max(0, a.quota_total - a.quota_used))} livres</div>
+      </div>
+    )
+  }
+  if (a.type === 's3') return <span className="text-xs text-muted">sem limite de espaço (o S3 cresce conforme o uso)</span>
+  if (measurable) return <span className="flex items-center gap-2 text-xs text-muted">espaço ainda não medido {btn}</span>
+  return <span className="text-xs text-muted">{a.type === 'ftp' ? 'o FTP não informa o espaço' : '—'}</span>
+}
 
 function Metric({ label, value, hint, tone, onClick }: { label: string; value: string; hint: string; tone?: 'ok' | 'danger'; onClick?: () => void }) {
   const cls = `rounded-xl border border-border bg-surface px-4 py-3 text-left ${onClick ? 'transition hover:border-primary' : ''}`
@@ -182,7 +219,7 @@ export default function Clouds({ me }: { me: User }) {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Metric label="Storages" value={String(accounts.length)} hint={`${accounts.filter((a) => a.jobs > 0).length} em uso`} />
           <Metric label="Com problema" value={String(nProblem)} hint={nProblem ? 'precisam de atenção' : 'todos funcionando'} tone={nProblem ? 'danger' : 'ok'} onClick={nProblem ? () => setFilter('problema') : undefined} />
-          <Metric label="Espaço nas nuvens" value={total ? fmtBytes(used) : '—'} hint={total ? `de ${fmtBytes(total)} (${Math.round((used / total) * 100)}%)` : 'sem cota informada'} />
+          <Metric label="Espaço ocupado" value={total ? `${Math.round((used / total) * 100)}%` : '—'} hint={total ? `${fmtBytes(used)} de ${fmtBytes(total)}` : 'nenhum storage informou o espaço'} />
           <Metric label="Jobs gravando" value={String(nJobs)} hint="somando todos os storages" />
         </div>
       )}
@@ -212,7 +249,7 @@ export default function Clouds({ me }: { me: User }) {
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted">
                   <th className="px-4 py-2.5 font-medium">Storage</th>
-                  <th className="px-3 py-2.5 font-medium">{title === 'Nuvens' ? 'Espaço e acessos' : 'Acessos'}</th>
+                  <th className="px-3 py-2.5 font-medium">Espaço e acessos</th>
                   <th className="px-3 py-2.5 text-right font-medium">Jobs</th>
                   <th className="px-3 py-2.5 font-medium">Situação</th>
                   <th className="px-3 py-2.5" data-label=""><span className="sr-only">Ações</span></th>
@@ -220,7 +257,6 @@ export default function Clouds({ me }: { me: User }) {
               </thead>
               <tbody>
                 {list.map((a) => {
-                  const pct = a.quota_total ? Math.min(100, Math.round((a.quota_used / a.quota_total) * 100)) : 0
                   const accs = a.accesses ?? []
                   const hasAcc = ACCESS_TYPES.includes(a.type)
                   const isOpen = !!open[a.id]
@@ -236,19 +272,17 @@ export default function Clouds({ me }: { me: User }) {
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5">
-                        {hasAcc ? (
-                          <button type="button" className="flex w-full min-w-0 max-w-[22rem] items-center gap-1 text-left text-sm text-primary hover:underline" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [a.id]: !isOpen })}
-                            title={accs.map((x) => `${x.label} · ${x.summary}`).join('\n')}>
-                            <span className="min-w-0 truncate">{accs.length === 1 ? <>{accs[0].label} <span className="text-muted">· {accs[0].summary}</span></> : `${accs.length} acessos`}</span>
-                            <span aria-hidden className="shrink-0">{isOpen ? '▾' : '▸'}</span>
-                          </button>
-                        ) : a.quota_total > 0 ? (
-                          <div className="min-w-[10rem]" title={`verificado ${fmtDate(a.quota_checked_at)}`}>
-                            <div className="h-1.5 overflow-hidden rounded-full bg-border"><div className={`h-full ${pct > 90 ? 'bg-danger' : pct > 75 ? 'bg-accent' : 'bg-primary'}`} style={{ width: `${Math.max(pct, 1)}%` }} /></div>
-                            <div className="mt-1 text-xs text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} · {pct}%</div>
-                          </div>
-                        ) : <span className="text-xs text-muted">{a.type === 's3' ? 'sem limite' : '—'}</span>}
+                      <td className="px-3 py-2.5" data-card="full">
+                        <div className="min-w-[11rem] max-w-[22rem] space-y-1.5">
+                          <SpaceBar a={a} canMeasure={me.role !== 'viewer'} onMeasured={load} onError={setErr} />
+                          {hasAcc && (
+                            <button type="button" className="flex w-full min-w-0 items-center gap-1 text-left text-sm text-primary hover:underline" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [a.id]: !isOpen })}
+                              title={accs.map((x) => `${x.label} · ${x.summary}`).join('\n')}>
+                              <span className="min-w-0 truncate">{accs.length === 1 ? <>{accs[0].label} <span className="text-muted">· {accs[0].summary}</span></> : `${accs.length} acessos`}</span>
+                              <span aria-hidden className="shrink-0">{isOpen ? '▾' : '▸'}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{a.jobs > 0 ? <b>{a.jobs}</b> : <span className="text-muted">0</span>}</td>
                       <td className="px-3 py-2.5" data-card="hide">{statusBadge(a)}</td>

@@ -177,7 +177,8 @@ func main() {
 	}()
 	go hub.WatchMissed(ctx)
 	go notifier.Run(ctx)
-	go func() { // limpeza periódica de sessões e histórico antigo
+	go api.TrackSpace(ctx) // espaço dos storages de rede (0.0.63)
+	go func() {            // limpeza periódica de sessões e histórico antigo
 		purge := func() {
 			_ = st.PurgeSessions(ctx)
 			_ = st.PurgeRuns(ctx, time.Now().AddDate(0, 0, -400))

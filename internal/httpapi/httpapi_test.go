@@ -43,9 +43,15 @@ type fakeHub struct {
 	callOut []byte
 	callErr error
 	wakes   int
+	online  map[int64]time.Time // agentes conectados (nil = nenhum)
 }
 
-func (f *fakeHub) Online() map[int64]time.Time     { return map[int64]time.Time{} }
+func (f *fakeHub) Online() map[int64]time.Time {
+	if f.online != nil {
+		return f.online
+	}
+	return map[int64]time.Time{}
+}
 func (f *fakeHub) Revoke(id int64, _ string)       { f.revoked = append(f.revoked, id) }
 func (f *fakeHub) PushJobs(context.Context, int64) { f.pushes++ }
 func (f *fakeHub) RunNow(_, jobID int64, uid, mode string) error {

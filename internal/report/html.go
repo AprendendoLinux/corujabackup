@@ -198,7 +198,7 @@ func (d Daily) HTML() string {
 	sb.WriteString(`</table>`)
 
 	if len(d.Clouds) > 0 {
-		sb.WriteString(h2(b, "Nuvens"))
+		sb.WriteString(h2(b, "Storages"))
 		for _, cl := range d.Clouds {
 			p := 0
 			if cl.Total > 0 {

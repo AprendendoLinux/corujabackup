@@ -231,7 +231,7 @@ func CollectRange(ctx context.Context, st *store.Store, brand report.Brand, now,
 		}
 	}
 	for _, c := range clouds {
-		row := report.CloudRow{Name: c.Name, Type: map[string]string{"onedrive": "OneDrive", "gdrive": "Google Drive"}[c.Type], Account: c.AccountLabel, Status: c.Status, Total: c.QuotaTotal, Used: c.QuotaUsed, Err: c.LastError}
+		row := report.CloudRow{Name: c.Name, Type: storageLabel[c.Type], Account: c.AccountLabel, Status: c.Status, Total: c.QuotaTotal, Used: c.QuotaUsed, Err: c.LastError}
 		d.Clouds = append(d.Clouds, row)
 		if c.Status == "error" {
 			d.Attention = append(d.Attention, fmt.Sprintf("Nuvem %s: %s", c.Name, firstNonEmpty(c.LastError, "com erro")))
@@ -239,7 +239,7 @@ func CollectRange(ctx context.Context, st *store.Store, brand report.Brand, now,
 		}
 		if c.QuotaTotal > 0 {
 			if pct := int(float64(c.QuotaUsed) / float64(c.QuotaTotal) * 100); pct >= 85 {
-				d.Attention = append(d.Attention, fmt.Sprintf("Nuvem %s está com %d%% da cota usada", c.Name, pct))
+				d.Attention = append(d.Attention, fmt.Sprintf("Storage %s está com %d%% do espaço ocupado", c.Name, pct))
 				bump("warn")
 			}
 		}
@@ -284,3 +284,7 @@ func dedupe(in []string) []string {
 	}
 	return out
 }
+
+// storageLabel é o nome do tipo de storage no relatório (os de rede entram com o espaço medido pelo agente, 0.0.63).
+var storageLabel = map[string]string{"onedrive": "OneDrive", "gdrive": "Google Drive", "dropbox": "Dropbox", "s3": "Amazon S3",
+	"nfs": "NFS", "sftp": "SFTP", "smb": "Pasta de rede", "ftp": "FTP", "local": "Pasta local"}

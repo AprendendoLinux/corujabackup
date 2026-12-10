@@ -389,6 +389,9 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	ctx, cancel := context.WithCancel(parent)
 	c.mu.Lock()
 	c.running[r.uid] = cancel
+	// a etapa de um job com várias etapas também é ativa: sem isso, numa reconexão o Hello não a listava e o Server a
+	// marcava como perdida ("o agente foi reiniciado") enquanto ela seguia rodando
+	c.active[r.uid] = true
 	c.mu.Unlock()
 	defer func() {
 		cancel()

@@ -74,6 +74,7 @@ func (w *chunkWriter) flush() error {
 		m.Id, m.FileName, w.first = w.id, w.name, true
 	}
 	w.n += int64(len(w.buf))
+	pb.FixUTF8(m)
 	err := w.s.Send(m)
 	w.buf = make([]byte, 0, chunkSize)
 	return err

@@ -81,6 +81,7 @@ func (s *State) LoadLastFire() map[int64]int64 {
 func (s *State) spoolPath(uid string) string { return filepath.Join(s.dir, "spool", uid+".json") }
 
 func (s *State) SpoolAdd(r *pb.RunReport) error {
+	pb.FixUTF8(r) // o JSON do protobuf também recusa texto inválido
 	b, err := protojson.Marshal(r)
 	if err != nil {
 		return err

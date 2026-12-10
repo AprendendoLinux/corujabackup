@@ -94,7 +94,7 @@ func (c *Core) dbContents(ctx context.Context, act *pb.AgentAction, al *actionLo
 			return err
 		}
 		d = &DBContents{Engine: m.Engine, Version: m.Version, Files: m.Databases}
-		return nil
+		return errEnough
 	})
 	if err == nil && d == nil {
 		err = errors.New("o arquivo não tem manifest.json (não parece um backup de banco do Coruja)")
@@ -180,8 +180,11 @@ func (c *Core) restoreDB(ctx context.Context, act *pb.AgentAction, al *actionLog
 	}
 	defer os.RemoveAll(work) // dumps com dados: não ficam no agente
 	al.logf("info", "separando o dump de %d banco(s) do backup", len(act.Paths))
+	// andamento: os bytes do .tar.gz lidos até achar os dumps pedidos (a leitura para assim que todos aparecem)
+	meter := MeterFrom(ctx)
+	meter.Phase(PhaseLocating, act.FileName, UnitBytes, fileSize(files[0]))
 	got := map[string]string{}
-	err = eachMember(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, rel string) error {
+	err = eachMemberVia(ctx, files[0], meter.Reader, func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
 		}
@@ -195,6 +198,9 @@ func (c *Core) restoreDB(ctx context.Context, act *pb.AgentAction, al *actionLog
 			err = cerr
 		}
 		got[path.Base(rel)] = p
+		if err == nil && len(got) == len(want) {
+			return errEnough
+		}
 		return err
 	})
 	if err != nil {
@@ -315,6 +321,9 @@ func (c *Core) writeDumps(ctx context.Context, act *pb.AgentAction, al *actionLo
 			n++
 			al.items.Store(int64(n))
 			al.bytes.Add(k)
+			if n == len(want) {
+				return errEnough
+			}
 		}
 		return err
 	})
@@ -367,8 +376,10 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 			if h.Typeflag != tar.TypeReg {
 				return nil
 			}
-			_, err := io.Copy(w, ctxRd(ctx, r))
-			return err
+			if _, err := io.Copy(w, ctxRd(ctx, r)); err != nil {
+				return err
+			}
+			return errEnough
 		})
 	}
 	w.name = fname
@@ -377,12 +388,14 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 		total += byDB[db].Bytes
 	}
 	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, total)
-	return fname, zipFlat(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, w)
+	return fname, zipFlat(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, len(want), w)
 }
 
 // zipFlat grava num .zip os arquivos de dentro do backup aceitos por keep, pelo nome sem a pasta.
-func zipFlat(ctx context.Context, archive string, keep func(rel string) bool, w io.Writer) error {
+// Com n > 0, a leitura para depois de n arquivos (todos os pedidos já foram gravados).
+func zipFlat(ctx context.Context, archive string, keep func(rel string) bool, n int, w io.Writer) error {
 	zw := zip.NewWriter(w)
+	done := 0
 	err := eachMember(ctx, archive, keep, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
@@ -395,8 +408,13 @@ func zipFlat(ctx context.Context, archive string, keep func(rel string) bool, w 
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(zf, ctxRd(ctx, r))
-		return err
+		if _, err = io.Copy(zf, ctxRd(ctx, r)); err != nil {
+			return err
+		}
+		if done++; n > 0 && done == n {
+			return errEnough
+		}
+		return nil
 	})
 	if cerr := zw.Close(); err == nil {
 		err = cerr

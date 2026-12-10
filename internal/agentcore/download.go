@@ -164,13 +164,26 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 }
 
 // eachMember percorre o .tar.gz chamando fn para os itens aceitos por keep.
+// errEnough, devolvido por fn, encerra a leitura sem erro: o que se queria já foi lido. Sem ele, um arquivo de vários GiB
+// era descompactado até o fim mesmo quando o item pedido (ex.: o dump de um banco pequeno) estava no começo.
+var errEnough = errors.New("já foi lido o que se queria")
+
 func eachMember(ctx context.Context, archive string, keep func(rel string) bool, fn func(h *tar.Header, r io.Reader, rel string) error) error {
+	return eachMemberVia(ctx, archive, nil, keep, fn)
+}
+
+// eachMemberVia é eachMember lendo o arquivo por wrap (ex.: o medidor de andamento, sobre os bytes do .tar.gz).
+func eachMemberVia(ctx context.Context, archive string, wrap func(io.Reader) io.Reader, keep func(rel string) bool, fn func(h *tar.Header, r io.Reader, rel string) error) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	var src io.Reader = f
+	if wrap != nil {
+		src = wrap(f)
+	}
+	gz, err := gzip.NewReader(src)
 	if err != nil {
 		return err
 	}
@@ -191,6 +204,9 @@ func eachMember(ctx context.Context, archive string, keep func(rel string) bool,
 			continue
 		}
 		if err := fn(h, tr, rel); err != nil {
+			if errors.Is(err, errEnough) {
+				return nil
+			}
 			return err
 		}
 	}
@@ -203,8 +219,10 @@ func copyMember(ctx context.Context, archive, rel string, w io.Writer) error {
 			return nil
 		}
 		found = true
-		_, err := io.Copy(w, ctxRd(ctx, r))
-		return err
+		if _, err := io.Copy(w, ctxRd(ctx, r)); err != nil {
+			return err
+		}
+		return errEnough
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("%s não está no arquivo de backup", rel)

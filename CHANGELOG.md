@@ -1,6 +1,7 @@
 # Changelog
 
-## [0.0.63] - Área de Problemas retirada
+## [0.0.63] - Restaurar organizado por servidor; área de Problemas retirada
+- **Restaurar organizado por servidor:** no lugar da lista única com todos os jobs de todos os servidores, a tela mostra um botão por servidor (com quantos itens ele tem e se está conectado). Ao escolher um, aparecem as seções **Arquivos** e **Bancos de dados (N)**, cada item com o nome da etapa (ex.: `mysql-prod-9.0`), o motor e o contêiner (ou o host), a data e o tamanho do último backup (em vermelho, se ele falhou) e o selo "desativado" quando o job está desativado. Com mais de um job no mesmo servidor, o nome do job aparece junto. Os roteadores MikroTik ficam numa linha à parte, com o caminho para restaurar pelo Histórico. O link "Restaurar" vindo de um job abre direto o servidor e o item dele.
 - **A página Problemas (0.0.61) foi retirada do sistema**, a pedido: saem a página e o item do menu com a contagem, o rastreador que rodava no Server a cada 30 segundos e a API `/api/problems`. A migração 028 apaga a tabela `problems` e a coluna `runs.problem_checked`. O que deu errado em cada backup continua no **Histórico**, com o motivo e o "O que fazer", e nos avisos por e-mail e Telegram.
 
 ## [0.0.62] - Etapa não se perde mais numa reconexão; etapa com falha é falha do job

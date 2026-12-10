@@ -1,6 +1,7 @@
 # Changelog
 
-## [0.0.64] - Correção do login por janela (Google Drive, OneDrive, Dropbox)
+## [0.0.64] - Restaurar com seletores de busca; correção do login por janela (Google Drive, OneDrive, Dropbox)
+- **Restaurar com seletores de busca:** a fileira de botões de servidor e os cartões de cada item viram **dois seletores lado a lado**, "Servidor" e "O que restaurar", cada um com campo de busca e teclado (↑ ↓ Enter Esc). Com dezenas de servidores ou de bancos, basta digitar parte do nome. Cada servidor mostra se está conectado e quantos itens tem; os que tiveram **falha no último backup** aparecem primeiro, no grupo "Precisam de atenção", com ⚠. Os itens ficam agrupados em Arquivos e Bancos de dados, com o motor, o contêiner, o último backup e o tamanho. A linha do tempo e os arquivos sobem para logo abaixo dos seletores, e a tela abre no último servidor usado.
 - **Conectar uma nuvem pela janela de login voltou a funcionar no Chrome, Brave e Edge:** o Coruja mandava o cabeçalho `Cross-Origin-Opener-Policy: same-origin`, e com ele o navegador cortava o vínculo entre o Coruja e a janela de login assim que ela ia para o Google (ou Microsoft, ou Dropbox). Na volta, a página de retorno não tinha a quem entregar o código e mostrava "Esta janela deve ser aberta pelo Coruja", e o Coruja dizia "A janela foi fechada antes de terminar". Agora o cabeçalho é `same-origin-allow-popups`: o Coruja continua isolado de páginas que o abram, e a janela de login que ele mesmo abre consegue devolver o código. O caminho pelo código de dispositivo ("Prefiro usar um código") não era afetado.
 
 ## [0.0.63] - Ocupação dos storages; Restaurar organizado por servidor; área de Problemas retirada

@@ -105,3 +105,36 @@ func TestJobComEtapasCancelado(t *testing.T) {
 		t.Fatalf("cancelado: %+v, etapas que rodaram: %v", g, r.runs)
 	}
 }
+
+// Numa reconexão, o Hello lista as execuções ativas: com uma etapa rodando, ela precisa estar lá junto com o principal
+// (sem isso, o Server dava a etapa como perdida — tokio, 09/12/2026). Terminada, sai da lista.
+func TestEtapaEmAndamentoEstaNasAtivas(t *testing.T) {
+	r := newRig(t)
+	r.exec = make(chan struct{}) // a etapa fica esperando
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.core.Run(ctx)
+	group := &pb.JobSpec{JobId: 30, Name: "g", Kind: KindGroup, Enabled: true, Cron: "0 0 1 1 *", Timezone: "UTC", Steps: []int64{31}}
+	a := spec(31, "a", "0 0 1 1 *")
+	a.Enabled = false
+	r.core.SyncJobs([]*pb.JobSpec{group, a})
+	r.core.Enqueue(30, "g1", "manual", time.Time{})
+	var act []string
+	for i := 0; i < 50; i++ {
+		if act = r.core.ActiveRuns(); len(act) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(act) != 2 || (act[0] != "g1" && act[1] != "g1") {
+		t.Fatalf("ativas durante a etapa: %v", act)
+	}
+	close(r.exec)
+	r.finished(t, 2)
+	for i := 0; i < 50 && len(r.core.ActiveRuns()) > 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if act := r.core.ActiveRuns(); len(act) != 0 {
+		t.Fatalf("ficou na lista: %v", act)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/AprendendoLinux/corujabackup/internal/diagnose"
 	"strings"
 	"time"
@@ -182,7 +183,8 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 	}
 	var id int64
 	var cur string
-	err = tx.QueryRowContext(ctx, "SELECT id, status FROM runs WHERE uid=? FOR UPDATE", r.UID).Scan(&id, &cur)
+	var curErr sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT id, status, error FROM runs WHERE uid=? FOR UPDATE", r.UID).Scan(&id, &cur, &curErr)
 	if errors.Is(err, sql.ErrNoRows) {
 		var sched any
 		if !r.ScheduledFor.IsZero() {
@@ -215,7 +217,12 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 	} else if err != nil {
 		return false, 0, err
 	}
-	if IsFinal(cur) && cur != "missed" {
+	// dada como perdida numa queda do canal, mas o agente seguiu e mandou o resultado: vale o resultado real
+	lost := cur == "failed" && curErr.String == LostRunError
+	if lost && !r.Final {
+		return false, id, tx.Commit() // andamento atrasado não reabre a execução; só o resultado final
+	}
+	if IsFinal(cur) && cur != "missed" && !lost {
 		return false, id, tx.Commit() // já finalizada: relatórios repetidos não alteram nada
 	}
 	if r.Started && !r.StartedAt.IsZero() {
@@ -224,6 +231,18 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 		}
 	}
 	if r.Final {
+		if r.GroupUID == "" && r.Status != "failed" && r.Status != "canceled" {
+			// job com etapas: uma etapa com falha (inclusive a que o Server deu como perdida) é falha do job, sempre
+			if failed, err := failedSteps(ctx, tx, r.UID); err != nil {
+				return false, 0, err
+			} else if len(failed) > 0 {
+				msg := fmt.Sprintf("%d etapa(s) com falha — %s", len(failed), strings.Join(failed, " ‖ "))
+				if r.Error != "" {
+					msg += " ‖ " + r.Error
+				}
+				r.Status, r.Error = "failed", msg
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status=?, started_at=COALESCE(started_at, ?), finished_at=?, bytes_source=?, bytes_output=?, files=?, sha256=?, output_name=?, error=? WHERE id=?`,
 			r.Status, nullTime(r.StartedAt), nullTime(r.FinishedAt), r.BytesSource, r.BytesOutput, r.Files, r.SHA256, r.OutputName, nullStr(r.Error), id); err != nil {
 			return false, 0, err
@@ -270,6 +289,32 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 		}
 	}
 	return r.Final, id, tx.Commit()
+}
+
+// LostRunError é o motivo gravado quando o Server dá uma execução como perdida (o agente reconectou sem ela).
+// Se o resultado real chegar depois, ele substitui essa falha.
+const LostRunError = "o agente foi reiniciado ou perdeu a execução durante o backup"
+
+// failedSteps lista as etapas com falha de um job principal, já gravadas ("rótulo: motivo").
+func failedSteps(ctx context.Context, tx *sql.Tx, parentUID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(NULLIF(j.step_label,''), j.name), COALESCE(r.error,'')
+	  FROM runs r JOIN jobs j ON j.id=r.job_id WHERE r.group_uid=? AND r.status='failed' ORDER BY r.id`, parentUID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var label, e string
+		if err := rows.Scan(&label, &e); err != nil {
+			return nil, err
+		}
+		if e == "" {
+			e = "falhou"
+		}
+		out = append(out, label+": "+e)
+	}
+	return out, rows.Err()
 }
 
 func nullTime(t time.Time) any {
@@ -453,12 +498,17 @@ func cloudStatusOrNone(s string) string {
 // FailStaleRuns dá como falhas as execuções que o Server acha que estão rodando num agente que acabou de se
 // (re)conectar mas que o agente não lista como ativas (ele foi reiniciado no meio do backup).
 func (s *Store) FailStaleRuns(ctx context.Context, agentID int64, activeUIDs []string) (int64, error) {
-	q := "UPDATE runs SET status='failed', phase='', finished_at=UTC_TIMESTAMP(3), error='o agente foi reiniciado ou perdeu a execução durante o backup' WHERE agent_id=? AND status IN ('queued','running') AND created_at < ?"
-	args := []any{agentID, time.Now().UTC().Add(-90 * time.Second)}
+	q := "UPDATE runs SET status='failed', phase='', finished_at=UTC_TIMESTAMP(3), error=? WHERE agent_id=? AND status IN ('queued','running') AND created_at < ?"
+	args := []any{LostRunError, agentID, time.Now().UTC().Add(-90 * time.Second)}
 	if len(activeUIDs) > 0 {
-		q += " AND uid NOT IN (?" + strings.Repeat(",?", len(activeUIDs)-1) + ")"
-		for _, u := range activeUIDs {
-			args = append(args, u)
+		in := "(?" + strings.Repeat(",?", len(activeUIDs)-1) + ")"
+		// a etapa de um job principal que segue ativo também segue viva: os agentes até a 0.0.61 não listavam a etapa
+		// em andamento no Hello, e uma simples reconexão a marcava como perdida
+		q += " AND uid NOT IN " + in + " AND (group_uid IS NULL OR group_uid NOT IN " + in + ")"
+		for range 2 {
+			for _, u := range activeUIDs {
+				args = append(args, u)
+			}
 		}
 	}
 	res, err := s.DB.ExecContext(ctx, q, args...)

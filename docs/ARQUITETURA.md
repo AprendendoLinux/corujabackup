@@ -110,6 +110,13 @@
 - **Cópias por etapa (0.0.58):** `job_copies.steps` (JSON com os ids das etapas; vazio = todas, inclusive as futuras). A API recebe os **nomes** das etapas (`copyIn.steps`), porque etapas novas ainda não têm id; `buildCopies` valida cada cópia contra o storage das etapas que ela leva (`copyStepOK`: com storage, `.tar.gz`, sem gravação direta; `sameStorage` com a etapa), e `saveGroup` troca os nomes pelos ids depois de gravar as etapas. Marcar todas as etapas grava "todas". `Store.CopiesOf(etapa)` devolve só as cópias que valem para ela (`JobCopy.ForStep`), e é isso que vai no `JobSpec` de cada etapa: o agente não muda.
 - **Histórico, Painel e notificações:** contam só a execução do principal (as das etapas ficam dentro dela); só o principal notifica. A tela Restaurar lista as etapas (`Job - Etapa`) como jobs, com a mesma restauração de sempre.
 
+## Execuções perdidas e etapas (0.0.62)
+
+- **Reconexão:** no `Hello`, o agente lista as execuções ativas, **incluindo a etapa em andamento** de um job com várias etapas. O Server (`FailStaleRuns`) só dá como perdida (`LostRunError`) uma execução com mais de 90 s que não está na lista **e** cujo job principal (`group_uid`) também não está.
+- **Resultado tardio:** um relatório final de uma execução dada como perdida substitui a falha (andamento atrasado não a reabre).
+- **Etapa com falha = job com falha:** ao gravar o resultado final do principal, o Server confere as etapas (`group_uid`); havendo alguma com falha, o principal termina `failed`, nomeando a etapa e o motivo.
+- **UTF-8:** o protobuf recusa texto inválido; o agente passa toda mensagem por `pb.FixUTF8` (no canal, no download e na fila local) antes de enviar, trocando bytes inválidos por "�". Os nomes dentro do backup ficam como estão no disco.
+
 ## Problemas (0.0.61)
 
 - **Tabela `problems`** (migração 027): um problema por `kind` (`job` ou `agent`), com o nome do job e do agente da época (as chaves estrangeiras ficam nulas se forem excluídos), a pior gravidade vista enquanto aberto (`failed`, `missed`, `warning`; `offline` para agentes), primeira e última ocorrência e erro, número de ocorrências, as versões do agente e do Server na abertura e na resolução, `resolved_how` (`run_ok`, `agent_back`, `job_deleted`, `agent_deleted`, `manual`), `job_changed_at` (o `jobs.updated_at` entre a abertura e a resolução) e a nota da equipe.

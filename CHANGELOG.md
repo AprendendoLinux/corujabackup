@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.62] - Etapa não se perde mais numa reconexão; etapa com falha é falha do job
+- **Correção: "o agente foi reiniciado ou perdeu a execução" sem o agente ter reiniciado.** Num job com várias etapas, uma queda rápida do canal (o agente reconecta em 2 segundos) fazia o Server dar como perdida a etapa em andamento, porque o agente só informava o job principal como ativo. A etapa seguia rodando e terminava bem, mas o resultado era descartado e o painel mostrava "Falhou". Agora o agente informa também a etapa, e o Server não dá como perdida a etapa de um job principal que segue ativo (o que já protege os agentes 0.0.61).
+- **O resultado real vale:** se uma execução foi dada como perdida e o agente manda o resultado depois, o Server grava o resultado real (estado, arquivo, tamanho, log) no lugar da falha.
+- **Correção: nome de arquivo fora do UTF-8 derrubava o canal com o Server.** Arquivos com nome gravado em Latin-1 (comum em documentos antigos copiados do Windows, ex.: "Atualização.jpg") faziam o envio do andamento ou do log falhar com `string field contains invalid UTF-8`, e o canal caía. O agente agora troca os bytes inválidos por "�" no que envia ao Server (o backup guarda o nome original, sem alteração). Isso também vale para a fila local de resultados, que não conseguia gravar um relatório nessas condições.
+- **Etapa com falha = job com falha, sempre:** o Server confere as etapas quando o job principal termina e, se alguma falhou (inclusive uma dada como perdida), o job termina **com falha**, nomeando a etapa, mesmo que o resultado enviado fosse "com avisos".
+- **Atualize os agentes:** a correção do UTF-8 está no agente. Agentes 0.0.61 com arquivos assim continuam derrubando o canal (agora sem perder a etapa, por causa da correção no Server).
+
 ## [0.0.61] - Área de Problemas
 - **Nova página Problemas** (menu Operação, com a quantidade de problemas abertos ao lado): mostra os problemas encontrados nos backups e nos agentes, **quando foram encontrados**, **quando foram resolvidos** e **como**.
 - **Abre e resolve sozinho:** um job que falha, termina com aviso ou perde o horário abre um problema (um por job, contando quantas vezes aconteceu e guardando o primeiro e o último erro). Um agente sem contato há mais de 15 minutos também abre um. O problema é resolvido sozinho quando o job volta a dar certo ou o agente volta a se conectar.

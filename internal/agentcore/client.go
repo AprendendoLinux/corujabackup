@@ -311,6 +311,7 @@ func session(ctx, base context.Context, log *slog.Logger, st *Credentials, core 
 	}
 	var smu sync.Mutex // stream.Send não é seguro em paralelo (batimentos x relatórios de backup)
 	safeSend := func(m *pb.AgentMessage) error {
+		pb.FixUTF8(m) // nome de arquivo em Latin-1 no log ou no andamento não pode derrubar o canal
 		smu.Lock()
 		defer smu.Unlock()
 		return stream.Send(m)

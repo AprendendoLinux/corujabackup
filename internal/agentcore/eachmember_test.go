@@ -86,7 +86,7 @@ func TestLeituraParaAoAcharOPedido(t *testing.T) {
 	if err := copyMember(context.Background(), p, "nao-existe.sql.gz", io.Discard); err == nil {
 		t.Fatal("item ausente deve dar erro")
 	}
-	if err := zipFlat(context.Background(), p, func(rel string) bool { return rel == "bkp.sql.gz" || rel == "outro.sql.gz" }, 2, io.Discard); err != nil {
+	if err := zipFlat(context.Background(), p, nil, func(rel string) bool { return rel == "bkp.sql.gz" || rel == "outro.sql.gz" }, 2, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 }

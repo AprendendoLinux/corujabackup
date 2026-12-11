@@ -98,7 +98,10 @@ func NewServer(ctx context.Context, dk *dockerapi.Client, o NewServerOptions, h 
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	h.log("info", "criando o servidor de banco novo: contêiner %s (%s)", o.Name, image)
-	if err := dk.Pull(ctx, image); err != nil {
+	// andamento (0.0.69): os bytes da imagem baixados e descompactados; depois, a espera até o banco aceitar conexões
+	if err := dk.PullProgress(ctx, image, func(done, total int64) {
+		h.progress(PhaseCreate, "baixando a imagem "+image, "bytes", done, total)
+	}); err != nil {
 		return Config{}, fmt.Errorf("não foi possível obter a imagem %s: %w", image, err)
 	}
 	opts := dockerapi.CreateOptions{Image: image, Env: env, Name: o.Name, Network: "bridge", Restart: "unless-stopped",
@@ -121,7 +124,10 @@ func NewServer(ctx context.Context, dk *dockerapi.Client, o NewServerOptions, h 
 		}
 		return Config{}, fmt.Errorf("não foi possível iniciar o contêiner %s: %w", o.Name, err)
 	}
-	if err := waitReady(ctx, DockerRunner{C: dk, Container: o.Name}, cfg); err != nil {
+	h.progress(PhaseCreate, "iniciando o banco no contêiner "+o.Name, "seconds", 0, int64(readyWait/time.Second))
+	if err := waitReadyTick(ctx, DockerRunner{C: dk, Container: o.Name}, cfg, func(waited time.Duration) {
+		h.progress(PhaseCreate, "iniciando o banco no contêiner "+o.Name, "seconds", int64(waited/time.Second), int64(readyWait/time.Second))
+	}); err != nil {
 		return Config{}, fmt.Errorf("o contêiner %s foi criado, mas o banco não ficou pronto: %w", o.Name, err)
 	}
 	where := "sem porta publicada (alcançável só por outros contêineres)"

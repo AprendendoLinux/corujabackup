@@ -39,6 +39,8 @@ const (
 	PhaseRebooting    = "rebooting"    // aguardando o roteador reiniciar e voltar
 	UnitBytes         = "bytes"
 	UnitItems         = "items"
+	UnitSteps         = "steps"   // passos de uma sequência (0.0.69): done é quantos já terminaram
+	UnitSeconds       = "seconds" // espera com prazo (0.0.69): done é há quanto tempo espera; total, o prazo máximo
 	progressEvery     = time.Second
 	rateWindowSamples = 15 // velocidade: média dos últimos ~15 s
 )

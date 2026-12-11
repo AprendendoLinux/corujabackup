@@ -234,9 +234,10 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 		where = c.shownPath(dest) + " (arquivos com o mesmo nome são substituídos)"
 	}
 	al.logf("info", "restaurando %d item(ns) de %d arquivo(s) de backup para %s", n, len(groups), where)
-	tb, _ := selectedBytes(cat, groups)
+	// a barra acompanha a leitura do backup (o que de fato leva tempo), e o detalhe, quanto já foi restaurado (0.0.69)
 	m := MeterFrom(ctx)
-	m.Phase(PhaseRestoring, "", UnitBytes, tb)
+	m.Phase(PhaseRestoring, restoredNote(0, n, 0, ""), UnitBytes, readPlan(act, cat, groups))
+	ctx = countReading(ctx)
 	fresh := !act.Original && act.DestDir == "" // pasta nova em restores/: apagada se a restauração falhar
 	root, err := extractRoot(dest)
 	if err != nil {
@@ -269,15 +270,14 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 			}
 			rel = rel[len(strip)+1:]
 		}
-		m.Note(rel)
-		// conta os bytes enquanto grava (e não só no fim de cada arquivo): com um arquivo de vários GiB, a barra
-		// ficava parada em 0% até ele terminar e a restauração parecia travada
-		ok, n, err := writeEntryOpen(ctx, root, h, m.Reader(r), rel, al.logf, op)
+		m.Note(restoredNote(items, n, size, rel))
+		ok, k, err := writeEntryOpen(ctx, root, h, r, rel, al.logf, op)
 		if ok {
 			items++
-			size += n
+			size += k
 			al.items.Store(int64(items))
 			al.bytes.Store(size)
+			m.Note(restoredNote(items, n, size, rel))
 		}
 		return err
 	})

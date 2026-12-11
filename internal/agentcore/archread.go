@@ -277,7 +277,7 @@ func (c *Core) eachSelected(ctx context.Context, act *pb.AgentAction, al *action
 				if k == 0 {
 					al.logf("info", "lendo de %s (%s) só %d de %d bloco(s): %s", name, where, nb, total, HumanBytes(bytes))
 				}
-				vb := newVerifiedBlocks(ctxRd(ctx, rc), r, c.cfg.BackupDir)
+				vb := newVerifiedBlocks(ctxRd(ctx, readingMeter(ctx).Reader(rc)), r, c.cfg.BackupDir)
 				err = scanTar(ctx, vb, want, found, true, fn)
 				vb.Close()
 				rc.Close()
@@ -296,7 +296,7 @@ func (c *Core) eachSelected(ctx context.Context, act *pb.AgentAction, al *action
 		}
 		al.logf("info", "lendo %s (%s) em fluxo até encontrar os %d item(ns)", name, where, len(want))
 		h := sha256.New()
-		err = scanTar(ctx, io.TeeReader(ctxRd(ctx, rc), h), want, found, false, fn)
+		err = scanTar(ctx, io.TeeReader(ctxRd(ctx, readingMeter(ctx).Reader(rc)), h), want, found, false, fn)
 		complete := errors.Is(err, errReadToEnd)
 		if complete {
 			err = nil

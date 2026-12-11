@@ -23,6 +23,7 @@ type Overview struct {
 	Storages    []StorageUse     `json:"storages"`
 	AgentsTotal int              `json:"agents_total"`
 	AgentsOn    int              `json:"agents_online"`
+	AgentsQuiet int              `json:"agents_quiet"` // offline como esperado (0.0.70): desligados de propósito ou pausados
 	Running     int              `json:"running"`
 }
 
@@ -146,6 +147,8 @@ func BuildOverviewRange(ctx context.Context, st *store.Store, now time.Time, loc
 		o.AgentsTotal++
 		if a.LastSeenAt != nil && now.Sub(*a.LastSeenAt) < onlineWindow {
 			o.AgentsOn++
+		} else if !a.AlertsOffline() {
+			o.AgentsQuiet++
 		}
 	}
 	return o, nil

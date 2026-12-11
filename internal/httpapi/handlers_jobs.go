@@ -450,6 +450,7 @@ type jobView struct {
 	AgentName   string          `json:"agent_name"`
 	AgentOnline bool            `json:"agent_online"`
 	NextRunAt   *time.Time      `json:"next_run_at"`
+	AgentPaused bool            `json:"agent_paused,omitempty"` // servidor em manutenção (0.0.70): sem agenda
 	LastRun     *store.Run      `json:"last_run"`
 	DB          map[string]any  `json:"db"`
 	Mikrotik    map[string]any  `json:"mikrotik"`
@@ -464,8 +465,10 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	}
 	ags, _ := s.Store.ListAgents(r.Context())
 	names := map[int64]string{}
+	paused := map[int64]bool{}
 	for _, a := range ags {
 		names[a.ID] = a.Name
+		paused[a.ID] = a.Paused()
 	}
 	online := map[int64]time.Time{}
 	if s.Agents != nil {
@@ -480,7 +483,8 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 			v.Copies = []store.JobCopy{}
 		}
 		_, v.AgentOnline = online[j.AgentID]
-		if sc, err := sched.Parse(j.Cron, j.Timezone); err == nil && j.Enabled {
+		v.AgentPaused = paused[j.AgentID]
+		if sc, err := sched.Parse(j.Cron, j.Timezone); err == nil && j.Enabled && !v.AgentPaused {
 			n := sc.Next(s.clock())
 			v.NextRunAt = &n
 		}

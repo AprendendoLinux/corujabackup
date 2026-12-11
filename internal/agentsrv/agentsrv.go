@@ -197,8 +197,13 @@ func (s *Server) PushJobs(ctx context.Context, agentID int64) {
 	}
 	specs := make([]*pb.JobSpec, 0, len(jobs))
 	byID := map[int64]*pb.JobSpec{}
+	// servidor pausado (em manutenção, 0.0.70): os jobs vão sem agenda; "Executar agora" continua funcionando
+	a, _ := s.Store.AgentByID(ctx, agentID)
 	for _, j := range jobs {
 		sp := s.specFor(j)
+		if a.Paused() {
+			sp.Enabled = false
+		}
 		specs = append(specs, sp)
 		byID[j.ID] = sp
 	}

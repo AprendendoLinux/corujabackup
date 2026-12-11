@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
+	"github.com/AprendendoLinux/corujabackup/internal/report"
 	"github.com/AprendendoLinux/corujabackup/internal/secrets"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 	"github.com/AprendendoLinux/corujabackup/internal/testutil"
@@ -290,6 +291,50 @@ func TestAgenteOfflineAlertaUmaVezPorQueda(t *testing.T) {
 	r.svc.Tick(ctx)
 	if len(srv.Messages()) != 2 {
 		t.Fatalf("segunda queda deveria alertar de novo: %d", len(srv.Messages()))
+	}
+}
+
+// Servidor desligado de propósito ou pausado (0.0.70): ficar offline não avisa, nem fica em "Precisa de atenção" no
+// resumo; ligar o aviso de novo volta a avisar na queda seguinte.
+func TestAgenteOfflineSemAvisoQuandoDesligadoDeProposito(t *testing.T) {
+	r := newRig(t)
+	srv := newFakeSMTP(t, "starttls", "relay@x.com", "segredo-smtp")
+	r.rule("offline", "agent_offline", []int64{r.emailChannel("mail", srv.Port())}, store.RuleParams{OfflineMin: 10})
+	ctx := context.Background()
+	if err := r.st.SetAgentOfflineAlert(ctx, r.agent.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(12 * time.Minute)
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	if n := len(srv.Messages()); n != 0 {
+		t.Fatalf("desligado de propósito não avisa: %d", n)
+	}
+	d, err := Collect(ctx, r.st, report.Brand{Name: "Coruja"}, r.now, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range d.Attention {
+		if strings.Contains(a, "offline") {
+			t.Fatalf("offline esperado não pede atenção: %v", d.Attention)
+		}
+	}
+	// pausado (em manutenção) também não, mesmo com o aviso ligado
+	r.st.SetAgentOfflineAlert(ctx, r.agent.ID, true)
+	r.st.PauseAgent(ctx, r.agent.ID, "admin", r.now)
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	if n := len(srv.Messages()); n != 0 {
+		t.Fatalf("pausado não avisa: %d", n)
+	}
+	// retomado e ainda fora: avisa
+	r.st.ResumeAgent(ctx, r.agent.ID, r.now)
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	if n := len(srv.Messages()); n != 1 {
+		t.Fatalf("retomado e offline: um aviso: %d", n)
 	}
 }
 

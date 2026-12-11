@@ -260,7 +260,8 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 		row := report.AgentRow{Name: a.Name, LastSeen: a.LastSeenAt, Version: a.AgentVersion, Revoked: a.RevokedAt != nil}
 		row.Online = a.LastSeenAt != nil && now.Sub(*a.LastSeenAt) < onlineWindow
 		d.Agents = append(d.Agents, row)
-		if !row.Revoked && !row.Online && a.LastSeenAt != nil {
+		// desligado de propósito ou pausado (0.0.70): estar offline é o esperado, não pede atenção
+		if !row.Revoked && !row.Online && a.LastSeenAt != nil && a.AlertsOffline() {
 			d.Attention = append(d.Attention, fmt.Sprintf("Agente %s está offline desde %s", a.Name, a.LastSeenAt.In(loc).Format("02/01 15:04")))
 			bump("fail")
 		}

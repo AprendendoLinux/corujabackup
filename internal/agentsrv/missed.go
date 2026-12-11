@@ -7,6 +7,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
 	"github.com/AprendendoLinux/corujabackup/internal/sched"
+	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
 const (
@@ -38,8 +39,15 @@ func (s *Server) CheckMissed(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
+	agents := map[int64]*store.Agent{}
+	if list, err := s.Store.ListAgents(ctx); err == nil {
+		for i := range list {
+			agents[list[i].ID] = &list[i]
+		}
+	}
 	for _, j := range jobs {
-		if !j.Enabled {
+		a := agents[j.AgentID]
+		if !j.Enabled || a.Paused() { // servidor em manutenção (0.0.70): sem agenda, nada é cobrado como perdido
 			continue
 		}
 		sc, err := sched.Parse(j.Cron, j.Timezone)
@@ -49,6 +57,9 @@ func (s *Server) CheckMissed(ctx context.Context, now time.Time) {
 		from := now.Add(-missedWindow)
 		if j.UpdatedAt.After(from) {
 			from = j.UpdatedAt // não cobra horários anteriores à última edição/criação do job
+		}
+		if a != nil && a.ResumedAt != nil && a.ResumedAt.After(from) {
+			from = *a.ResumedAt // nem os do tempo em que o servidor esteve pausado
 		}
 		last := sc.Prev(from, now.Add(-missedGrace))
 		if last.IsZero() {

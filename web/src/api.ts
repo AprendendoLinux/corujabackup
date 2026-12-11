@@ -38,6 +38,8 @@ export type Agent = {
   id: number; name: string; hostname: string; os: string; arch: string; agent_version: string
   docker_available: boolean; ip: string; created_at: string; last_seen_at: string | null
   revoked_at: string | null; online: boolean; address: string; link?: LinkState
+  /** 0.0.70: false = desligado de propósito (sem aviso de offline); paused_at = em manutenção (jobs fora da agenda) */
+  offline_alert?: boolean; paused_at?: string | null; paused_by?: string; resumed_at?: string | null
 }
 /** Situação da conexão do Server com o endereço de um agente. */
 export type LinkState = { address: string; state: 'connecting' | 'connected' | 'error'; error?: string; since: string; next_try?: string }
@@ -73,6 +75,7 @@ export type Job = {
   agent_name: string; agent_online: boolean; next_run_at: string | null; last_run: Run | null
   cloud_account_id: number | null; cloud_folder: string; dest_access_id?: number | null; dest_share?: string; dest_base?: string; cloud_keep: number; cloud_keep_days: number; cloud_direct?: boolean; backup_mode?: 'full' | 'incremental'; full_weekday?: number; format?: 'tar' | 'dir'; parent_id?: number | null; step_label?: string; step_pos?: number; own_storage?: boolean; mikrotik?: import('./pages/MikrotikForm').MtView | null
   db: DbView | null
+  agent_paused?: boolean // servidor em manutenção (0.0.70): o job está fora da agenda
   copies?: JobCopy[] // cópias em outros storages (0.0.47)
 }
 /** Cópia em outro storage: além do storage principal, o backup vai também para cá (0.0.47). */

@@ -208,7 +208,7 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 				limit = defaultOfflineMin
 			}
 			for _, a := range agents {
-				if a.RevokedAt != nil || a.LastSeenAt == nil || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
+				if a.RevokedAt != nil || a.LastSeenAt == nil || !a.AlertsOffline() || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
 					continue
 				}
 				for _, cid := range r.ChannelIDs {
@@ -234,7 +234,8 @@ func (s *Service) offlineChecks(ctx context.Context, r store.Rule, now time.Time
 		limit = defaultOfflineMin
 	}
 	for _, a := range *agents {
-		if a.RevokedAt != nil || a.LastSeenAt == nil || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
+		// sem aviso (0.0.70): servidor desligado de propósito ou pausado (em manutenção)
+		if a.RevokedAt != nil || a.LastSeenAt == nil || !a.AlertsOffline() || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
 			continue
 		}
 		var chans []int64
@@ -409,6 +410,9 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		a, err := s.Store.AgentByID(ctx, id)
 		if err != nil {
 			return nil, errors.New("agente não encontrado")
+		}
+		if !a.AlertsOffline() { // marcado depois do aviso entrar na fila (0.0.70)
+			return &message{skip: "agente sem aviso de offline (desligado de propósito ou pausado)"}, nil
 		}
 		min := rule.Params.OfflineMin
 		if min <= 0 {

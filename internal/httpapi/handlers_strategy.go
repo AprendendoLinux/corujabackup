@@ -25,6 +25,10 @@ type perJobIn struct {
 }
 
 type summaryIn struct {
+	ID           int64    `json:"id"` // 0 = novo
+	Name         string   `json:"name"`
+	AgentIDs     []int64  `json:"agent_ids"`      // servidores (vazio, com os roteadores também vazios = todos)
+	RouterJobIDs []int64  `json:"router_job_ids"` // roteadores MikroTik (jobs)
 	Enabled      bool     `json:"enabled"`
 	Times        []string `json:"times"`
 	Timezone     string   `json:"timezone"`
@@ -42,25 +46,45 @@ type offlineIn struct {
 }
 
 type strategy struct {
-	PerJob  perJobIn  `json:"per_job"`
-	Summary summaryIn `json:"summary"`
-	Offline offlineIn `json:"offline"`
+	PerJob    perJobIn    `json:"per_job"`
+	Summaries []summaryIn `json:"summaries"` // resumos consolidados (0.0.68: vários, cada um com os seus servidores)
+	Offline   offlineIn   `json:"offline"`
 }
 
 var strategyNames = map[string]string{"job": "Estratégia: a cada job", "summary": "Estratégia: resumo consolidado", "offline": "Estratégia: agente offline"}
 
+// summaryRuleName é o nome (único) da regra de um resumo.
+func summaryRuleName(name string) string { return "Resumo consolidado: " + name }
+
 // defaultStrategy é o ponto de partida (tudo desligado, com valores sugeridos).
 func defaultStrategy() strategy {
 	return strategy{
-		PerJob:  perJobIn{Events: []string{"failed"}, ChannelIDs: []int64{}, AttachPDF: true, AttachLogs: true},
-		Summary: summaryIn{Times: []string{"07:00"}, Timezone: "America/Sao_Paulo", ChannelIDs: []int64{}, AttachPDF: true, AttachLogs: true, WaitMinutes: 30},
-		Offline: offlineIn{Minutes: 15, ChannelIDs: []int64{}},
+		PerJob:    perJobIn{Events: []string{"failed"}, ChannelIDs: []int64{}, AttachPDF: true, AttachLogs: true},
+		Summaries: []summaryIn{},
+		Offline:   offlineIn{Minutes: 15, ChannelIDs: []int64{}},
 	}
 }
 
 func (s *Server) loadStrategy(ctx context.Context) (strategy, error) {
 	st := defaultStrategy()
-	for _, k := range []string{"job", "summary", "offline"} {
+	sums, err := s.Store.ManagedRules(ctx, "summary")
+	if err != nil {
+		return st, err
+	}
+	for _, r := range sums {
+		p := r.Params
+		times := p.Times
+		if len(times) == 0 && p.Time != "" {
+			times = []string{p.Time}
+		}
+		name := p.Label
+		if name == "" {
+			name = "Todos os servidores"
+		}
+		st.Summaries = append(st.Summaries, summaryIn{ID: r.ID, Name: name, AgentIDs: uniqIDs(p.AgentIDs), RouterJobIDs: uniqIDs(p.RouterJobIDs), Enabled: r.Enabled, Times: nonNil(times), Timezone: p.Timezone,
+			ChannelIDs: r.ChannelIDs, OnlyProblems: p.OnlyProblems, AttachPDF: p.AttachPDF, AttachLogs: p.AttachLogs, WaitMinutes: p.WaitMin})
+	}
+	for _, k := range []string{"job", "offline"} {
 		r, err := s.Store.ManagedRule(ctx, k)
 		if err != nil {
 			return st, err
@@ -72,12 +96,6 @@ func (s *Server) loadStrategy(ctx context.Context) (strategy, error) {
 		switch k {
 		case "job":
 			st.PerJob = perJobIn{Enabled: r.Enabled, Events: nonNil(p.Events), ChannelIDs: r.ChannelIDs, AttachPDF: p.AttachPDF, AttachLogs: p.AttachLogs}
-		case "summary":
-			times := p.Times
-			if len(times) == 0 && p.Time != "" {
-				times = []string{p.Time}
-			}
-			st.Summary = summaryIn{Enabled: r.Enabled, Times: nonNil(times), Timezone: p.Timezone, ChannelIDs: r.ChannelIDs, OnlyProblems: p.OnlyProblems, AttachPDF: p.AttachPDF, AttachLogs: p.AttachLogs, WaitMinutes: p.WaitMin}
 		case "offline":
 			st.Offline = offlineIn{Enabled: r.Enabled, Minutes: p.OfflineMin, ChannelIDs: r.ChannelIDs}
 		}
@@ -158,45 +176,21 @@ func (s *Server) saveStrategy(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 400, msg)
 		return
 	}
-	// resumo
-	sm := &in.Summary
-	seen := map[string]bool{}
-	var times []string
-	for _, t := range sm.Times {
-		t = strings.TrimSpace(t)
-		if !timeRE.MatchString(t) {
-			writeErr(w, 400, "Resumo: horário inválido (use HH:MM)")
+	// resumos
+	if len(in.Summaries) > 30 {
+		writeErr(w, 400, "Resumo: no máximo 30 resumos consolidados")
+		return
+	}
+	names := map[string]bool{}
+	tz := "America/Sao_Paulo"
+	for i := range in.Summaries {
+		if msg = s.checkSummary(ctx, &in.Summaries[i], names); msg != "" {
+			writeErr(w, 400, msg)
 			return
 		}
-		if !seen[t] {
-			seen[t] = true
-			times = append(times, t)
+		if i == 0 {
+			tz = in.Summaries[i].Timezone
 		}
-	}
-	sort.Strings(times)
-	if len(times) > 6 {
-		writeErr(w, 400, "Resumo: no máximo 6 horários por dia")
-		return
-	}
-	if sm.Enabled && len(times) == 0 {
-		writeErr(w, 400, "Resumo: escolha pelo menos um horário")
-		return
-	}
-	sm.Times = nonNil(times)
-	if sm.Timezone == "" {
-		sm.Timezone = "America/Sao_Paulo"
-	}
-	if _, err := time.LoadLocation(sm.Timezone); err != nil {
-		writeErr(w, 400, "Resumo: fuso horário inválido")
-		return
-	}
-	if sm.WaitMinutes < 0 || sm.WaitMinutes > 240 {
-		writeErr(w, 400, "Resumo: a espera pelos jobs em andamento vai de 0 a 240 minutos")
-		return
-	}
-	if sm.ChannelIDs, msg = s.checkChannels(ctx, sm.ChannelIDs, sm.Enabled, "Resumo"); msg != "" {
-		writeErr(w, 400, msg)
-		return
 	}
 	// agente offline
 	of := &in.Offline
@@ -213,15 +207,21 @@ func (s *Server) saveStrategy(w http.ResponseWriter, r *http.Request, cu *ctxUse
 	}
 
 	rules := map[string]*store.Rule{
-		"job":     {Event: "run_any", Enabled: in.PerJob.Enabled, ChannelIDs: in.PerJob.ChannelIDs, Params: store.RuleParams{Events: in.PerJob.Events, AttachPDF: in.PerJob.AttachPDF, AttachLogs: in.PerJob.AttachLogs, Timezone: sm.Timezone}},
-		"summary": {Event: "daily_report", Enabled: sm.Enabled, ChannelIDs: sm.ChannelIDs, Params: store.RuleParams{Times: sm.Times, Timezone: sm.Timezone, OnlyProblems: sm.OnlyProblems, AttachPDF: sm.AttachPDF, AttachLogs: sm.AttachLogs, WaitMin: sm.WaitMinutes}},
-		"offline": {Event: "agent_offline", Enabled: of.Enabled, ChannelIDs: of.ChannelIDs, Params: store.RuleParams{OfflineMin: of.Minutes, Timezone: sm.Timezone}},
+		"job":     {Event: "run_any", Enabled: in.PerJob.Enabled, ChannelIDs: in.PerJob.ChannelIDs, Params: store.RuleParams{Events: in.PerJob.Events, AttachPDF: in.PerJob.AttachPDF, AttachLogs: in.PerJob.AttachLogs, Timezone: tz}},
+		"offline": {Event: "agent_offline", Enabled: of.Enabled, ChannelIDs: of.ChannelIDs, Params: store.RuleParams{OfflineMin: of.Minutes, Timezone: tz}},
 	}
-	for _, k := range []string{"job", "summary", "offline"} {
+	for _, k := range []string{"job", "offline"} {
 		if err := s.upsertManaged(ctx, k, rules[k]); err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
+	}
+	if msg, err := s.saveSummaries(ctx, in.Summaries); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	} else if msg != "" {
+		writeErr(w, 400, msg)
+		return
 	}
 	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "notify.strategy", strategySummary(in), s.clientIP(r))
 	st, _ := s.loadStrategy(ctx)
@@ -235,7 +235,11 @@ func strategySummary(in strategy) string {
 		}
 		return "desligado"
 	}
-	return "a cada job: " + on(in.PerJob.Enabled) + " (" + strings.Join(in.PerJob.Events, ",") + ") · resumo: " + on(in.Summary.Enabled) + " (" + strings.Join(in.Summary.Times, ",") + ") · offline: " + on(in.Offline.Enabled)
+	var sums []string
+	for _, x := range in.Summaries {
+		sums = append(sums, x.Name+" "+on(x.Enabled)+" ("+strings.Join(x.Times, ",")+")")
+	}
+	return "a cada job: " + on(in.PerJob.Enabled) + " (" + strings.Join(in.PerJob.Events, ",") + ") · resumos: " + strings.Join(sums, "; ") + " · offline: " + on(in.Offline.Enabled)
 }
 
 // upsertManaged grava a regra gerenciada da estratégia (cria na primeira vez).
@@ -258,8 +262,8 @@ func (s *Server) upsertManaged(ctx context.Context, kind string, r *store.Rule) 
 func (s *Server) ensureStrategy(ctx context.Context) error {
 	d := defaultStrategy()
 	defaults := map[string]*store.Rule{
-		"job":     {Event: "run_any", ChannelIDs: []int64{}, Params: store.RuleParams{Events: d.PerJob.Events, AttachPDF: true, AttachLogs: true, Timezone: d.Summary.Timezone}},
-		"offline": {Event: "agent_offline", ChannelIDs: []int64{}, Params: store.RuleParams{OfflineMin: d.Offline.Minutes, Timezone: d.Summary.Timezone}},
+		"job":     {Event: "run_any", ChannelIDs: []int64{}, Params: store.RuleParams{Events: d.PerJob.Events, AttachPDF: true, AttachLogs: true, Timezone: "America/Sao_Paulo"}},
+		"offline": {Event: "agent_offline", ChannelIDs: []int64{}, Params: store.RuleParams{OfflineMin: d.Offline.Minutes, Timezone: "America/Sao_Paulo"}},
 	}
 	for _, k := range []string{"job", "offline"} {
 		r, err := s.Store.ManagedRule(ctx, k)
@@ -275,11 +279,21 @@ func (s *Server) ensureStrategy(ctx context.Context) error {
 	return nil
 }
 
-// sendSummaryNow enfileira o resumo agora (com as listas da estratégia).
+// sendSummaryNow enfileira um resumo agora (com as listas dele).
 func (s *Server) sendSummaryNow(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
-	rule, err := s.Store.ManagedRule(r.Context(), "summary")
-	if err != nil || rule == nil || len(rule.ChannelIDs) == 0 {
-		writeErr(w, 409, "salve o resumo consolidado com pelo menos uma lista de destinatários primeiro")
+	var in struct {
+		ID int64 `json:"id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	rule, err := s.Store.GetRule(r.Context(), in.ID)
+	if err != nil || rule.Managed != "summary" {
+		writeErr(w, 404, "resumo não encontrado: salve a estratégia primeiro")
+		return
+	}
+	if len(rule.ChannelIDs) == 0 {
+		writeErr(w, 409, "escolha pelo menos uma lista de destinatários para este resumo e salve a estratégia")
 		return
 	}
 	if s.Notifier == nil {
@@ -290,8 +304,143 @@ func (s *Server) sendSummaryNow(w http.ResponseWriter, r *http.Request, cu *ctxU
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.summary_now", "", s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.summary_now", rule.Params.Label, s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// checkSummary confere e normaliza um resumo (nome único, horários, fuso, espera, servidores, roteadores e listas).
+func (s *Server) checkSummary(ctx context.Context, sm *summaryIn, names map[string]bool) string {
+	sm.Name = strings.TrimSpace(sm.Name)
+	if sm.Name == "" {
+		return "Resumo: dê um nome a cada resumo (por exemplo, o nome do cliente)"
+	}
+	if len([]rune(sm.Name)) > 80 {
+		return "Resumo: o nome vai até 80 caracteres"
+	}
+	if k := strings.ToLower(sm.Name); names[k] {
+		return "Resumo: já existe um resumo chamado " + sm.Name
+	} else {
+		names[k] = true
+	}
+	what := "Resumo " + sm.Name
+	seen := map[string]bool{}
+	var times []string
+	for _, t := range sm.Times {
+		t = strings.TrimSpace(t)
+		if !timeRE.MatchString(t) {
+			return what + ": horário inválido (use HH:MM)"
+		}
+		if !seen[t] {
+			seen[t] = true
+			times = append(times, t)
+		}
+	}
+	sort.Strings(times)
+	if len(times) > 6 {
+		return what + ": no máximo 6 horários por dia"
+	}
+	if sm.Enabled && len(times) == 0 {
+		return what + ": escolha pelo menos um horário"
+	}
+	sm.Times = nonNil(times)
+	if sm.Timezone == "" {
+		sm.Timezone = "America/Sao_Paulo"
+	}
+	if _, err := time.LoadLocation(sm.Timezone); err != nil {
+		return what + ": fuso horário inválido"
+	}
+	if sm.WaitMinutes < 0 || sm.WaitMinutes > 240 {
+		return what + ": a espera pelos jobs em andamento vai de 0 a 240 minutos"
+	}
+	agents, err := s.Store.ListAgents(ctx)
+	if err != nil {
+		return "erro interno"
+	}
+	okAgent := map[int64]bool{}
+	for _, a := range agents {
+		okAgent[a.ID] = true
+	}
+	sm.AgentIDs = uniqIDs(sm.AgentIDs)
+	for _, id := range sm.AgentIDs {
+		if !okAgent[id] {
+			return what + ": servidor não encontrado"
+		}
+	}
+	sm.RouterJobIDs = uniqIDs(sm.RouterJobIDs)
+	for _, id := range sm.RouterJobIDs {
+		j, err := s.Store.GetJob(ctx, id)
+		if err != nil || j.Kind != "mikrotik" {
+			return what + ": roteador MikroTik não encontrado"
+		}
+	}
+	var msg string
+	if sm.ChannelIDs, msg = s.checkChannels(ctx, sm.ChannelIDs, sm.Enabled, what); msg != "" {
+		return msg
+	}
+	return ""
+}
+
+func uniqIDs(ids []int64) []int64 {
+	seen := map[int64]bool{}
+	out := []int64{}
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// saveSummaries grava os resumos: atualiza os que vieram com id, cria os novos e apaga os que saíram da lista.
+func (s *Server) saveSummaries(ctx context.Context, in []summaryIn) (string, error) {
+	old, err := s.Store.ManagedRules(ctx, "summary")
+	if err != nil {
+		return "", err
+	}
+	known := map[int64]bool{}
+	for _, r := range old {
+		known[r.ID] = true
+	}
+	keep := map[int64]bool{}
+	// os nomes são únicos: primeiro dá um nome provisório aos que continuam, para trocas de nome entre resumos não colidirem
+	for _, sm := range in {
+		if sm.ID > 0 {
+			if !known[sm.ID] {
+				return "Resumo " + sm.Name + ": não encontrado (recarregue a página)", nil
+			}
+			keep[sm.ID] = true
+		}
+	}
+	for _, r := range old {
+		if !keep[r.ID] {
+			if err := s.Store.DeleteRule(ctx, r.ID); err != nil {
+				return "", err
+			}
+			continue
+		}
+		r.Name = fmt.Sprintf("%s #%d", summaryRuleName("provisório"), r.ID)
+		if err := s.Store.UpdateRule(ctx, &r); err != nil {
+			return "", err
+		}
+	}
+	for _, sm := range in {
+		r := &store.Rule{ID: sm.ID, Name: summaryRuleName(sm.Name), Event: "daily_report", Managed: "summary", Enabled: sm.Enabled, JobIDs: []int64{}, ChannelIDs: sm.ChannelIDs,
+			Params: store.RuleParams{Times: sm.Times, Timezone: sm.Timezone, OnlyProblems: sm.OnlyProblems, AttachPDF: sm.AttachPDF, AttachLogs: sm.AttachLogs, WaitMin: sm.WaitMinutes,
+				AgentIDs: sm.AgentIDs, RouterJobIDs: sm.RouterJobIDs, Label: sm.Name}}
+		if sm.ID > 0 {
+			err = s.Store.UpdateRule(ctx, r)
+		} else {
+			_, err = s.Store.CreateRule(ctx, r)
+		}
+		if err == store.ErrDuplicate {
+			return "Resumo " + sm.Name + ": o nome já está em uso por outra regra", nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // ------------------------------------------------------------------ ajuste por job

@@ -51,6 +51,24 @@ func (s *Store) SetJobNotify(ctx context.Context, jobID int64, n JobNotify) erro
 	return err
 }
 
+// ManagedRules devolve as regras gerenciadas de um tipo (os resumos consolidados podem ser vários), na ordem de criação.
+func (s *Store) ManagedRules(ctx context.Context, kind string) ([]Rule, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+ruleCols+" FROM notification_rules WHERE managed=? ORDER BY id", kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Rule{}
+	for rows.Next() {
+		r, err := scanRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
 // ManagedRule devolve a regra gerenciada da estratégia (nil se ainda não existe).
 func (s *Store) ManagedRule(ctx context.Context, kind string) (*Rule, error) {
 	r, err := scanRule(s.DB.QueryRowContext(ctx, "SELECT "+ruleCols+" FROM notification_rules WHERE managed=? ORDER BY id LIMIT 1", kind))

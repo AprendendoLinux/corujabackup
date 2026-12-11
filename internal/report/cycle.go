@@ -12,15 +12,6 @@ type Image struct {
 	Data []byte
 }
 
-// Images devolve os gráficos do e-mail do relatório (rosca dos estados e histórico por dia).
-func (d Daily) Images() []Image {
-	out := []Image{{CID: "grafico-estados", MIME: "image/png", Data: DonutPNG(d.Counts, d.Brand, 150)}}
-	if len(d.History) > 0 {
-		out = append(out, Image{CID: "grafico-historico", MIME: "image/png", Data: HistoryPNG(d.History, d.Brand, 592, 170)})
-	}
-	return out
-}
-
 // TotalDuration soma a duração das execuções que terminaram.
 func (d Daily) TotalDuration() time.Duration {
 	var t time.Duration
@@ -67,6 +58,9 @@ func FmtDuration(t time.Duration) string {
 // Title é o título do relatório.
 func (d Daily) Title() string {
 	if d.Cycle {
+		if d.Label != "" {
+			return "Resumo dos backups · " + d.Label
+		}
 		return "Resumo dos backups"
 	}
 	return "Relatório diário de backup"

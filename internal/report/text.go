@@ -159,20 +159,67 @@ func (e RunEvent) Telegram() string {
 
 func (e RunEvent) Text() string {
 	r, loc := e.Run, e.loc()
-	s := fmt.Sprintf("%s\n\nJob: %s\nAgente: %s\nEstado: %s\nInício: %s\nDuração: %s\n", e.Subject(), r.Job, r.Agent, StatusLabel(r.Status), fmtTime(r.StartedAt, loc), fmtDur(r.StartedAt, r.FinishedAt))
-	if r.BytesOut > 0 {
-		s += "Arquivo: " + FmtBytes(r.BytesOut) + "\n"
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s\n%s · %s\n%s\n\n", strings.ToUpper(e.Headline()), r.Job, r.Agent, capitalize(e.When()))
+	if lead := e.Lead(); lead != "" {
+		sb.WriteString(lead + "\n\n")
 	}
-	switch r.CloudStatus {
-	case "ok":
-		s += "Nuvem: enviada e conferida (" + r.VerifiedBy + ")\n"
-	case "failed":
-		s += "Nuvem: o envio falhou\n"
+	for _, t := range e.tiles() {
+		fmt.Fprintf(&sb, "%s: %s (%s)\n", t.label, t.value, t.sub)
 	}
-	if r.Error != "" {
-		s += "\n" + r.Error + "\n"
+	if r.Error != "" && r.Status != "ok" {
+		sb.WriteString("\nO que aconteceu: " + r.Error + "\n")
+		if r.Hint != "" {
+			sb.WriteString("O que fazer: " + r.Hint + "\n")
+		}
 	}
-	return s + fmt.Sprintf("\n%s - Versão %s%s\n", e.Name, e.Version, e.Brand.Credit())
+	if g := e.guarantees(); len(g) > 0 {
+		sb.WriteString("\nO que foi garantido:\n")
+		for _, it := range g {
+			m := "[ok]"
+			if !it.ok {
+				m = "[X]"
+			}
+			fmt.Fprintf(&sb, "  %s %s\n", m, it.title)
+		}
+	}
+	if r.CloudStatus == "ok" && r.VerifiedBy != "" && len(r.Steps) == 0 {
+		fmt.Fprintf(&sb, "  Storage: %s, conferido (%s)\n", firstNonEmpty(r.Dest, "enviado"), r.VerifiedBy)
+	}
+	if len(r.Steps) > 0 {
+		sb.WriteString("\nEtapas:\n")
+		for _, st := range r.Steps {
+			fmt.Fprintf(&sb, "  %s: %s · %s · %s · %s\n", e.StepName(st), StatusLabel(st.Status), timeRange(st, loc), FmtDuration(st.Duration()), FmtBytes(st.BytesOut))
+		}
+	}
+	for _, u := range e.units() {
+		d := detailOf(u)
+		if !d.HasDBs() {
+			continue
+		}
+		saved, total, tested, ok := d.DBCounts()
+		fmt.Fprintf(&sb, "\nBancos de dados (%s): %d de %d salvos", e.StepName(u), saved, total)
+		if tested > 0 {
+			fmt.Fprintf(&sb, ", %d restaurados no teste", ok)
+		}
+		sb.WriteString("\n")
+		for _, x := range d.DBs {
+			st := "salvo"
+			if !x.Saved {
+				st = "NÃO SALVO"
+			}
+			if x.Restore == "ok" || x.Restore == "retry" {
+				st += ", restauração conferida"
+			} else if x.Restore == "failed" {
+				st += ", restauração FALHOU"
+			}
+			fmt.Fprintf(&sb, "  %s: %s, %s tabela(s), %s\n", x.Name, FmtBytes(x.Bytes), tablesOf(x), st)
+		}
+	}
+	if n := e.attachNote(); n != "" {
+		sb.WriteString("\n" + n + "\n")
+	}
+	return sb.String() + fmt.Sprintf("\n%s - Versão %s%s\n", e.Name, e.Version, e.Brand.Credit())
 }
 
 func (e AgentEvent) Telegram() string {

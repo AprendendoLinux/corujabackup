@@ -137,3 +137,95 @@ func (s *Service) logsZip(ctx context.Context, runs []store.Run, loc *time.Locat
 	}
 	return buf.Bytes(), nil
 }
+
+// detailOf lê do log de uma execução o que o relatório mostra (bancos, pastas, roteador e garantias).
+func (s *Service) detailOf(ctx context.Context, runID int64) *report.RunDetail {
+	logs, err := s.Store.RunLogs(ctx, runID)
+	if err != nil || len(logs) == 0 {
+		return nil
+	}
+	lines := make([]report.LogLine, len(logs))
+	for i, l := range logs {
+		lines[i] = report.LogLine{Level: l.Level, Text: l.Text}
+	}
+	d := report.ParseLog(lines)
+	return &d
+}
+
+// runRow monta a execução para o relatório, com o detalhe lido do log e, num job com várias etapas, cada etapa.
+func (s *Service) runRow(ctx context.Context, run store.Run, kind string) report.RunRow {
+	row := rowFrom(run, kind)
+	row.Detail = s.detailOf(ctx, run.ID)
+	if steps, err := s.Store.RunsOfGroup(ctx, run.UID); err == nil && len(steps) > 0 {
+		for _, st := range steps {
+			sk := ""
+			if j, err := s.Store.GetJob(ctx, st.JobID); err == nil && j != nil {
+				sk = j.Kind
+			}
+			sr := rowFrom(st, sk)
+			sr.Detail = s.detailOf(ctx, st.ID)
+			row.Steps = append(row.Steps, sr)
+		}
+	}
+	return row
+}
+
+// jobHistory devolve as últimas execuções terminadas do mesmo job (até 14, a mais antiga primeiro), até esta.
+func (s *Service) jobHistory(ctx context.Context, run store.Run, kind string) []report.RunRow {
+	runs, err := s.Store.ListRunsOf(ctx, 0, run.JobID, "", time.Time{}, time.Time{}, 40)
+	if err != nil {
+		return nil
+	}
+	var out []report.RunRow
+	for _, r := range runs {
+		if r.ID > run.ID || r.GroupUID != "" {
+			continue
+		}
+		switch r.Status {
+		case "ok", "warning", "failed":
+		default:
+			continue
+		}
+		out = append(out, rowFrom(r, kind))
+		if len(out) == 14 {
+			break
+		}
+	}
+	report.SortHistory(out)
+	return out
+}
+
+// scopedRuns são as execuções (do job principal) do intervalo que o resumo cobre.
+func (s *Service) scopedRuns(ctx context.Context, from, to time.Time, p store.RuleParams) []store.Run {
+	runs, err := s.Store.RunsBetween(ctx, from, to)
+	if err != nil {
+		return nil
+	}
+	if !p.Scoped() {
+		return runs
+	}
+	kind := map[int64]string{}
+	if jobs, err := s.Store.ListJobs(ctx); err == nil {
+		for _, j := range jobs {
+			kind[j.ID] = j.Kind
+		}
+	}
+	var out []store.Run
+	for _, r := range runs {
+		if p.Covers(r.AgentID, r.JobID, kind[r.JobID]) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// busyRuns conta as execuções do ciclo, cobertas pelo resumo, que ainda estão na fila ou rodando.
+func (s *Service) busyRuns(ctx context.Context, from, to time.Time, p store.RuleParams) int {
+	n := 0
+	for _, r := range s.scopedRuns(ctx, from, to, p) {
+		if r.Status == "queued" || r.Status == "running" {
+			n++
+		}
+	}
+	return n
+}

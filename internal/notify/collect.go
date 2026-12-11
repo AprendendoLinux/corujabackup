@@ -126,7 +126,7 @@ func lum(hex string) float64 {
 func rowFrom(r store.Run, kind string) report.RunRow {
 	return report.RunRow{ID: r.ID, Job: r.JobName, Agent: r.AgentName, Kind: kind, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Scheduled: r.ScheduledFor,
 		BytesOut: r.BytesOutput, Files: r.Files, CloudStatus: r.CloudStatus, CloudPath: r.CloudPath, VerifiedBy: r.CloudVerifiedBy, Error: r.Error, Hint: r.Hint, OutputName: r.OutputName,
-		BackupKind: r.BackupKind, Dest: r.DestName}
+		BackupKind: r.BackupKind, Dest: r.DestName, BytesSource: r.BytesSource, CopiesTotal: r.CopiesTotal, CopiesOK: r.CopiesOK}
 }
 
 const onlineWindow = 90 * time.Second
@@ -142,20 +142,55 @@ func Collect(ctx context.Context, st *store.Store, brand report.Brand, now time.
 // CollectRange monta o relatório das execuções que começaram em [from, to) (um ciclo da estratégia); o resto (jobs,
 // agentes, nuvens) é o estado em "now".
 func CollectRange(ctx context.Context, st *store.Store, brand report.Brand, now, from, to time.Time, loc *time.Location) (*report.Daily, error) {
-	runs, err := st.RunsBetween(ctx, from, to)
-	if err != nil {
-		return nil, err
-	}
-	jobs, err := st.ListJobs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	jobs = store.TopLevel(jobs)
-	last, _ := st.LastRuns(ctx)
-	agents, _ := st.ListAgents(ctx)
-	clouds, _ := st.ListClouds(ctx)
+	return CollectScoped(ctx, st, brand, now, from, to, loc, store.RuleParams{})
+}
 
-	d := &report.Daily{Brand: brand, Loc: loc, Generated: now, From: from, To: to}
+// CollectScoped é o CollectRange de um resumo que cobre só alguns servidores e roteadores (p.AgentIDs e
+// p.RouterJobIDs; vazios = todos). Os storages só entram no resumo de todos os servidores.
+func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now, from, to time.Time, loc *time.Location, p store.RuleParams) (*report.Daily, error) {
+	allRuns, err := st.RunsBetween(ctx, from, to)
+	if err != nil {
+		return nil, err
+	}
+	allJobs, err := st.ListJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kindOf := map[int64]string{}
+	for _, j := range allJobs {
+		kindOf[j.ID] = j.Kind
+	}
+	var jobs []store.Job
+	hostOf := map[int64]bool{} // agentes que fazem algum backup coberto pelo resumo
+	for _, j := range store.TopLevel(allJobs) {
+		if p.Covers(j.AgentID, j.ID, j.Kind) {
+			jobs = append(jobs, j)
+			hostOf[j.AgentID] = true
+		}
+	}
+	for _, id := range p.AgentIDs {
+		hostOf[id] = true
+	}
+	var runs []store.Run
+	for _, r := range allRuns {
+		if p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
+			runs = append(runs, r)
+		}
+	}
+	last, _ := st.LastRuns(ctx)
+	allAgents, _ := st.ListAgents(ctx)
+	var agents []store.Agent
+	for _, a := range allAgents {
+		if !p.Scoped() || hostOf[a.ID] {
+			agents = append(agents, a)
+		}
+	}
+	var clouds []store.CloudAccount
+	if !p.Scoped() {
+		clouds, _ = st.ListClouds(ctx)
+	}
+
+	d := &report.Daily{Brand: brand, Loc: loc, Generated: now, From: from, To: to, Label: p.Label, Scoped: p.Scoped()}
 	agentName := map[int64]string{}
 	for _, a := range agents {
 		agentName[a.ID] = a.Name
@@ -249,7 +284,9 @@ func CollectRange(ctx context.Context, st *store.Store, brand report.Brand, now,
 	if hist, err := st.RunsBetween(ctx, now.AddDate(0, 0, -HistoryDays), now); err == nil {
 		rows := make([]report.RunRow, 0, len(hist))
 		for _, r := range hist {
-			rows = append(rows, rowFrom(r, kind[r.JobID]))
+			if p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
+				rows = append(rows, rowFrom(r, kindOf[r.JobID]))
+			}
 		}
 		d.History = report.History(rows, now, HistoryDays, loc)
 	}

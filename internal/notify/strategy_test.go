@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"mime"
 	"strings"
 	"testing"
 	"time"
@@ -68,8 +69,9 @@ func TestEstrategiaACadaJob(t *testing.T) {
 	if !strings.HasPrefix(pdf, "%PDF") || !strings.Contains(log, "linha de erro f1") || !strings.Contains(log, "Erro: o destino recusou") {
 		t.Fatalf("anexos do aviso: %v", keys(parts))
 	}
-	if !strings.Contains(parts["text/html"], "Últimas linhas do log") || !strings.Contains(parts["text/html"], "Anexos.") {
-		t.Fatal("e-mail sem o trecho do log ou a nota dos anexos")
+	// para o cliente final: o que aconteceu e a nota dos anexos, sem linhas de log no corpo (o log vai anexo)
+	if h := parts["text/html"]; strings.Contains(h, "linha de erro f1") || !strings.Contains(h, "O que aconteceu") || !strings.Contains(h, "o destino recusou") || !strings.Contains(h, "Anexos.") {
+		t.Fatal("e-mail da falha: sem o que aconteceu, sem a nota dos anexos ou com log no corpo")
 	}
 	// sucesso não está nos eventos: nada
 	r.svc.OnRunFinished(ctx, r.run("o1", "ok", r.now.Add(-9*time.Minute), true, ""))
@@ -144,7 +146,7 @@ func TestResumoConsolidadoComVariosHorariosECiclo(t *testing.T) {
 	}
 	m, parts := parseMail(t, ms[0].Data)
 	subj := m.Header.Get("Subject")
-	if !strings.Contains(parts["text/html"], "Resumo dos backups") || !strings.Contains(parts["text/html"], "cid:grafico-estados") || !strings.HasPrefix(parts["image/png:grafico-estados"], "\x89PNG") {
+	if !strings.Contains(parts["text/html"], "Resumo dos backups") || !strings.Contains(parts["text/html"], "cid:grafico-historico") || !strings.HasPrefix(parts["image/png:grafico-historico"], "\x89PNG") || strings.Contains(parts["text/html"], "linha de erro") {
 		t.Fatalf("e-mail do resumo: %s %v", subj, keys(parts))
 	}
 	var z []byte
@@ -188,6 +190,62 @@ func TestResumoConsolidadoComVariosHorariosECiclo(t *testing.T) {
 	}
 	if !refs["2026-11-26 07:00"] || !refs["2026-11-26 19:00"] {
 		t.Fatalf("um envio por horário: %v", refs)
+	}
+}
+
+func TestResumoPorClienteSoComOsServidoresDele(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	srv := newFakeSMTP(t, "starttls", "relay@x.com", "segredo-smtp")
+	mail := r.emailChannel("mail", srv.Port())
+	sp, _ := time.LoadLocation("America/Sao_Paulo")
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 26, h, m, 0, 0, sp) }
+	base := store.RuleParams{Times: []string{"07:00"}, Timezone: "America/Sao_Paulo", AttachPDF: true, AttachLogs: true}
+	a, b := base, base
+	a.AgentIDs, a.Label = []int64{r.agent.ID}, "Cliente A"
+	b.AgentIDs, b.Label = []int64{r.agent.ID + 999}, "Cliente B"
+	if _, err := r.st.CreateRule(ctx, &store.Rule{Name: "Resumo A", Event: "daily_report", Managed: "summary", Enabled: true, ChannelIDs: []int64{mail}, Params: a}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.CreateRule(ctx, &store.Rule{Name: "Resumo B", Event: "daily_report", Managed: "summary", Enabled: true, ChannelIDs: []int64{mail}, Params: b}); err != nil {
+		t.Fatal(err)
+	}
+	r.run("noite", "ok", at(2, 0), true, "")
+	r.now = at(7, 1).UTC()
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	ms := srv.Messages()
+	if len(ms) != 2 {
+		t.Fatalf("um resumo por cliente: %d", len(ms))
+	}
+	got := map[string]string{}
+	zips := map[string]bool{}
+	for _, m := range ms {
+		h, parts := parseMail(t, m.Data)
+		subj, _ := new(mime.WordDecoder).DecodeHeader(h.Header.Get("Subject"))
+		for k := range parts {
+			if strings.HasPrefix(k, "application/zip:") {
+				zips[subj] = true
+			}
+		}
+		got[subj] = parts["text/html"]
+	}
+	var htmlA, htmlB, subjA string
+	for s, h := range got {
+		if strings.Contains(s, "Cliente A") {
+			htmlA, subjA = h, s
+		} else if strings.Contains(s, "Cliente B") {
+			htmlB = h
+		}
+	}
+	if htmlA == "" || htmlB == "" {
+		t.Fatalf("assuntos com o nome do resumo: %v", keys(got))
+	}
+	if !strings.Contains(htmlA, "1 servidor") || !strings.Contains(htmlA, "Todos os backups concluídos com sucesso") || !zips[subjA] {
+		t.Fatal("o resumo do cliente A traz o backup do servidor dele, com os logs")
+	}
+	if !strings.Contains(htmlB, "Nenhum backup rodou neste período") {
+		t.Fatal("o resumo do cliente B não traz os servidores dos outros")
 	}
 }
 

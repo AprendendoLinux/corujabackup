@@ -67,7 +67,12 @@ type RunRow struct {
 	OutputName  string
 	BackupKind  string   // full | incremental
 	Dest        string   // storage em que o backup ficou ("nas-cpd › /volume1/backup")
-	LogTail     []string // últimas linhas do log (detalhe no PDF e no e-mail de falha)
+	LogTail     []string // últimas linhas do log (detalhe no PDF do resumo)
+	BytesSource int64    // tamanho dos dados de origem (antes da compactação)
+	CopiesTotal int      // cópias em outros storages
+	CopiesOK    int
+	Detail      *RunDetail // bancos, pastas, roteador e garantias (lidos do log); nil = sem detalhe
+	Steps       []RunRow   // as etapas, num job com várias etapas
 }
 
 type JobRow struct {
@@ -114,6 +119,11 @@ type Daily struct {
 	History   []DayStat // últimos 14 dias, para o gráfico do PDF
 	// Cycle: resumo da estratégia (um ciclo entre dois horários de resumo), em vez do relatório das últimas 24 h
 	Cycle bool
+	// Label: o nome do resumo (vazio = todos os servidores); Scoped: o resumo cobre só alguns servidores/roteadores
+	Label  string
+	Scoped bool
+	// compact: resumo grande demais para o e-mail; os bancos sem ressalva aparecem só pelo nome
+	compact bool
 	// o que vai anexado (aparece no fim do e-mail)
 	AttachPDF, AttachLogs bool
 }
@@ -123,18 +133,22 @@ type RunEvent struct {
 	Brand
 	Loc *time.Location
 	Run RunRow
+	// History: as últimas execuções do mesmo job (a mais antiga primeiro, incluindo esta), para o gráfico
+	History []RunRow
 	// o que vai anexado (aparece no fim do e-mail)
 	AttachPDF, AttachLog bool
+	inSummary            bool // parte do resumo consolidado (as imagens levam o id da execução)
+	compact              bool // resumo grande: bancos sem ressalva só pelo nome
 }
 
 func (e RunEvent) attachNote() string {
 	switch {
 	case e.AttachPDF && e.AttachLog:
-		return "Em anexo: o relatório desta execução em PDF e o log completo."
+		return "Em anexo: este relatório em PDF, para guardar ou imprimir, e o log técnico completo da execução (arquivo .log)."
 	case e.AttachPDF:
-		return "Em anexo: o relatório desta execução em PDF."
+		return "Em anexo: este relatório em PDF, para guardar ou imprimir."
 	case e.AttachLog:
-		return "Em anexo: o log completo desta execução."
+		return "Em anexo: o log técnico completo da execução (arquivo .log)."
 	}
 	return ""
 }
@@ -230,6 +244,9 @@ func FmtBytes(n int64) string {
 func (d Daily) OverallLabel() string {
 	switch d.Overall {
 	case "fail":
+		if d.Counts.Failed+d.Counts.Missed == 0 {
+			return "Atenção: há um alerta"
+		}
 		return "Atenção: há falhas"
 	case "warn":
 		return "Concluído com avisos"
@@ -250,7 +267,11 @@ func (d Daily) overallColor() string {
 func (d Daily) Subject() string {
 	icon := map[string]string{"ok": "🟢", "warn": "🟡", "fail": "🔴"}[d.Overall]
 	if d.Cycle {
-		return fmt.Sprintf("%s Resumo dos backups · %s · %s", icon, d.To.In(d.loc()).Format("02/01/2006 15:04"), d.OverallLabel())
+		lbl := ""
+		if d.Label != "" {
+			lbl = d.Label + " · "
+		}
+		return fmt.Sprintf("%s Resumo dos backups · %s%s · %s", icon, lbl, d.To.In(d.loc()).Format("02/01/2006 15:04"), d.OverallLabel())
 	}
 	return fmt.Sprintf("%s Relatório de backup · %s · %s", icon, d.Generated.In(d.loc()).Format("02/01/2006"), d.OverallLabel())
 }

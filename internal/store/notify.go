@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -88,6 +89,25 @@ type RuleParams struct {
 	Times      []string `json:"times,omitempty"`        // resumo: um ou mais horários HH:MM por dia (o ciclo vai do anterior a este)
 	AttachLogs bool     `json:"attach_logs,omitempty"`  // anexar os logs das execuções
 	WaitMin    int      `json:"wait_minutes,omitempty"` // resumo: esperar até N minutos pelos jobs do ciclo ainda em andamento
+	// resumo por cliente (0.0.68): os servidores (agentes) e os roteadores MikroTik (jobs) que ele cobre; os dois vazios =
+	// todos. Um servidor escolhido entra com os jobs dele, menos os de MikroTik, que entram só escolhidos um a um.
+	AgentIDs     []int64 `json:"agent_ids,omitempty"`
+	RouterJobIDs []int64 `json:"router_job_ids,omitempty"`
+	Label        string  `json:"label,omitempty"` // o nome do resumo, como aparece no e-mail
+}
+
+// Scoped diz se o resumo cobre só alguns servidores/roteadores.
+func (p RuleParams) Scoped() bool { return len(p.AgentIDs) > 0 || len(p.RouterJobIDs) > 0 }
+
+// Covers diz se o resumo cobre um job (pelo agente dele, ou o próprio job, se for de MikroTik).
+func (p RuleParams) Covers(agentID, jobID int64, kind string) bool {
+	if !p.Scoped() {
+		return true
+	}
+	if kind == "mikrotik" {
+		return slices.Contains(p.RouterJobIDs, jobID)
+	}
+	return slices.Contains(p.AgentIDs, agentID)
 }
 
 type Rule struct {

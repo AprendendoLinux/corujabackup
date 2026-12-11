@@ -191,7 +191,7 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 				}
 				// esperar os jobs do ciclo que ainda estão rodando (até o limite escolhido)
 				if w := time.Duration(r.Params.WaitMin) * time.Minute; w > 0 && ln.Sub(slot) < w {
-					if busy, _ := s.Store.RunsBusyBetween(ctx, cycleStart(r.Params, slot, loc), slot); busy > 0 {
+					if s.busyRuns(ctx, cycleStart(r.Params, slot, loc), slot, r.Params) > 0 {
 						continue
 					}
 				}
@@ -387,16 +387,13 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 			jk = job.Kind
 		}
 		loc := s.locOf(rule.Params.Timezone)
-		row := rowFrom(*run, jk)
+		row := s.runRow(ctx, *run, jk)
 		logs := s.runLogLines(ctx, *run, loc)
-		row.LogTail = tail(logs, 12)
-		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs}
-		m := &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram()}
+		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, History: s.jobHistory(ctx, *run, jk), AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs}
+		m := &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram(), images: ev.Images()}
 		stamp := fileStamp(run, loc)
 		if rule.Params.AttachPDF {
-			full := ev
-			full.Run.LogTail = logs
-			pdf, err := full.PDF()
+			pdf, err := ev.PDF()
 			if err != nil {
 				return nil, fmt.Errorf("não foi possível gerar o PDF: %w", err)
 			}
@@ -427,7 +424,7 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		if at, err := time.ParseInLocation("2006-01-02 15:04", ref, loc); kind == "daily" && err == nil {
 			from, to = cycleStart(rule.Params, at, loc), at
 		}
-		d, err := CollectRange(ctx, s.Store, brand, now, from, to, loc)
+		d, err := CollectScoped(ctx, s.Store, brand, now, from, to, loc, rule.Params)
 		if err != nil {
 			return nil, err
 		}
@@ -435,15 +432,16 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		if kind == "daily" && rule.Params.OnlyProblems && d.Overall == "ok" {
 			return &message{skip: "tudo certo, relatório não enviado (só em caso de problemas)"}, nil
 		}
-		// as últimas linhas do log das execuções que precisam de atenção (cartões do PDF)
-		runs, _ := s.Store.RunsBetween(ctx, from, to)
+		// as execuções do resumo, com as etapas e o detalhe de cada uma (bancos, pastas, roteador)
+		runs := s.scopedRuns(ctx, from, to, rule.Params)
 		byID := map[int64]store.Run{}
 		for _, r := range runs {
 			byID[r.ID] = r
 		}
 		for i, r := range d.Runs {
-			if r.Status == "failed" || r.Status == "warning" || r.Status == "missed" {
-				d.Runs[i].LogTail = tail(s.runLogLines(ctx, byID[r.ID], loc), 18)
+			if sr, ok := byID[r.ID]; ok {
+				full := s.runRow(ctx, sr, r.Kind)
+				d.Runs[i].Detail, d.Runs[i].Steps = full.Detail, full.Steps
 			}
 		}
 		d.AttachPDF, d.AttachLogs = rule.Params.AttachPDF, rule.Params.AttachLogs && len(runs) > 0

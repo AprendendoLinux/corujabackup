@@ -39,7 +39,8 @@ func shellKind(b Brand, title, banner, bannerColor, kind, body string, hasLogo b
 	}
 	head := fmt.Sprintf(`<table role="presentation" cellpadding="0" cellspacing="0"><tr>%s<td style="vertical-align:middle;font-size:17px;font-weight:700;color:%s;letter-spacing:-0.2px">%s</td></tr></table>`, logo, b.Text, esc(b.Name))
 	var sb strings.Builder
-	fmt.Fprintf(&sb, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>%s</title></head>`, esc(title))
+	fmt.Fprintf(&sb, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>%s</title>`+
+		`%s</head>`, esc(title), emailCSS(b))
 	fmt.Fprintf(&sb, `<body style="margin:0;padding:0;background:%s;font-family:%s;color:%s;-webkit-font-smoothing:antialiased">`, b.Bg, font, b.Text)
 	fmt.Fprintf(&sb, `<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:%s"><tr><td align="center" style="padding:32px 12px">`, b.Bg)
 	fmt.Fprintf(&sb, `<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:100%%;max-width:640px;background:#ffffff;border:1px solid %s;border-radius:16px;overflow:hidden">`, b.Border)
@@ -53,7 +54,7 @@ func shellKind(b Brand, title, banner, bannerColor, kind, body string, hasLogo b
 		fmt.Fprintf(&sb, `<tr><td style="padding:24px 28px 0"><table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:%s;border-radius:12px"><tr><td style="padding:14px 16px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>%s<td style="vertical-align:middle;font-size:15px;font-weight:700;color:%s">%s</td></tr></table></td></tr></table></td></tr>`,
 			mix(bannerColor, "#ffffff", 0.9), glyph, mix(bannerColor, "#000000", 0.25), esc(banner))
 	}
-	fmt.Fprintf(&sb, `<tr><td style="padding:20px 28px 28px;font-size:14px;line-height:1.55">%s</td></tr>`, body)
+	fmt.Fprintf(&sb, `<tr><td class="cb-pad" style="padding:20px 28px 28px;font-size:14px;line-height:1.55">%s</td></tr>`, body)
 	sb.WriteString(`</table>`)
 	fmt.Fprintf(&sb, `<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:100%%;max-width:640px"><tr><td style="padding:18px 28px 0;font-size:12px;line-height:1.5;color:%s;text-align:center">%s - Versão %s%s</td></tr></table>`,
 		b.Muted, esc(b.Name), esc(b.Version), creditHTML(b))
@@ -106,142 +107,6 @@ func pct(n, total int) string {
 	return fmt.Sprintf("%.0f%%", float64(n)/float64(total)*100)
 }
 
-func (d Daily) HTML() string {
-	b, loc, c := d.Brand, d.loc(), d.Counts
-	var sb strings.Builder
-	fmt.Fprintf(&sb, `<h1 style="font-size:22px;font-weight:700;letter-spacing:-0.4px;margin:0 0 4px;color:%s">%s</h1>`, b.Text, esc(d.Title()))
-	fmt.Fprintf(&sb, `<p style="margin:0 0 6px;color:%s">Execuções de %s · gerado em %s</p>`, b.Muted, esc(d.Period()), d.Generated.In(loc).Format("02/01/2006 às 15:04"))
-
-	// resumo executivo
-	sb.WriteString(h2(b, "Resumo executivo"))
-	total, fail := c.Total(), c.Failed+c.Missed
-	rate := "—"
-	if r := c.SuccessRate(); r >= 0 {
-		rate = fmt.Sprintf("%.0f%%", r*100)
-	}
-	failColor, warnColor, runColor := b.Muted, b.Muted, b.Muted
-	if fail > 0 {
-		failColor = b.Danger
-	}
-	if c.Warning > 0 {
-		warnColor = b.Accent
-	}
-	if c.Running > 0 {
-		runColor = b.Text
-	}
-	sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>`)
-	sb.WriteString(metric(b, fmt.Sprint(total), "jobs processados", b.Text) + metric(b, fmt.Sprint(c.OK), "concluídos com sucesso", b.Ok) +
-		metric(b, fmt.Sprint(c.Warning), "com avisos", warnColor) + metric(b, fmt.Sprint(fail), "com falha", failColor))
-	sb.WriteString(`</tr><tr>`)
-	sb.WriteString(metric(b, fmt.Sprint(c.Running), "em andamento ou na fila", runColor) + metric(b, rate, "taxa de sucesso", b.Text) +
-		metric(b, FmtDuration(d.TotalDuration()), "tempo total de processamento", b.Text) + metric(b, FmtDuration(d.Wall()), "da 1ª à última execução", b.Text))
-	sb.WriteString(`</tr></table>`)
-
-	// gráficos: estados (rosca + legenda) e histórico
-	if total > 0 {
-		sb.WriteString(h2(b, "Distribuição por estado"))
-		sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>`)
-		sb.WriteString(`<td width="160" valign="middle" style="padding:4px 8px 4px 0"><img src="cid:grafico-estados" width="150" height="150" alt="Distribuição por estado" style="display:block;border:0"></td><td valign="middle"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px">`)
-		for _, it := range []struct {
-			n          int
-			label, col string
-		}{{c.OK, "Sucesso", stGood}, {c.Warning, "Com avisos", stWarn}, {c.Failed, "Falha", stCritical}, {c.Missed, "Perdido (não rodou)", stSerious}, {c.Running, "Em andamento ou na fila", "#9c9c9c"}} {
-			if it.n == 0 {
-				continue
-			}
-			fmt.Fprintf(&sb, `<tr><td style="padding:5px 0;width:18px"><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:%s"></span></td><td style="padding:5px 0">%s</td><td align="right" style="padding:5px 0;font-weight:700">%d</td><td align="right" style="padding:5px 0 5px 10px;color:%s;width:48px">%s</td></tr>`,
-				it.col, esc(it.label), it.n, b.Muted, pct(it.n, total))
-		}
-		sb.WriteString(`</table></td></tr></table>`)
-	}
-	if len(d.History) > 0 {
-		sb.WriteString(h2(b, fmt.Sprintf("Execuções nos últimos %d dias", len(d.History))))
-		sb.WriteString(`<img src="cid:grafico-historico" width="592" alt="Execuções por dia" style="display:block;width:100%;max-width:592px;height:auto;border:0">`)
-		fmt.Fprintf(&sb, `<p style="margin:6px 0 0;font-size:12px;color:%s"><span style="color:%s">■</span> sucesso &nbsp; <span style="color:%s">■</span> com avisos &nbsp; <span style="color:%s">■</span> falha &nbsp; <span style="color:%s">■</span> perdido</p>`,
-			b.Muted, stGood, stWarn, stCritical, stSerious)
-	}
-
-	if len(d.Attention) > 0 {
-		sb.WriteString(h2(b, "Precisa de atenção"))
-		fmt.Fprintf(&sb, `<div style="background:%s;border-radius:12px;padding:12px 16px">`, mix(b.Danger, "#ffffff", 0.93))
-		for _, a := range d.Attention {
-			fmt.Fprintf(&sb, `<div style="margin:4px 0;color:%s"><span style="color:%s;font-weight:700">●</span>&nbsp; %s</div>`, b.Text, b.Danger, esc(a))
-		}
-		sb.WriteString(`</div>`)
-	}
-
-	// execuções do período
-	sb.WriteString(h2(b, fmt.Sprintf("Execuções (%d)", len(d.Runs))))
-	sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr>`)
-	for _, hh := range []string{"Job", "Tipo", "Estado", "Início", "Duração", "Tamanho"} {
-		sb.WriteString(th(b, hh))
-	}
-	sb.WriteString(`</tr>`)
-	if len(d.Runs) == 0 {
-		fmt.Fprintf(&sb, `<tr><td colspan="6" style="padding:14px;color:%s;text-align:center">Nenhuma execução neste período.</td></tr>`, b.Muted)
-	}
-	for _, r := range d.Runs {
-		name := fmt.Sprintf(`<b>%s</b><div style="font-size:12px;color:%s">%s</div>`, esc(r.Job), b.Muted, esc(r.Agent))
-		if r.Dest != "" {
-			name += fmt.Sprintf(`<div style="font-size:11px;color:%s">☁ %s</div>`, b.Muted, esc(r.Dest))
-		}
-		start := fmtTime(r.StartedAt, loc)
-		if r.StartedAt == nil {
-			start = fmtTime(r.Scheduled, loc)
-		}
-		sb.WriteString("<tr>" + td(b, name) + td(b, esc(r.KindLabel())) + td(b, badge(b, r.Status)) + td(b, esc(start)) + td(b, esc(FmtDuration(r.Duration()))) + td(b, esc(FmtBytes(r.BytesOut))) + "</tr>")
-		if r.Error != "" && r.Status != "ok" {
-			fmt.Fprintf(&sb, `<tr><td colspan="6" style="padding:0 10px 10px;border-bottom:1px solid %s"><div style="padding:8px 12px;background:%s;border-radius:8px;font-size:12px;color:%s">%s</div></td></tr>`,
-				b.Border, mix(b.statusColor(r.Status), "#ffffff", 0.9), b.Text, esc(clip(r.Error, 400))+hintHTML(b, r.Hint))
-		}
-	}
-	sb.WriteString(`</table>`)
-
-	if len(d.Clouds) > 0 {
-		sb.WriteString(h2(b, "Storages"))
-		for _, cl := range d.Clouds {
-			p := 0
-			if cl.Total > 0 {
-				p = int(float64(cl.Used) / float64(cl.Total) * 100)
-			}
-			color := b.Primary
-			if p > 90 {
-				color = b.Danger
-			}
-			line := fmt.Sprintf(`<b>%s</b> <span style="color:%s">%s</span>`, esc(cl.Name), b.Muted, esc(strings.TrimSpace(cl.Type+" "+cl.Account)))
-			if cl.Status != "connected" {
-				line += fmt.Sprintf(` <span style="color:%s">· %s</span>`, b.Danger, esc(firstNonEmpty(cl.Err, "com erro")))
-			}
-			sb.WriteString(`<div style="margin:6px 0">` + line)
-			if cl.Total > 0 {
-				fmt.Fprintf(&sb, `<div style="background:%s;border-radius:6px;height:8px;margin-top:6px"><div style="background:%s;width:%d%%;height:8px;border-radius:6px"></div></div><div style="font-size:12px;color:%s">%s de %s (%d%%)</div>`, b.Border, color, p, b.Muted, FmtBytes(cl.Used), FmtBytes(cl.Total), p)
-			}
-			sb.WriteString(`</div>`)
-		}
-	}
-	if len(d.Agents) > 0 {
-		sb.WriteString(h2(b, "Agentes"))
-		sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px">`)
-		for _, a := range d.Agents {
-			st := fmt.Sprintf(`<span style="color:%s">● online</span>`, b.Ok)
-			if a.Revoked {
-				st = fmt.Sprintf(`<span style="color:%s">revogado</span>`, b.Muted)
-			} else if !a.Online {
-				st = fmt.Sprintf(`<span style="color:%s">○ offline (visto %s)</span>`, b.Danger, esc(fmtTime(a.LastSeen, loc)))
-			}
-			sb.WriteString("<tr>" + td(b, "<b>"+esc(a.Name)+"</b>") + td(b, st) + td(b, esc(a.Version)) + "</tr>")
-		}
-		sb.WriteString(`</table>`)
-	}
-	if n := d.attachNote(); n != "" {
-		sb.WriteString(note(b, n))
-	}
-	if u := link(b.BaseURL, "/#/historico"); u != "" {
-		sb.WriteString(button(b, u, "Abrir o histórico completo"))
-	}
-	return shellKind(b, d.Subject(), d.OverallLabel(), d.overallColor(), d.overallKind(), sb.String(), len(b.LogoPNG) > 0)
-}
-
 // clip corta um texto longo (sem partir caracteres).
 func clip(s string, n int) string {
 	r := []rune(strings.TrimSpace(s))
@@ -258,51 +123,6 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
-}
-
-func (e RunEvent) HTML() string {
-	b, loc, r := e.Brand, e.loc(), e.Run
-	var sb strings.Builder
-	fmt.Fprintf(&sb, `<h1 style="font-size:22px;font-weight:700;letter-spacing:-0.4px;margin:0 0 4px;color:%s">%s</h1>`, b.Text, esc(r.Job))
-	fmt.Fprintf(&sb, `<p style="margin:0 0 18px;color:%s">Agente %s · %s</p>`, b.Muted, esc(r.Agent), esc(r.KindLabel()))
-	sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>`)
-	start := fmtTime(r.StartedAt, loc)
-	if r.StartedAt == nil {
-		start = fmtTime(r.Scheduled, loc)
-	}
-	sb.WriteString(metric(b, FmtDuration(r.Duration()), "duração", b.Text) + metric(b, FmtBytes(r.BytesOut), "tamanho", b.Text) +
-		metric(b, fmtInt(r.Files), "itens", b.Text))
-	sb.WriteString(`</tr></table>`)
-	sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin-top:14px">`)
-	sb.WriteString(kv(b, "Início", esc(start)))
-	sb.WriteString(kv(b, "Fim", esc(fmtTime(r.FinishedAt, loc))))
-	if r.OutputName != "" {
-		sb.WriteString(kv(b, "Arquivo", `<span style="font-family:monospace;font-size:12px">`+esc(r.OutputName)+`</span>`))
-	}
-	switch r.CloudStatus {
-	case "ok":
-		sb.WriteString(kv(b, "Storage", fmt.Sprintf(`<span style="color:%s">✔ %s · conferido (%s)</span>`, b.Ok, esc(firstNonEmpty(r.Dest, "enviado")), esc(r.VerifiedBy))))
-	case "failed":
-		sb.WriteString(kv(b, "Storage", fmt.Sprintf(`<span style="color:%s">✖ o envio para %s falhou</span>`, b.Danger, esc(firstNonEmpty(r.Dest, "o storage")))))
-	}
-	sb.WriteString(`</table>`)
-	if r.Error != "" {
-		fmt.Fprintf(&sb, `<div style="margin-top:18px;padding:14px 16px;background:%s;border-radius:12px;color:%s"><div style="font-weight:700;margin-bottom:4px">O que aconteceu</div>%s</div>`, mix(b.statusColor(r.Status), "#ffffff", 0.9), b.Text, esc(r.Error))
-		if r.Hint != "" {
-			fmt.Fprintf(&sb, `<div style="margin-top:10px;padding:14px 16px;background:%s;border-radius:12px;color:%s;border-left:4px solid %s"><div style="font-weight:700;margin-bottom:4px">O que fazer</div>%s</div>`, mix(b.Accent, "#ffffff", 0.88), b.Text, b.Accent, strings.ReplaceAll(esc(r.Hint), "\n", "<br><br>"))
-		}
-	}
-	if len(r.LogTail) > 0 && r.Status != "ok" {
-		sb.WriteString(h2(b, "Últimas linhas do log"))
-		fmt.Fprintf(&sb, `<pre style="margin:0;padding:14px 16px;background:%s;color:%s;border-radius:12px;font-size:11.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;font-family:%s">%s</pre>`, logBg, logInk, mono, esc(strings.Join(r.LogTail, "\n")))
-	}
-	if n := e.attachNote(); n != "" {
-		sb.WriteString(note(b, n))
-	}
-	if u := link(b.BaseURL, "/#/historico"); u != "" {
-		sb.WriteString(button(b, u, "Ver o log completo"))
-	}
-	return shellKind(b, e.Subject(), StatusLabel(r.Status), b.statusColor(r.Status), r.Status, sb.String(), len(b.LogoPNG) > 0)
 }
 
 func (e AgentEvent) HTML() string {

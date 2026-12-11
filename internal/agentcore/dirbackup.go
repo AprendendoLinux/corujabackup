@@ -600,7 +600,7 @@ func (c *Core) eachFromDir(ctx context.Context, act *pb.AgentAction, al *actionL
 		if err != nil {
 			return fmt.Errorf("%s: não foi possível ler da pasta do backup: %w", rel, err)
 		}
-		vb := newVerifiedBlocks(ctxRd(ctx, rc), blockRange{{O: 0, E: m.Size, H: m.H}}, c.cfg.BackupDir)
+		vb := newVerifiedBlocks(ctxRd(ctx, readingMeter(ctx).Reader(rc)), blockRange{{O: 0, E: m.Size, H: m.H}}, c.cfg.BackupDir)
 		err = fn(h, vb, rel)
 		vb.Close()
 		rc.Close()

@@ -1,7 +1,7 @@
 import { fmtBytes } from './api'
 
 /** Andamento detalhado de uma execução (0.0.60). total 0 = ainda sem total; unit diz o que done/total contam. */
-export type RunProgressData = { done: number; total: number; unit?: 'bytes' | 'items' | ''; detail?: string; rate?: number; eta?: number; step?: number; steps?: number }
+export type RunProgressData = { done: number; total: number; unit?: 'bytes' | 'items' | 'steps' | 'seconds' | ''; detail?: string; rate?: number; eta?: number; step?: number; steps?: number }
 
 type RunLike = { status: string; phase: string; progress_pct: number; progress?: RunProgressData; cancel_requested?: boolean }
 
@@ -42,6 +42,22 @@ function fmtQty(n: number, unit?: string) {
   return unit === 'bytes' ? fmtBytes(n) : n.toLocaleString('pt-BR')
 }
 
+/** Tempo de espera, curto: "45 s", "1 min 20 s", "10 min". */
+function fmtWait(s: number) {
+  s = Math.max(0, Math.round(s))
+  if (s < 60) return `${s} s`
+  const m = Math.floor(s / 60), r = s % 60
+  return r ? `${m} min ${r} s` : `${m} min`
+}
+
+/** O que já foi feito, conforme a unidade (0.0.69: passos de uma sequência e esperas com prazo). */
+function fmtDone(p: RunProgressData) {
+  if (p.unit === 'steps') return p.total > 0 ? `passo ${Math.min(p.done + 1, p.total)} de ${p.total}` : ''
+  if (p.unit === 'seconds') return `aguardando há ${fmtWait(p.done)}${p.total > 0 ? ` · até ${fmtWait(p.total)}` : ''}`
+  if (p.done <= 0 && p.total <= 0) return ''
+  return p.total > 0 ? `${fmtQty(p.done, p.unit)} de ${fmtQty(p.total, p.unit)}` : `${fmtQty(p.done, p.unit)}${p.unit === 'bytes' ? ' lidos' : ''}`
+}
+
 function fmtRate(n: number, unit?: string) {
   if (!n) return ''
   if (unit === 'bytes') return n >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: n >= 1e8 ? 0 : 1 })} MB/s` : `${Math.round(n / 1e3)} kB/s`
@@ -64,16 +80,20 @@ export function RunProgress({ run, size = 'md' }: { run: RunLike; size?: 'sm' | 
   const pct = runPct(run)
   const label = PHASES[run.phase] ?? (run.phase ? run.phase : 'Iniciando')
   const step = p?.steps ? `Etapa ${p.step} de ${p.steps} · ` : ''
-  const qty = p && (p.done > 0 || p.total > 0) ? (p.total > 0 ? `${fmtQty(p.done, p.unit)} de ${fmtQty(p.total, p.unit)}` : `${fmtQty(p.done, p.unit)}${p.unit === 'bytes' ? ' lidos' : ''}`) : ''
-  const facts = [qty, fmtRate(p?.rate ?? 0, p?.unit), p?.eta ? `faltam ${fmtEta(p.eta)}` : ''].filter(Boolean).join(' · ')
+  const qty = p ? fmtDone(p) : ''
+  const timed = p?.unit === 'steps' || p?.unit === 'seconds' // sem velocidade nem estimativa: não fazem sentido
   const sm = size === 'sm'
+  // na versão compacta (listas), o tempo que falta vem antes da velocidade, que é cortada quando não cabe
+  const eta = !timed && p?.eta ? `faltam ${fmtEta(p.eta)}` : ''
+  const rate = timed ? '' : fmtRate(p?.rate ?? 0, p?.unit)
+  const facts = (sm ? [qty, eta, rate] : [qty, rate, eta]).filter(Boolean).join(' · ')
   return (
     <div className={sm ? 'min-w-0' : 'space-y-1'} aria-live="polite">
       <div className={`flex items-baseline justify-between gap-2 ${sm ? 'text-xs text-muted' : 'text-sm'}`}>
         <span className="min-w-0 truncate">{step}<span className={sm ? '' : 'font-medium'}>{label}</span></span>
-        {pct !== null && <span className={`shrink-0 tabular-nums ${sm ? '' : 'font-semibold'}`}>{pct}%</span>}
+        {pct !== null && p?.unit !== 'seconds' && <span className={`shrink-0 tabular-nums ${sm ? '' : 'font-semibold'}`}>{pct}%</span>}
       </div>
-      {p?.detail && <div className={`truncate text-xs text-muted ${sm ? 'max-w-64' : ''}`} title={p.detail}>{p.detail}</div>}
+      {p?.detail && <div className="truncate text-xs text-muted" title={p.detail}>{p.detail}</div>}
       <div className={`${sm ? 'mt-1 h-1' : 'h-2'} overflow-hidden rounded-full bg-border`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} aria-label={label}>
         {pct !== null
           ? <div className="h-full rounded-full bg-primary transition-[width] duration-700" style={{ width: `${Math.max(pct, 1)}%` }} />

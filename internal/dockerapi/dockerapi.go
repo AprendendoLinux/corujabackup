@@ -311,6 +311,12 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 
 // Pull baixa a imagem se ainda não existir localmente.
 func (c *Client) Pull(ctx context.Context, image string) error {
+	return c.PullProgress(ctx, image, nil)
+}
+
+// PullProgress é Pull informando o andamento (0.0.69): progress recebe os bytes já baixados e descompactados de todas as
+// camadas e o total (o dobro do tamanho das camadas, que vão aparecendo durante o download). Imagem já presente: nada.
+func (c *Client) PullProgress(ctx context.Context, image string, progress func(done, total int64)) error {
 	if err := c.do(ctx, "GET", "/images/"+pathEsc(image)+"/json", nil, nil); err == nil {
 		return nil
 	}
@@ -327,12 +333,81 @@ func (c *Client) Pull(ctx context.Context, image string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body) // o corpo só termina quando o download acaba
 	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		return &APIError{Status: resp.StatusCode, Message: strings.TrimSpace(string(b))}
 	}
-	if bytes.Contains(b, []byte(`"error"`)) {
-		return fmt.Errorf("falha ao baixar a imagem %s: %s", image, strings.TrimSpace(string(b)))
+	// o corpo é uma sequência de objetos JSON, um por evento, e só termina quando o download acaba
+	return readPull(resp.Body, image, progress)
+}
+
+// pullEvent é um evento do download de uma imagem (POST /images/create).
+type pullEvent struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Error    string `json:"error"`
+	Progress struct {
+		Current int64 `json:"current"`
+		Total   int64 `json:"total"`
+	} `json:"progressDetail"`
+}
+
+// readPull lê os eventos do download e soma o andamento das camadas: cada uma conta o que já foi baixado e o que já foi
+// descompactado (o total de cada camada entra duas vezes).
+func readPull(r io.Reader, image string, progress func(done, total int64)) error {
+	type layer struct{ size, down, extr int64 }
+	layers := map[string]*layer{}
+	var order []string
+	report := func() {
+		if progress == nil {
+			return
+		}
+		var done, total int64
+		for _, id := range order {
+			l := layers[id]
+			done += min(l.down, l.size) + min(l.extr, l.size)
+			total += 2 * l.size
+		}
+		progress(done, total)
 	}
-	return nil
+	dec := json.NewDecoder(r)
+	for {
+		var ev pullEvent
+		if err := dec.Decode(&ev); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("falha ao baixar a imagem %s: %w", image, err)
+		}
+		if ev.Error != "" {
+			return fmt.Errorf("falha ao baixar a imagem %s: %s", image, strings.TrimSpace(ev.Error))
+		}
+		if ev.ID == "" {
+			continue
+		}
+		l := layers[ev.ID]
+		if l == nil {
+			l = &layer{}
+			layers[ev.ID] = l
+			order = append(order, ev.ID)
+		}
+		switch ev.Status {
+		case "Downloading":
+			if ev.Progress.Total > 0 {
+				l.size = ev.Progress.Total
+			}
+			l.down = ev.Progress.Current
+		case "Download complete", "Verifying Checksum":
+			l.down = l.size
+		case "Extracting":
+			if ev.Progress.Total > 0 && l.size == 0 {
+				l.size = ev.Progress.Total
+			}
+			l.down, l.extr = l.size, ev.Progress.Current
+		case "Pull complete", "Already exists":
+			l.down, l.extr = l.size, l.size
+		default:
+			continue
+		}
+		report()
+	}
 }

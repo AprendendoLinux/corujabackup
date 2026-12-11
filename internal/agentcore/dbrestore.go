@@ -296,13 +296,11 @@ func (c *Core) writeDumps(ctx context.Context, act *pb.AgentAction, al *actionLo
 		want[byDB[src].Name] = src
 	}
 	n := 0
-	var total int64
-	for _, src := range act.Paths {
-		total += byDB[src].Bytes
-	}
+	// a barra acompanha a leitura do backup até o último dump pedido (0.0.69): contando só o que era gravado, ela
+	// ficava parada enquanto o agente procurava os dumps dentro do backup
 	m := MeterFrom(ctx)
-	m.Phase(PhaseRestoring, "", UnitBytes, total)
-	err = eachMember(ctx, archive, func(rel string) bool { return want[path.Base(rel)] != "" }, func(h *tar.Header, r io.Reader, rel string) error {
+	m.Phase(PhaseRestoring, fmt.Sprintf("procurando no backup o dump de %d banco(s)", len(want)), UnitBytes, fileSize(archive))
+	err = eachMemberVia(ctx, archive, m.Reader, func(rel string) bool { return want[path.Base(rel)] != "" }, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
 		}
@@ -311,8 +309,8 @@ func (c *Core) writeDumps(ctx context.Context, act *pb.AgentAction, al *actionLo
 		if err != nil {
 			return err
 		}
-		m.Detail(want[path.Base(rel)])
-		k, err := io.Copy(m.Writer(f), ctxRd(ctx, r))
+		m.Detail(fmt.Sprintf("gravando o dump de %s (%d de %d)", want[path.Base(rel)], n+1, len(want)))
+		k, err := io.Copy(f, ctxRd(ctx, r))
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -368,11 +366,14 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 		return "", err
 	}
 	fname := strings.TrimSuffix(act.FileName, ".tar.gz") + "-dumps.zip"
+	// a barra acompanha a leitura do backup até o último dump pedido (0.0.69), e não só o que já foi enviado
+	m := MeterFrom(ctx)
+	w.m = nil
 	if len(want) == 1 {
 		fname = byDB[act.Paths[0]].Name
 		w.name = fname
-		MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, byDB[act.Paths[0]].Bytes)
-		return fname, eachMember(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, _ string) error {
+		m.Phase(PhaseSending, fname, UnitBytes, fileSize(files[0]))
+		return fname, eachMemberVia(ctx, files[0], m.Reader, func(rel string) bool { return want[path.Base(rel)] }, func(h *tar.Header, r io.Reader, _ string) error {
 			if h.Typeflag != tar.TypeReg {
 				return nil
 			}
@@ -383,20 +384,17 @@ func (c *Core) dumpDownload(ctx context.Context, act *pb.AgentAction, al *action
 		})
 	}
 	w.name = fname
-	var total int64
-	for _, db := range act.Paths {
-		total += byDB[db].Bytes
-	}
-	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, total)
-	return fname, zipFlat(ctx, files[0], func(rel string) bool { return want[path.Base(rel)] }, len(want), w)
+	m.Phase(PhaseSending, fname, UnitBytes, fileSize(files[0]))
+	return fname, zipFlat(ctx, files[0], m.Reader, func(rel string) bool { return want[path.Base(rel)] }, len(want), w)
 }
 
 // zipFlat grava num .zip os arquivos de dentro do backup aceitos por keep, pelo nome sem a pasta.
 // Com n > 0, a leitura para depois de n arquivos (todos os pedidos já foram gravados).
-func zipFlat(ctx context.Context, archive string, keep func(rel string) bool, n int, w io.Writer) error {
+// wrap (ex.: o medidor de andamento) lê os bytes do .tar.gz.
+func zipFlat(ctx context.Context, archive string, wrap func(io.Reader) io.Reader, keep func(rel string) bool, n int, w io.Writer) error {
 	zw := zip.NewWriter(w)
 	done := 0
-	err := eachMember(ctx, archive, keep, func(h *tar.Header, r io.Reader, rel string) error {
+	err := eachMemberVia(ctx, archive, wrap, keep, func(h *tar.Header, r io.Reader, rel string) error {
 		if h.Typeflag != tar.TypeReg {
 			return nil
 		}

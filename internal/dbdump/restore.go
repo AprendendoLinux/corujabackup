@@ -211,9 +211,21 @@ func randHex(n int) string {
 }
 
 func waitReady(ctx context.Context, r Runner, c Config) error {
-	deadline := time.Now().Add(4 * time.Minute)
+	return waitReadyTick(ctx, r, c, nil)
+}
+
+// readyWait é o tempo máximo de espera até o banco aceitar conexões.
+const readyWait = 4 * time.Minute
+
+// waitReadyTick é waitReady informando, a cada tentativa, há quanto tempo espera (para a barra de andamento).
+func waitReadyTick(ctx context.Context, r Runner, c Config, tick func(waited time.Duration)) error {
+	start := time.Now()
+	deadline := start.Add(readyWait)
 	var last string
 	for time.Now().Before(deadline) {
+		if tick != nil {
+			tick(time.Since(start))
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

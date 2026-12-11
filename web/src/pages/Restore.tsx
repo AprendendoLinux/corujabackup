@@ -7,6 +7,7 @@ import { confirmar } from '../Dialogs'
 import { FolderList, FolderPicker } from '../Picker'
 import { Combo, ComboOption } from '../Combo'
 import { RestoreWatch } from '../RestoreWatch'
+import { RunProgress, RunProgressData } from '../Progress'
 import { MikrotikRestore } from './MikrotikRestore'
 
 type Entry = { name: string; dir: boolean; link?: boolean; size: number; modified: number; here: boolean; files?: number }
@@ -280,6 +281,9 @@ function Unrestorable({ p }: { p: RunPresence }) {
   )
 }
 
+/** Andamento da leitura do backup para montar a lista de arquivos (0.0.69). state "" = nada pedido recentemente. */
+type IndexState = { state: '' | 'starting' | 'running' | 'ok' | 'failed' | 'canceled'; phase?: string; progress_pct?: number; progress?: RunProgressData; message?: string; started_at?: string }
+
 function Browser({ me, job, run, byArchive, onPick, agents, via }: { me: User; job: Job; run: Run; byArchive: Map<string, Run>; onPick: (id: number) => void; agents: Agent[]; via: number }) {
   const viaName = via !== run.agent_id ? agents.find((a) => a.id === via)?.name ?? '' : ''
   const [dir, setDir] = useState('/')
@@ -287,6 +291,7 @@ function Browser({ me, job, run, byArchive, onPick, agents, via }: { me: User; j
   const [err, setErr] = useState('')
   const [noIndex, setNoIndex] = useState(false)
   const [indexing, setIndexing] = useState(false)
+  const [ix, setIx] = useState<IndexState | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [kinds] = useState(() => new Map<string, boolean>()) // caminho → é pasta
   const [versions, setVersions] = useState<string | null>(null)
@@ -301,12 +306,30 @@ function Browser({ me, job, run, byArchive, onPick, agents, via }: { me: User; j
     })
   }, [run, via])
   useEffect(() => { load(dir) }, [dir, load])
-  // enquanto o índice é montado, tenta de novo a cada 3 s
+  useEffect(() => { setIx(null); setIndexing(false) }, [run, via])
+  // sem a lista: a leitura pode já estar em andamento (pedida antes de recarregar a página, ou por outra pessoa)
+  useEffect(() => {
+    if (!noIndex || indexing) return
+    api<IndexState>('GET', `/api/runs/${run.id}/index${viaQ(run, via)}`).then((st) => {
+      if (st.state === 'starting' || st.state === 'running') { setIx(st); setIndexing(true) } else if (st.state === 'failed') setIx(st)
+    }).catch(() => { /* servidor antigo: fica o botão */ })
+  }, [noIndex, indexing, run, via])
+  // enquanto a lista é montada: o andamento a cada 2 s; terminou, carrega a pasta; falhou, mostra o motivo
   useEffect(() => {
     if (!indexing) return
-    const t = setInterval(() => load(dir), 3000)
+    const tick = () => api<IndexState>('GET', `/api/runs/${run.id}/index${viaQ(run, via)}`).then((st) => {
+      setIx(st)
+      if (st.state === 'failed' || st.state === 'canceled') setIndexing(false)
+      else if (st.state === 'ok' || st.state === '') load(dir)
+    }).catch(() => load(dir))
+    tick()
+    const t = setInterval(tick, 2000)
     return () => clearInterval(t)
-  }, [indexing, dir, load])
+  }, [indexing, dir, load, run, via])
+  function startIndex() {
+    setErr(''); setIx({ state: 'starting', phase: 'cataloging' })
+    api('POST', `/api/runs/${run.id}/index${viaQ(run, via)}`).then(() => setIndexing(true)).catch((x) => { setIx(null); setErr((x as ApiError).message) })
+  }
   const crumbs = dir === '/' ? [] : dir.split('/').slice(1)
   const covered = (p: string) => [...picked].some((x) => p === x || p.startsWith(x + '/'))
   async function download(r: Run, paths: string[], zip: boolean) {
@@ -348,8 +371,19 @@ function Browser({ me, job, run, byArchive, onPick, agents, via }: { me: User; j
               ? <><b>{viaName} ainda não tem a lista de arquivos deste backup.</b> Ele monta a lista lendo o arquivo inteiro do storage (num backup grande, alguns minutos; o andamento aparece aqui). Depois, fica guardada nele.</>
               : <><b>Este backup ainda não tem índice no agente.</b> Ele é de antes da 0.0.23 (ou o agente foi reinstalado). O agente pode montar o índice lendo o próprio arquivo{job.cloud_account_id ? ' (trazendo-o do storage de rede, se preciso)' : ''}.</>}
             {run.backup_kind === 'incremental' && ' Num incremental, a lista completa é montada lendo o backup full e cada incremental até este.'}
-            <div className="mt-3">{indexing ? <span className="inline-flex items-center gap-2 text-muted"><Spinner /> Montando o índice…</span>
-              : <Button onClick={() => api('POST', `/api/runs/${run.id}/index${viaQ(run, via)}`).then(() => setIndexing(true)).catch((x) => setErr((x as ApiError).message))}>{viaName ? `Ler o backup em ${viaName}` : 'Gerar índice'}</Button>}</div>
+            <div className="mt-3">
+              {indexing && ix ? (
+                <div className="max-w-xl">
+                  <RunProgress run={{ status: 'running', phase: ix.phase || 'cataloging', progress_pct: ix.progress_pct ?? 0, progress: ix.progress }} />
+                  {ix.state === 'starting' && <p className="mt-1 text-xs text-muted">pedido enviado a {viaName || 'o agente'}; o andamento aparece em instantes</p>}
+                </div>
+              ) : indexing ? <span className="inline-flex items-center gap-2 text-muted"><Spinner /> Montando o índice…</span>
+              : <>
+                {ix?.state === 'failed' && <div role="alert" className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2"><b className="text-danger">A leitura do backup falhou.</b> {ix.message}</div>}
+                {ix?.state === 'canceled' && <p className="mb-3 text-muted">A leitura do backup foi cancelada.</p>}
+                <Button onClick={startIndex}>{ix?.state === 'failed' || ix?.state === 'canceled' ? 'Tentar de novo' : viaName ? `Ler o backup em ${viaName}` : 'Gerar índice'}</Button>
+              </>}
+            </div>
           </div>
         )}
         {list && (

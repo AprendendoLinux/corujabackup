@@ -135,9 +135,11 @@ func (c *Core) download(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	if single != "" {
 		fname = path.Base(single)
 	}
-	tb, _ := selectedBytes(cat, groups)
-	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, tb)
-	w := &chunkWriter{s: s, id: act.DownloadId, name: fname, buf: make([]byte, 0, chunkSize), m: MeterFrom(ctx), al: al}
+	// a barra acompanha a leitura do backup, que é o que leva tempo (0.0.69): contando só o que já tinha sido enviado,
+	// ela ficava parada enquanto o agente atravessava o backup até o primeiro item pedido
+	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, readPlan(act, cat, groups))
+	ctx = countReading(ctx)
+	w := &chunkWriter{s: s, id: act.DownloadId, name: fname, buf: make([]byte, 0, chunkSize), al: al}
 	if single != "" {
 		found := false
 		err = c.eachSelected(ctx, act, al, cat, groups, chainShas(act), func(h *tar.Header, r io.Reader, _ string) error {

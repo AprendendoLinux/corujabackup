@@ -92,12 +92,14 @@ func (c *Core) membersDownload(ctx context.Context, act *pb.AgentAction, al *act
 		return "", err
 	}
 	keep := func(rel string) bool { return want[path.Base(rel)] }
+	m := MeterFrom(ctx) // andamento pela leitura do backup (0.0.69)
+	w.m = nil
 	if len(want) == 1 {
 		fname := act.Paths[0]
 		w.name = fname
-		MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, 0)
+		m.Phase(PhaseSending, fname, UnitBytes, fileSize(files[0]))
 		found := false
-		err := eachMember(ctx, files[0], keep, func(h *tar.Header, r io.Reader, _ string) error {
+		err := eachMemberVia(ctx, files[0], m.Reader, keep, func(h *tar.Header, r io.Reader, _ string) error {
 			if h.Typeflag != tar.TypeReg || found {
 				return nil
 			}
@@ -114,9 +116,12 @@ func (c *Core) membersDownload(ctx context.Context, act *pb.AgentAction, al *act
 	}
 	fname := strings.TrimSuffix(act.FileName, ".tar.gz") + "-arquivos.zip"
 	w.name = fname
-	MeterFrom(ctx).Phase(PhaseSending, fname, UnitBytes, 0)
-	return fname, zipFlat(ctx, files[0], keep, len(want), w)
+	m.Phase(PhaseSending, fname, UnitBytes, fileSize(files[0]))
+	return fname, zipFlat(ctx, files[0], m.Reader, keep, len(want), w)
 }
+
+// rebootWait é o tempo máximo de espera pelo roteador depois de reiniciar.
+const rebootWait = 10 * time.Minute
 
 // restoreMikrotik aplica um arquivo do backup num roteador.
 func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *actionLog) error {
@@ -154,7 +159,15 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 		return fmt.Errorf("modo de restauração desconhecido: %q", mr.Mode)
 	}
 	m := MeterFrom(ctx)
-	m.Phase(PhaseRouter, "lendo "+mr.File+" do backup", "", 0)
+	// andamento (0.0.69): cada passo da restauração conta na barra ("passo 2 de 5"); a espera pelo roteador, em segundos
+	nsteps := map[string]int{mikrotik.ModeBackupLoad: 5, mikrotik.ModeImport: 4, mikrotik.ModeResetApply: 6}[mr.Mode]
+	k := 0
+	step := func(detail string) {
+		k++
+		m.Phase(PhaseRouter, detail, UnitSteps, int64(nsteps))
+		m.Set(int64(k - 1))
+	}
+	step("lendo " + mr.File + " do backup")
 	data, err := c.memberBytes(ctx, act, al, mr.File)
 	if err != nil {
 		return err
@@ -164,7 +177,7 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 	if other {
 		where += " (outro roteador)"
 	}
-	m.Phase(PhaseRouter, "conectando a "+where, "", 0)
+	step("conectando a " + where)
 	al.logf("info", "conectando ao roteador %s com o usuário %s", where, conn.User)
 	r, err := mikrotik.Dial(ctx, conn)
 	if err != nil {
@@ -200,26 +213,26 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 		if pw == "" {
 			pw = job.BackupPassword
 		}
-		m.Phase(PhaseRouter, "enviando "+mr.File, "", 0)
+		step("enviando " + mr.File)
 		name, err := r.Upload("coruja-restaurar-"+stamp+".backup", data)
 		if err != nil {
 			return err
 		}
 		cleanup = append(cleanup, name)
 		al.logf("info", "enviado ao roteador como %s; carregando (o roteador reinicia em seguida)", name)
-		m.Phase(PhaseRouter, "carregando o .backup", "", 0)
+		step("carregando o .backup")
 		if err := r.LoadBackup(name, pw); err != nil {
 			return err
 		}
 		cleanup = nil // o roteador já está reiniciando: o arquivo fica (é pequeno; o próximo backup não o inclui)
 	case mikrotik.ModeImport:
-		m.Phase(PhaseRouter, "enviando "+mr.File, "", 0)
+		step("enviando " + mr.File)
 		name, err := r.Upload("coruja-restaurar-"+stamp+".rsc", data)
 		if err != nil {
 			return err
 		}
 		cleanup = append(cleanup, name)
-		m.Phase(PhaseRouter, "aplicando o script (/import)", "", 0)
+		step("aplicando o script (/import)")
 		al.logf("info", "aplicando %s com /import", mr.File)
 		if err := r.Import(name); err != nil {
 			return err
@@ -228,7 +241,7 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 		info, _ := r.Info()
 		return c.mikrotikDone(al, info, before)
 	case mikrotik.ModeResetApply:
-		m.Phase(PhaseRouter, "enviando os scripts", "", 0)
+		step("enviando os scripts")
 		ex, err := r.Upload("coruja-export-"+stamp+".rsc", mikrotik.ExportScript(data))
 		if err != nil {
 			return err
@@ -260,7 +273,7 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 		}
 		cleanup = append(cleanup, sc)
 		al.logf("info", "zerando o roteador e aplicando %s no boot (o acesso do usuário %s é recriado antes de tudo)", mr.File, access.User)
-		m.Phase(PhaseRouter, "zerando a configuração", "", 0)
+		step("zerando a configuração")
 		if err := r.ResetApply(sc); err != nil {
 			return err
 		}
@@ -270,19 +283,20 @@ func (c *Core) restoreMikrotik(ctx context.Context, act *pb.AgentAction, al *act
 	closed = true
 
 	al.logf("info", "aguardando o roteador reiniciar e voltar (pode levar alguns minutos)")
-	m.Phase(PhaseRebooting, where, "", 0)
+	k++
+	m.Phase(PhaseRebooting, fmt.Sprintf("passo %d de %d · %s", k, nsteps, where), UnitSeconds, int64(rebootWait/time.Second))
 	tries := []mikrotik.Config{conn}
 	if !other && job.User != "" && job.User != conn.User {
 		tries = append(tries, job)
 	}
-	back, err := mikrotik.WaitBack(ctx, 10*time.Minute, func(e time.Duration) {
-		m.Detail(fmt.Sprintf("%s · aguardando há %s", where, e.Round(time.Second)))
+	back, err := mikrotik.WaitBack(ctx, rebootWait, func(e time.Duration) {
+		m.Set(int64(e / time.Second))
 	}, tries...)
 	if err != nil {
 		return err
 	}
 	if mr.Mode == mikrotik.ModeResetApply { // o script roda no boot, às vezes depois do SSH subir: espera o fim
-		m.Phase(PhaseRouter, "aplicando a configuração do backup", "", 0)
+		step("aplicando a configuração do backup")
 		ac := tries[0]
 		ac.HostKey = back.HostKey
 		rr, err := mikrotik.Dial(ctx, ac)

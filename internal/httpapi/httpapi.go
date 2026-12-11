@@ -236,6 +236,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/runs/{id}/fetch", s.authed(roleOperator, s.fetchRun))
 	mux.HandleFunc("GET /api/runs/{id}/browse", s.authed(roleOperator, s.browseRun))
 	mux.HandleFunc("POST /api/runs/{id}/index", s.authed(roleOperator, s.indexRun))
+	mux.HandleFunc("GET /api/runs/{id}/index", s.authed(roleOperator, s.indexStatus))
 	mux.HandleFunc("POST /api/runs/{id}/restore", s.authed(roleOperator, s.restoreRun))
 	mux.HandleFunc("GET /api/jobs/{id}/versions", s.authed(roleOperator, s.jobVersions))
 	mux.HandleFunc("GET /api/jobs/{id}/presence", s.authed(roleOperator, s.jobPresence))

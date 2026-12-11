@@ -62,6 +62,7 @@ const (
 	PhaseDump        = "dumping"
 	PhaseRestoreTest = "restore_test"
 	PhaseRestore     = "restoring_db" // restauração de um banco (0.0.65): bytes do dump entregues ao servidor
+	PhaseCreate      = "creating_db"  // servidor de banco novo (0.0.69): a imagem baixada e a espera até aceitar conexões
 )
 
 func (h Hooks) log(level, f string, a ...any) {

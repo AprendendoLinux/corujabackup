@@ -489,14 +489,18 @@ func dbProgress(m *Meter) func(phase, detail, unit string, done, total int64) {
 		return nil
 	}
 	var cur, curUnit string
-	var curTotal int64
+	var curTotal, lastDone int64
 	return func(phase, detail, unit string, done, total int64) {
-		if phase != cur || unit != curUnit || total != curTotal {
-			cur, curUnit, curTotal = phase, unit, total
+		switch {
+		case phase != cur || unit != curUnit || done < lastDone: // fase nova, ou o próximo banco (recomeça do zero)
 			m.Phase(phase, detail, unit, total)
-		} else {
+		case total != curTotal: // o total cresceu (ex.: as camadas da imagem aparecem durante o download): segue a fase
+			m.SetTotal(total)
+			m.Detail(detail)
+		default:
 			m.Detail(detail)
 		}
+		cur, curUnit, curTotal, lastDone = phase, unit, total, done
 		m.Set(done)
 	}
 }

@@ -60,6 +60,15 @@ export default function Agents({ me }: { me: User }) {
     if (n && n !== a.address) act(() => api('PATCH', `/api/agents/${a.id}`, { address: n.trim() }))
   }
   const revoke = async (a: Agent) => await confirmar({ title: `Revogar "${a.name}"?`, message: 'O Server deixa de conectar nele, e ele recusa novas conexões. Para voltar, é preciso uma nova matrícula.', confirmLabel: 'Revogar', danger: true, icon: 'revogar' }) && act(() => api('POST', `/api/agents/${a.id}/revoke`))
+  // servidor em manutenção (0.0.70): os jobs saem da agenda e ficar offline não avisa, até "Retomar"
+  const pause = async (a: Agent) => await confirmar({
+    title: `Pausar "${a.name}"?`, confirmLabel: 'Pausar', icon: 'pausar',
+    message: 'Use enquanto a máquina estiver em manutenção (por exemplo, com defeito). Os backups automáticos deste agente param e nenhum horário é dado como perdido; ficar offline não gera aviso. "Executar agora" continua funcionando. Em "Retomar", tudo volta como estava, sem cobrar os horários do tempo em que esteve pausado.',
+  }) && act(() => api('POST', `/api/agents/${a.id}/pause`))
+  const resume = async (a: Agent) => await confirmar({
+    title: `Retomar "${a.name}"?`, confirmLabel: 'Retomar', icon: 'ativar',
+    message: `Os backups automáticos dele voltam à agenda e o aviso de offline volta a valer${a.offline_alert === false ? ' (se estiver ligado em Avisos)' : ''}. Se um horário de backup passou há menos de 6 horas, ele roda assim que o agente estiver conectado.`,
+  }) && act(() => api('POST', `/api/agents/${a.id}/resume`))
   const remove = async (a: Agent) => await confirmar({ title: `Excluir "${a.name}"?`, message: 'O agente é removido definitivamente do painel.', danger: true }) && act(() => api('DELETE', `/api/agents/${a.id}`))
 
   return (
@@ -87,7 +96,10 @@ export default function Agents({ me }: { me: User }) {
                 </td>
                 <td className="p-3">
                   {a.revoked_at ? <Badge tone="danger">Revogado</Badge> : a.online ? <Badge tone="ok">Online</Badge> : <Badge tone="off">Offline</Badge>}
-                  {!a.online && !a.revoked_at && <div className="mt-1 max-w-64">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
+                  {!a.revoked_at && a.paused_at && <span className="ml-1.5"><Badge tone="warn">Pausado</Badge></span>}
+                  {!a.revoked_at && a.paused_at && <div className="mt-1 max-w-64 text-xs text-muted">em manutenção desde {fmtDate(a.paused_at)}{a.paused_by ? ` (${a.paused_by})` : ''}: backups automáticos parados, sem aviso de offline</div>}
+                  {!a.revoked_at && !a.paused_at && a.offline_alert === false && <div className="mt-1 max-w-64 text-xs text-muted">{a.online ? 'sem aviso de offline' : 'desligado de propósito: sem aviso de offline'}</div>}
+                  {!a.online && !a.revoked_at && !a.paused_at && a.offline_alert !== false && <div className="mt-1 max-w-64">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
                 </td>
                 <td className="p-3 font-mono text-xs">{a.address || '—'}</td>
                 <td className="p-3 text-muted">{a.hostname || '—'}<div className="text-xs">{a.os}/{a.arch}</div></td>
@@ -97,6 +109,9 @@ export default function Agents({ me }: { me: User }) {
                   {canEdit && <Actions>
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}
                     {isAdmin && <IconButton icon="notificacoes" label="Avisos deste agente" onClick={() => setNotifyOf(a)} />}
+                    {isAdmin && !a.revoked_at && (a.paused_at
+                      ? <IconButton icon="ativar" label="Retomar (tirar da manutenção)" onClick={() => resume(a)} />
+                      : <IconButton icon="pausar" label="Pausar (máquina em manutenção)" onClick={() => pause(a)} />)}
                     <IconButton icon="editar" label="Renomear" onClick={() => rename(a)} />
                     {!a.revoked_at && <IconButton icon="revogar" label="Revogar" onClick={() => revoke(a)} />}
                     <IconButton icon="excluir" tone="danger" label="Excluir" onClick={() => remove(a)} />
@@ -125,7 +140,7 @@ export default function Agents({ me }: { me: User }) {
         </Card>
       )}
 
-      {notifyOf && <AgentNotify agent={notifyOf} lists={lists} value={notify[notifyOf.id] ?? []} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify() }} />}
+      {notifyOf && <AgentNotify agent={notifyOf} lists={lists} value={notify[notifyOf.id] ?? []} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify(); load() }} />}
 
       {modal && (
         <Modal wide title="Novo agente" onClose={() => { setModal(false); load() }}>
@@ -139,11 +154,16 @@ export default function Agents({ me }: { me: User }) {
 /** Destinatários próprios de um agente: recebem, além das da Estratégia, os avisos dos jobs dele e o de agente offline. */
 function AgentNotify({ agent, lists, value, onClose, onSaved }: { agent: Agent; lists: Channel[]; value: number[]; onClose: () => void; onSaved: () => void }) {
   const [sel, setSel] = useState<number[]>(value)
+  const [alert, setAlert] = useState(agent.offline_alert !== false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true)
-    try { await api('PUT', `/api/agents/${agent.id}/notify`, { channel_ids: sel }); onSaved() } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+    try {
+      await api('PUT', `/api/agents/${agent.id}/notify`, { channel_ids: sel })
+      if (alert !== (agent.offline_alert !== false)) await api('PUT', `/api/agents/${agent.id}/offline-alert`, { enabled: alert })
+      onSaved()
+    } catch (x) { setErr((x as ApiError).message); setBusy(false) }
   }
   return (
     <Modal title={`Avisos de ${agent.name}`} onClose={onClose}>
@@ -154,6 +174,13 @@ function AgentNotify({ agent, lists, value, onClose, onSaved }: { agent: Agent; 
           <li>o aviso de <b>agente offline</b> deste agente, no mesmo prazo.</li>
         </ul>
         <p className="text-xs text-muted">Um job em “Não avisar” não avisa ninguém. Para um cliente receber só o que é dele, cadastre-o em Notificações › Destinatários e escolha-o aqui.</p>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={alert} onChange={(e) => setAlert(e.target.checked)} />
+          <span><b>Avisar quando este agente ficar offline</b>
+            <span className="mt-0.5 block text-xs text-muted">Desmarque quando a máquina é desligada de propósito, sem horário certo (os backups dela feitos com “Executar agora”): ficar offline não avisa ninguém nem aparece em “Precisa de atenção”. Para uma máquina com defeito, use <b>Pausar</b>, que também para os backups automáticos.</span>
+            {agent.paused_at && <span className="mt-1 block text-xs text-accent">Este agente está pausado: enquanto estiver, o aviso de offline fica desligado de qualquer forma.</span>}
+          </span>
+        </label>
         <ErrorBox message={err} />
         <ListPicker channels={lists} value={sel} onChange={setSel} />
         <div className="flex justify-end gap-2">

@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"testing"
+
+	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
 // Destinatários por agente: só o administrador grava e vê; listas inexistentes são recusadas; gravar cria as regras da
@@ -54,5 +56,76 @@ func TestDestinatariosPorAgente(t *testing.T) {
 	}
 	if code, _ := op.do("PUT", path, map[string]any{"channel_ids": []int{l1}}); code != 403 {
 		t.Errorf("operador gravando os destinatários: %d", code)
+	}
+}
+
+// Aviso de offline e pausa pelo painel (0.0.70): só o administrador; a pausa aparece no agente e nos jobs (sem próximo
+// horário), e retomar devolve a agenda.
+func TestPausaEAvisoDeOfflineDoAgente(t *testing.T) {
+	e := newEnv(t)
+	adm := setupAdmin(e)
+	a := newAgent(t, e, "srv-pausa")
+	ctx := context.Background()
+	jid, err := e.api.Store.CreateJob(ctx, &store.Job{Name: "j", AgentID: a.ID, Kind: "files", Enabled: true, Cron: "10 0 * * *", Timezone: "UTC", Paths: []string{"/etc"}, DestSubdir: "j", Keep: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/agents/" + itoa(int(a.ID))
+	agentOf := func() map[string]any {
+		for _, x := range adm.mustOK("GET", "/api/agents", nil)["agents"].([]any) {
+			if m := x.(map[string]any); int64(m["id"].(float64)) == a.ID {
+				return m
+			}
+		}
+		t.Fatal("agente sumiu")
+		return nil
+	}
+	jobOf := func() map[string]any {
+		for _, x := range adm.mustOK("GET", "/api/jobs", nil)["jobs"].([]any) {
+			if m := x.(map[string]any); int64(m["id"].(float64)) == jid {
+				return m
+			}
+		}
+		t.Fatal("job sumiu")
+		return nil
+	}
+	if ag := agentOf(); ag["offline_alert"] != true || ag["paused_at"] != nil {
+		t.Fatalf("padrão: avisa e não está pausado: %v", ag)
+	}
+
+	if code, _ := adm.do("PUT", base+"/offline-alert", map[string]any{}); code != 400 {
+		t.Fatalf("sem enabled: %d", code)
+	}
+	adm.mustOK("PUT", base+"/offline-alert", map[string]any{"enabled": false})
+	if ag := agentOf(); ag["offline_alert"] != false {
+		t.Fatalf("aviso desligado: %v", ag)
+	}
+
+	adm.mustOK("POST", base+"/pause", nil)
+	if ag := agentOf(); ag["paused_at"] == nil || ag["paused_by"] != "admin" {
+		t.Fatalf("pausado: %v", ag)
+	}
+	if j := jobOf(); j["agent_paused"] != true || j["next_run_at"] != nil {
+		t.Fatalf("job de servidor pausado, sem próximo horário: %v", j)
+	}
+	adm.mustOK("POST", base+"/pause", nil) // de novo: sem efeito
+	adm.mustOK("POST", base+"/resume", nil)
+	if ag := agentOf(); ag["paused_at"] != nil || ag["resumed_at"] == nil || ag["offline_alert"] != false {
+		t.Fatalf("retomado, mantendo a escolha do aviso: %v", ag)
+	}
+	if j := jobOf(); j["agent_paused"] == true || j["next_run_at"] == nil {
+		t.Fatalf("job volta à agenda: %v", j)
+	}
+	if code, _ := adm.do("POST", "/api/agents/9999/pause", nil); code != 404 {
+		t.Fatalf("agente inexistente: %d", code)
+	}
+
+	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-pausa", "password": pw, "role": "operator"})
+	op := e.client()
+	op.mustOK("POST", "/api/login", map[string]string{"username": "oper-pausa", "password": pw})
+	for _, c := range [][2]string{{"POST", base + "/pause"}, {"POST", base + "/resume"}, {"PUT", base + "/offline-alert"}} {
+		if code, _ := op.do(c[0], c[1], map[string]any{"enabled": true}); code != 403 {
+			t.Errorf("operador em %s: %d", c[1], code)
+		}
 	}
 }

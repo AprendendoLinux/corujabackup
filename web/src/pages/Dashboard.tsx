@@ -9,7 +9,7 @@ import PeriodPicker, { Period, br, periodShort, presetPeriod, ymd } from '../Per
 type Totals = { runs: number; ok: number; warning: number; failed: number; missed: number; canceled: number; bytes: number }
 type JobHealth = { id: number; name: string; agent: string; enabled: boolean; runs: number; good: number; bytes: number; last: string; last_at: string | null; last_size: number; last_secs: number; storage: string }
 type StorageUse = { name: string; type: string; status: string; used: number; total: number; jobs: number }
-type Overview = { days: number; from: string; to: string; history: Day[]; totals: Totals; previous: Totals; jobs: JobHealth[] | null; storages: StorageUse[] | null; agents_total: number; agents_online: number; running: number }
+type Overview = { days: number; from: string; to: string; history: Day[]; totals: Totals; previous: Totals; jobs: JobHealth[] | null; storages: StorageUse[] | null; agents_total: number; agents_online: number; agents_quiet?: number; running: number }
 type Health = { status: string; database: boolean }
 
 const rateOf = (t: Totals) => { const n = t.ok + t.warning + t.failed + t.missed; return n ? (t.ok + t.warning) / n : null }
@@ -133,7 +133,8 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
   const sys = [
     { label: 'Server', ok: health?.status === 'ok', text: health ? (health.status === 'ok' ? 'online' : 'degradado') : 'sem resposta' },
     { label: 'Banco de dados', ok: !!health?.database, text: health ? (health.database ? 'conectado' : 'indisponível') : '…' },
-    { label: 'Agentes', ok: !!ov && ov.agents_online === ov.agents_total, text: ov ? `${ov.agents_online} de ${ov.agents_total} online` : '…' },
+    // desligados de propósito e pausados (0.0.70) estão offline como esperado: não deixam o indicador vermelho
+    { label: 'Agentes', ok: !!ov && ov.agents_online + (ov.agents_quiet ?? 0) === ov.agents_total, text: ov ? `${ov.agents_online} de ${ov.agents_total} online${ov.agents_quiet ? ` · ${ov.agents_quiet} desligado${ov.agents_quiet > 1 ? 's' : ''} como esperado` : ''}` : '…' },
   ]
   return (
     <div className="space-y-5">

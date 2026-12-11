@@ -21,14 +21,27 @@ type Agent struct {
 	LastSeenAt      *time.Time `json:"last_seen_at"`
 	RevokedAt       *time.Time `json:"revoked_at"`
 	Address         string     `json:"address"` // host:porta onde o Server conecta no agente
+	// 0.0.70: OfflineAlert=false para servidores desligados de propósito (sem aviso de offline); PausedAt para o servidor
+	// em manutenção (jobs fora da agenda e sem aviso de offline, até "Retomar")
+	OfflineAlert bool       `json:"offline_alert"`
+	PausedAt     *time.Time `json:"paused_at"`
+	PausedBy     string     `json:"paused_by"`
+	ResumedAt    *time.Time `json:"resumed_at"`
 }
 
-const agentCols = "id, name, hostname, os, arch, agent_version, docker_available, ip, credential_hash, created_at, last_seen_at, revoked_at, address"
+// Paused diz se o servidor está pausado (em manutenção).
+func (a *Agent) Paused() bool { return a != nil && a.PausedAt != nil }
+
+// AlertsOffline diz se ficar offline gera aviso: não quando o servidor é desligado de propósito ou está pausado.
+func (a *Agent) AlertsOffline() bool { return a != nil && a.OfflineAlert && a.PausedAt == nil }
+
+const agentCols = "id, name, hostname, os, arch, agent_version, docker_available, ip, credential_hash, created_at, last_seen_at, revoked_at, address, offline_alert, paused_at, paused_by, resumed_at"
 
 func scanAgent(r interface{ Scan(...any) error }) (*Agent, error) {
 	var a Agent
-	var ls, rv sql.NullTime
-	if err := r.Scan(&a.ID, &a.Name, &a.Hostname, &a.OS, &a.Arch, &a.AgentVersion, &a.DockerAvailable, &a.IP, &a.CredentialHash, &a.CreatedAt, &ls, &rv, &a.Address); err != nil {
+	var ls, rv, pa, ra sql.NullTime
+	if err := r.Scan(&a.ID, &a.Name, &a.Hostname, &a.OS, &a.Arch, &a.AgentVersion, &a.DockerAvailable, &a.IP, &a.CredentialHash, &a.CreatedAt, &ls, &rv, &a.Address,
+		&a.OfflineAlert, &pa, &a.PausedBy, &ra); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -42,7 +55,47 @@ func scanAgent(r interface{ Scan(...any) error }) (*Agent, error) {
 		t := rv.Time
 		a.RevokedAt = &t
 	}
+	if pa.Valid {
+		t := pa.Time
+		a.PausedAt = &t
+	}
+	if ra.Valid {
+		t := ra.Time
+		a.ResumedAt = &t
+	}
 	return &a, nil
+}
+
+// SetAgentOfflineAlert liga ou desliga o aviso de offline do agente (0.0.70).
+func (s *Store) SetAgentOfflineAlert(ctx context.Context, id int64, on bool) error {
+	res, err := s.DB.ExecContext(ctx, "UPDATE agents SET offline_alert=? WHERE id=?", on, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := s.AgentByID(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PauseAgent põe o servidor em manutenção (0.0.70); sem efeito se já estiver pausado.
+func (s *Store) PauseAgent(ctx context.Context, id int64, by string, at time.Time) error {
+	if _, err := s.AgentByID(ctx, id); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE agents SET paused_at=?, paused_by=? WHERE id=? AND paused_at IS NULL", at.UTC(), by, id)
+	return err
+}
+
+// ResumeAgent tira o servidor da manutenção (0.0.70): os horários até agora não são cobrados como perdidos.
+func (s *Store) ResumeAgent(ctx context.Context, id int64, at time.Time) error {
+	if _, err := s.AgentByID(ctx, id); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE agents SET paused_at=NULL, paused_by='', resumed_at=? WHERE id=? AND paused_at IS NOT NULL", at.UTC(), id)
+	return err
 }
 
 // CreateEnrollToken registra (só o hash de) um token de matrícula de uso único.

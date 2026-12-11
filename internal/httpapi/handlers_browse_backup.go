@@ -136,7 +136,27 @@ func (s *Server) indexRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	if s.actionErr(w, err) {
 		return
 	}
+	agentsrv.IndexStarted(t.agent, run.UID)
 	writeJSON(w, 202, map[string]bool{"ok": true})
+}
+
+// indexStatus diz como está a leitura do backup pedida em indexRun (0.0.69): fase, percentual, quanto já foi lido,
+// velocidade e tempo que falta; ou o motivo, se falhou. {"state":""} = nada pedido recentemente neste servidor.
+func (s *Server) indexStatus(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	run, job, ok := s.runForAction(w, r)
+	if !ok || !filesRun(w, job) {
+		return
+	}
+	t, ok := s.pickTarget(w, r, cu, job, run)
+	if !ok {
+		return
+	}
+	st, found := agentsrv.IndexStatus(t.agent, run.UID)
+	if !found {
+		writeJSON(w, 200, map[string]string{"state": ""})
+		return
+	}
+	writeJSON(w, 200, st)
 }
 
 // jobVersions lista as versões de um arquivo nos backups do job (?path=/srv/a.txt).

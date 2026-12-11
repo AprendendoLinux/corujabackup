@@ -933,6 +933,23 @@ func TestRestaurarDeBackupQueSoEstaNaNuvem(t *testing.T) {
 		t.Fatal("pasta de restauração não deveria existir")
 	}
 	fake.Files[key].Content = orig
+	// leitura do backup para a lista de arquivos (0.0.69): o andamento e o resultado chegam ao Server
+	agentsrv.IndexStarted(r.agent.ID, run.UID)
+	if st, _ := agentsrv.IndexStatus(r.agent.ID, run.UID); st.State != "starting" {
+		t.Fatalf("antes do agente responder: %+v", st)
+	}
+	if err := r.srv.Action(r.agent.ID, act("index", "")); err != nil {
+		t.Fatal(err)
+	}
+	var ix agentsrv.IndexState
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if ix, _ = agentsrv.IndexStatus(r.agent.ID, run.UID); ix.State == "ok" || ix.State == "failed" {
+			break
+		}
+	}
+	if ix.State != "ok" || !strings.Contains(ix.Message, "catálogo com") {
+		t.Fatalf("leitura do backup: %+v\n%s", ix, waitLog("catálogo montado"))
+	}
 	// arquivo que não é de uma execução enviada à nuvem: o Server não entrega
 	a := act("extract", "inexistente")
 	a.FileName, a.Chain, a.Sha256, a.ChainSha256 = "so-nuvem-20200101-000000.tar.gz", nil, "", nil

@@ -769,6 +769,9 @@ func (s *Server) applyAction(ctx context.Context, agentID int64, al *pb.ActionLo
 		}
 		res.Lines = append(res.Lines, store.RunLog{At: ms(l.UnixMs), Level: lv, Text: l.Text})
 	}
+	if al.Kind == "index" { // leitura do backup para montar a lista de arquivos (0.0.69): andamento para a tela do Restaurar
+		applyIndex(agentID, al)
+	}
 	// restaurações com registro próprio (0.0.65): o log e o andamento vão para a restauração, não para o backup
 	uid := al.ActionUid
 	if uid == "" {

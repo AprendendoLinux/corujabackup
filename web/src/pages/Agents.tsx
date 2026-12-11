@@ -19,6 +19,12 @@ function splitAddress(a: string): { host: string; port: string } {
   const m = a.match(/^\[(.+)\]:(\d+)$/) ?? a.match(/^(.+):(\d+)$/)
   return m ? { host: m[1], port: m[2] } : { host: a, port: String(DEFAULT_PORT) }
 }
+/** Nomes longos quebram linha sem alargar a tabela: o endereço antes da porta (:23847), o nome da máquina depois dos pontos. */
+function Wrap({ text, port }: { text: string; port?: boolean }) {
+  const parts = text.split(port ? /(?=:\d+$)/ : /(?<=\.)/)
+  return <>{parts.map((t, i) => <span key={i}>{i > 0 && <wbr />}{t}</span>)}</>
+}
+
 const joinAddress = (host: string, port: string | number) => (host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`)
 
 export default function Agents({ me }: { me: User }) {
@@ -85,26 +91,26 @@ export default function Agents({ me }: { me: User }) {
       <Card className="tabela-cards-caixa overflow-x-auto p-0">
         <table className="tabela-cards w-full text-sm">
           <thead className="border-b border-border text-left text-muted">
-            <tr><th className="p-3">Nome</th><th className="p-3">Estado</th><th className="p-3">Endereço</th><th className="p-3">Máquina</th><th className="p-3">Versão</th><th className="p-3">Visto por último</th><th className="p-3" /></tr>
+            <tr><th className="p-3">Nome</th><th className="p-3">Estado</th><th className="p-3">Endereço</th><th className="p-3">Máquina</th><th className="p-3">Versão</th><th className="p-3" /></tr>
           </thead>
           <tbody>
-            {agents.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-muted">Nenhum agente ainda. Clique em “Novo agente”.</td></tr>}
+            {agents.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-muted">Nenhum agente ainda. Clique em “Novo agente”.</td></tr>}
             {agents.map((a) => (
               <tr key={a.id} className="border-b border-border align-top last:border-0">
                 <td className="p-3 font-medium">{a.name}{a.docker_available && <span title="Docker disponível" className="ml-2 text-xs text-muted">🐳</span>}
                   {isAdmin && (notify[a.id] ?? []).length > 0 && <div className="mt-0.5 text-xs font-normal text-muted" title="Também recebem os avisos deste agente">🔔 {(notify[a.id] ?? []).map((id) => lists.find((c) => c.id === id)?.name).filter(Boolean).join(', ')}</div>}
                 </td>
                 <td className="p-3">
-                  {a.revoked_at ? <Badge tone="danger">Revogado</Badge> : a.online ? <Badge tone="ok">Online</Badge> : <Badge tone="off">Offline</Badge>}
-                  {!a.revoked_at && a.paused_at && <span className="ml-1.5"><Badge tone="warn">Pausado</Badge></span>}
-                  {!a.revoked_at && a.paused_at && <div className="mt-1 max-w-64 text-xs text-muted">em manutenção desde {fmtDate(a.paused_at)}{a.paused_by ? ` (${a.paused_by})` : ''}: backups automáticos parados, sem aviso de offline</div>}
-                  {!a.revoked_at && !a.paused_at && a.offline_alert === false && <div className="mt-1 max-w-64 text-xs text-muted">{a.online ? 'sem aviso de offline' : 'desligado de propósito: sem aviso de offline'}</div>}
-                  {!a.online && !a.revoked_at && !a.paused_at && a.offline_alert !== false && <div className="mt-1 max-w-64">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
+                  <span className="whitespace-nowrap">{a.revoked_at ? <Badge tone="danger">Revogado</Badge> : a.online ? <Badge tone="ok">Online</Badge> : <Badge tone="off">Offline</Badge>}
+                  {!a.revoked_at && a.paused_at && <span className="ml-1.5"><Badge tone="warn">Pausado</Badge></span>}</span>
+                  {!a.online && a.last_seen_at && <div className="mt-1 text-xs text-muted">visto por último em {fmtDate(a.last_seen_at)}</div>}
+                  {!a.revoked_at && a.paused_at && <div className="mt-1 max-w-56 text-xs text-muted">em manutenção desde {fmtDate(a.paused_at)}{a.paused_by && <> por {a.paused_by.split('@').map((t, i) => <span key={i}>{i > 0 && <>@<wbr /></>}{t}</span>)}</>}: backups automáticos parados, sem aviso de offline</div>}
+                  {!a.revoked_at && !a.paused_at && a.offline_alert === false && <div className="mt-1 max-w-56 text-xs text-muted">{a.online ? 'sem aviso de offline' : 'desligado de propósito: sem aviso de offline'}</div>}
+                  {!a.online && !a.revoked_at && !a.paused_at && a.offline_alert !== false && <div className="mt-1 max-w-56">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
                 </td>
-                <td className="p-3 font-mono text-xs">{a.address || '—'}</td>
-                <td className="p-3 text-muted">{a.hostname || '—'}<div className="text-xs">{a.os}/{a.arch}</div></td>
+                <td className="p-3 font-mono text-xs">{a.address ? <Wrap port text={a.address} /> : '—'}</td>
+                <td className="p-3 text-muted">{a.hostname ? <Wrap text={a.hostname} /> : '—'}<div className="text-xs">{a.os}/{a.arch}</div></td>
                 <td className="p-3 text-muted">{a.agent_version || '—'}</td>
-                <td className="p-3 text-muted">{fmtDate(a.last_seen_at)}</td>
                 <td className="p-3 text-right whitespace-nowrap">
                   {canEdit && <Actions>
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}

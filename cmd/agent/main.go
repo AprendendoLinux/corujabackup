@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/agentcore"
 	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
@@ -43,6 +44,16 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("%s Agente %s\n", version.Name, version.Version)
+		return
+	}
+	// "coruja-agent ocupado" (0.0.72): sai com 75 se o agente em execução tem backup ou restauração em andamento. Usado
+	// pelo pacote .deb/.rpm (não reinicia no meio) e pelo Watchtower (pré-atualização: não atualiza agora).
+	if flag.Arg(0) == "ocupado" {
+		if agentcore.IsBusy(*dataDir) {
+			fmt.Println("ocupado: há backup ou restauração em andamento")
+			os.Exit(agentcore.ExitBusy)
+		}
+		fmt.Println("livre")
 		return
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -106,6 +117,14 @@ func main() {
 	}
 	log.Info("agente iniciado", "versão", version.Version, "agente", id, "origem_do_host", *hostRoot, "pasta_de_backups", *backupDir)
 	go core.Run(ctx)
+	// pacote atualizado com o agente ocupado: ele sai quando ficar livre e o systemd sobe a versão nova (0.0.72)
+	exe := ""
+	if !inContainer() {
+		if p, err := os.Executable(); err == nil {
+			exe = p
+		}
+	}
+	go core.WatchUpgrade(ctx, *dataDir, exe, 15*time.Second, stop)
 	if err := agentcore.Listen(ctx, log, agentcore.ListenConfig{Addr: *listen, Token: strings.TrimSpace(*token), TokenRead: readTok, TokenWhere: tokWhere, StatePath: stPath}, st, core); err != nil {
 		log.Error("o agente não pôde iniciar", "erro", err.Error())
 		os.Exit(1)

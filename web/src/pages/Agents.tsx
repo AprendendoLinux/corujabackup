@@ -297,6 +297,9 @@ function Created({ c }: { c: NewAgent }) {
     image: ghcr.io/aprendendolinux/corujabackup-agent:latest
     container_name: corujabackup-agent
     restart: always
+    labels:
+      # Watchtower: não atualiza no meio de um backup ou restauração
+      com.centurylinklabs.watchtower.lifecycle.pre-update: "/usr/local/bin/coruja-agent ocupado"
     ports:
       - "${port}:23847"
     environment:
@@ -309,6 +312,7 @@ function Created({ c }: { c: NewAgent }) {
       - /srv/coruja-backups:/backups${sock}`
   const run = [
     'docker run -d --name corujabackup-agent --restart always \\',
+    `  --label com.centurylinklabs.watchtower.lifecycle.pre-update="/usr/local/bin/coruja-agent ocupado" \\`,
     `  -p ${port}:23847 \\`,
     `  -e CORUJA_TOKEN="${c.token}" \\`,
     '  -e CORUJA_HOST_ROOT=/host \\',

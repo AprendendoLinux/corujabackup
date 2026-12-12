@@ -1,0 +1,109 @@
+package agentcore
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+)
+
+// Execução interrompida (0.0.72): o agente foi reiniciado no meio de um backup em pasta. A execução seguinte retoma a pasta
+// provisória em vez de apagá-la: aproveita o que está completo e não mudou na origem desde o início daquela execução
+// (conferido pelo SHA-256, relido do destino), regrava o que ficou pela metade, mudou ou não confere, retira o que não
+// existe mais na origem e apaga as pastas provisórias mais antigas. O resultado é igual à origem.
+func TestRetomaPastaDeExecucaoInterrompida(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	src := filepath.Join(root, "srv")
+	big := noise(200<<10, 7)
+	write(t, filepath.Join(src, "a.txt"), "a v1")
+	write(t, filepath.Join(src, "grande.bin"), big)
+	write(t, filepath.Join(src, "dir", "c.txt"), "c v1")
+	write(t, filepath.Join(src, "metade.bin"), big)
+	write(t, filepath.Join(src, "mudou.txt"), "mudou v2")
+	write(t, filepath.Join(src, "adulterado.txt"), "conteúdo certo")
+	os.Symlink("a.txt", filepath.Join(src, "atalho"))
+
+	// a execução interrompida começou depois de a origem ser criada (o ctime, que não dá para recuar, é anterior a ela);
+	// a seguinte, 30 min depois. mudou.txt foi alterado depois do início da interrompida.
+	t0 := time.Now().UTC().Truncate(time.Second).Add(2 * time.Second)
+	now := t0.Add(30 * time.Minute)
+	old := t0.Add(-time.Hour)
+	filepath.Walk(src, func(p string, _ os.FileInfo, _ error) error { return os.Chtimes(p, old, old) })
+	future := t0.Add(time.Minute)
+	os.Chtimes(filepath.Join(src, "mudou.txt"), future, future)
+
+	dest := filepath.Join(bk, "pasta")
+	name := "pasta-" + t0.Format("20060102-150405")
+	part := filepath.Join(dest, name+netdest.PartSuffix)
+	put := func(rel, content string) { write(t, filepath.Join(part, rel), content) }
+	put("srv/a.txt", "a v1")
+	put("srv/grande.bin", big)
+	put("srv/dir/c.txt", "c v1")
+	put("srv/metade.bin", big[:len(big)/3])             // a gravação parou no meio
+	put("srv/mudou.txt", "mudou v1")                    // mesmo tamanho, mas a origem mudou depois
+	put("srv/adulterado.txt", "conteúdo errado")        // mesmo tamanho, conteúdo diferente: a conferência pega
+	put("srv/sumiu.txt", "apagado da origem depois")    // não existe mais na origem
+	put("srv/velha/x.txt", "pasta que sumiu da origem") // idem, uma pasta inteira
+	older := filepath.Join(dest, "pasta-"+t0.Add(-24*time.Hour).Format("20060102-150405")+netdest.PartSuffix)
+	write(t, filepath.Join(older, "srv", "lixo.txt"), "de uma interrupção mais antiga")
+
+	tg, err := netdest.LocalTarget(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tg.Close()
+	var mu sync.Mutex
+	var logs []string
+	h := Hooks{Logf: func(level, f string, a ...any) { mu.Lock(); logs = append(logs, fmt.Sprintf(f, a...)); mu.Unlock() }}
+	job := FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}
+	res, err := RunDir(context.Background(), job, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, now, h)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(logs, "\n"))
+	}
+	all := strings.Join(logs, "\n")
+	got := tree(t, filepath.Join(dest, res.OutputName))
+	delete(got, dirManifest)
+	if d := diff(tree(t, root), got); d != "" {
+		t.Fatalf("a pasta retomada difere da origem: %s\n%s", d, all)
+	}
+	if !strings.Contains(all, "continuando a execução interrompida") ||
+		!strings.Contains(all, "retomada: 3 arquivo(s) aproveitado(s)") ||
+		!strings.Contains(all, "3 regravado(s)") || !strings.Contains(all, "2 item(ns) que não existem mais na origem retirado(s)") {
+		t.Fatalf("log da retomada:\n%s", all)
+	}
+	left, _ := os.ReadDir(dest)
+	if len(left) != 1 || left[0].Name() != res.OutputName {
+		t.Fatalf("só a pasta final deveria sobrar (a provisória mais antiga é apagada): %v", left)
+	}
+	for _, f := range []string{"/srv/a.txt", "/srv/grande.bin", "/srv/mudou.txt", "/srv/adulterado.txt"} {
+		if m, ok := res.Snapshot.Files.Get(f); !ok || m.H == "" {
+			t.Fatalf("%s no catálogo, com o SHA-256: %+v", f, m)
+		}
+	}
+	if res.BytesOutput < int64(2*len(big)) {
+		t.Fatalf("o tamanho conta o que foi aproveitado: %d", res.BytesOutput)
+	}
+}
+
+// Sem nada para retomar, nada muda: e uma falha com pouco gravado não deixa a pasta provisória.
+func TestFalhaComPoucoGravadoApagaAPastaProvisoria(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "srv", "a.txt"), "a")
+	dest := filepath.Join(bk, "pasta")
+	tg, _ := netdest.LocalTarget(dest)
+	defer tg.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := RunDir(ctx, FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, time.Now(), discard()); err == nil {
+		t.Fatal("cancelado deveria falhar")
+	}
+	if left, _ := os.ReadDir(dest); len(left) != 0 {
+		t.Fatalf("a pasta provisória deveria sair: %v", left)
+	}
+}

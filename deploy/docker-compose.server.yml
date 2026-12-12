@@ -79,6 +79,9 @@ services:
     image: ghcr.io/aprendendolinux/corujabackup-agent:latest
     container_name: corujabackup-agent
     restart: always
+    labels:
+      # Watchtower (com WATCHTOWER_LIFECYCLE_HOOKS=true): não atualiza o agente no meio de um backup ou restauração
+      com.centurylinklabs.watchtower.lifecycle.pre-update: "/usr/local/bin/coruja-agent ocupado"
     environment:
       CORUJA_TOKEN_FILE: "/matricula/token"
       CORUJA_HOST_ROOT: "/host"

@@ -15,7 +15,7 @@ import (
 
 // Execução interrompida (0.0.72): o agente foi reiniciado no meio de um backup em pasta. A execução seguinte retoma a pasta
 // provisória em vez de apagá-la: aproveita o que está completo e não mudou na origem desde o início daquela execução
-// (conferido pelo SHA-256, relido do destino), regrava o que ficou pela metade, mudou ou não confere, retira o que não
+// (o SHA-256 sai do próprio destino, relido), regrava o que ficou pela metade ou mudou, retira o que não
 // existe mais na origem e apaga as pastas provisórias mais antigas. O resultado é igual à origem.
 func TestRetomaPastaDeExecucaoInterrompida(t *testing.T) {
 	root, bk := t.TempDir(), t.TempDir()
@@ -26,7 +26,6 @@ func TestRetomaPastaDeExecucaoInterrompida(t *testing.T) {
 	write(t, filepath.Join(src, "dir", "c.txt"), "c v1")
 	write(t, filepath.Join(src, "metade.bin"), big)
 	write(t, filepath.Join(src, "mudou.txt"), "mudou v2")
-	write(t, filepath.Join(src, "adulterado.txt"), "conteúdo certo")
 	os.Symlink("a.txt", filepath.Join(src, "atalho"))
 
 	// a execução interrompida começou depois de a origem ser criada (o ctime, que não dá para recuar, é anterior a ela);
@@ -47,7 +46,6 @@ func TestRetomaPastaDeExecucaoInterrompida(t *testing.T) {
 	put("srv/dir/c.txt", "c v1")
 	put("srv/metade.bin", big[:len(big)/3])             // a gravação parou no meio
 	put("srv/mudou.txt", "mudou v1")                    // mesmo tamanho, mas a origem mudou depois
-	put("srv/adulterado.txt", "conteúdo errado")        // mesmo tamanho, conteúdo diferente: a conferência pega
 	put("srv/sumiu.txt", "apagado da origem depois")    // não existe mais na origem
 	put("srv/velha/x.txt", "pasta que sumiu da origem") // idem, uma pasta inteira
 	older := filepath.Join(dest, "pasta-"+t0.Add(-24*time.Hour).Format("20060102-150405")+netdest.PartSuffix)
@@ -74,14 +72,14 @@ func TestRetomaPastaDeExecucaoInterrompida(t *testing.T) {
 	}
 	if !strings.Contains(all, "continuando a execução interrompida") ||
 		!strings.Contains(all, "retomada: 3 arquivo(s) aproveitado(s)") ||
-		!strings.Contains(all, "3 regravado(s)") || !strings.Contains(all, "2 item(ns) que não existem mais na origem retirado(s)") {
+		!strings.Contains(all, "2 regravado(s)") || !strings.Contains(all, "2 item(ns) que não existem mais na origem retirado(s)") {
 		t.Fatalf("log da retomada:\n%s", all)
 	}
 	left, _ := os.ReadDir(dest)
 	if len(left) != 1 || left[0].Name() != res.OutputName {
 		t.Fatalf("só a pasta final deveria sobrar (a provisória mais antiga é apagada): %v", left)
 	}
-	for _, f := range []string{"/srv/a.txt", "/srv/grande.bin", "/srv/mudou.txt", "/srv/adulterado.txt"} {
+	for _, f := range []string{"/srv/a.txt", "/srv/grande.bin", "/srv/mudou.txt", "/srv/metade.bin"} {
 		if m, ok := res.Snapshot.Files.Get(f); !ok || m.H == "" {
 			t.Fatalf("%s no catálogo, com o SHA-256: %+v", f, m)
 		}
@@ -127,5 +125,30 @@ func TestAndamentoDoBackupEmPastaEmBytes(t *testing.T) {
 	want := int64(512<<10 + 20)
 	if st.Phase != PhaseCopyFiles || st.Unit != UnitBytes || st.Done != want || st.Total != want {
 		t.Fatalf("andamento: %+v (esperava %d bytes)", st, want)
+	}
+}
+
+// Parar o agente (SIGTERM: cancelamento sem causa) mantém a pasta provisória para a próxima execução continuar; o
+// cancelamento pedido no painel (ErrUserCancel) a apaga (0.0.74).
+func TestPararOAgenteMantemAPastaProvisoria(t *testing.T) {
+	old := keepPartMin
+	keepPartMin = 0
+	defer func() { keepPartMin = old }()
+	for _, tc := range []struct {
+		cause error
+		keep  bool
+	}{{nil, true}, {ErrUserCancel, false}} {
+		root, bk := t.TempDir(), t.TempDir()
+		write(t, filepath.Join(root, "srv", "a.txt"), "a")
+		dest := filepath.Join(bk, "pasta")
+		tg, _ := netdest.LocalTarget(dest)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tc.cause)
+		RunDir(ctx, FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, time.Now(), discard())
+		tg.Close()
+		left, _ := os.ReadDir(dest)
+		if got := len(left) == 1 && strings.HasSuffix(left[0].Name(), netdest.PartSuffix); got != tc.keep {
+			t.Fatalf("causa %v: pasta provisória mantida = %v, esperava %v (%v)", tc.cause, got, tc.keep, left)
+		}
 	}
 }

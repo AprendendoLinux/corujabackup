@@ -386,7 +386,10 @@ func (c *Core) Run(ctx context.Context) {
 
 // execute roda um job (ou uma etapa) e entrega o relatório final; devolve esse relatório (nil se o agente está encerrando).
 func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
-	ctx, cancel := context.WithCancel(parent)
+	// o cancelamento pedido no painel leva ErrUserCancel como causa; o agente encerrando (SIGTERM) não: o backup em pasta
+	// usa isso para manter a pasta provisória e continuar dela depois (0.0.74)
+	ctx, cancelCause := context.WithCancelCause(parent)
+	cancel := func() { cancelCause(nil) }
 	c.mu.Lock()
 	c.running[r.uid] = cancel
 	// a etapa de um job com várias etapas também é ativa: sem isso, numa reconexão o Hello não a listava e o Server a
@@ -425,7 +428,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	c.mu.Lock()
 	c.running[r.uid] = func() {
 		once.Do(func() { logf("warn", "cancelamento pedido: interrompendo o backup…") })
-		cancel()
+		cancelCause(ErrUserCancel)
 	}
 	c.mu.Unlock()
 	flushed := 0

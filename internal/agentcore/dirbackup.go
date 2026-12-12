@@ -105,7 +105,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			}
 		} else {
 			resumed = true
-			h.log("info", "continuando a execução interrompida de %s: o que já está no storage e não mudou na origem desde então é aproveitado (conferido pelo SHA-256), e só o resto é gravado",
+			h.log("info", "continuando a execução interrompida de %s: o que já está no storage e não mudou na origem desde então é aproveitado (o SHA-256 relido do storage), e só o resto é gravado",
 				resumeAt.Format("02/01/2006 15:04:05"))
 		}
 	}
@@ -122,8 +122,9 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		if done {
 			return
 		}
-		// falha (não cancelamento) com bastante coisa gravada: a pasta fica para a próxima execução continuar daqui
-		if ctx.Err() == nil && written+kept >= keepPartMin {
+		// falha ou parada do agente (não o cancelamento pedido no painel) com bastante coisa gravada: a pasta fica para a
+		// próxima execução continuar daqui. Até a 0.0.73, parar o agente (SIGTERM) contava como cancelamento e a apagava.
+		if !errors.Is(context.Cause(ctx), ErrUserCancel) && written+kept >= keepPartMin {
 			h.log("info", "a pasta provisória fica no storage (%s já gravados): a próxima execução continua daqui, sem começar do zero", HumanBytes(written+kept))
 			return
 		}
@@ -533,8 +534,11 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 }
 
 // verifyRemote confere um arquivo gravado: relido inteiro (SHA-256) ou só o tamanho.
+// ErrUserCancel é a causa do cancelamento pedido no painel (o agente encerrando cancela sem ela).
+var ErrUserCancel = errors.New("cancelado pelo usuário")
+
 // keepPartMin: a partir de quanto já gravado a pasta de uma execução que falhou fica para a próxima continuar (0.0.72).
-const keepPartMin = 1 << 30
+var keepPartMin int64 = 1 << 30
 
 // baseHashIf é o SHA-256 do arquivo no backup anterior quando ele não mudou desde lá (link físico): sem precisar relê-lo.
 func baseHashIf(unchanged bool, base *Snapshot, logical string) string {
@@ -545,9 +549,28 @@ func baseHashIf(unchanged bool, base *Snapshot, logical string) string {
 }
 
 // keepResumed confere um arquivo que já está no destino (de uma execução interrompida) e devolve o SHA-256 dele, ou ""
-// se não servir. O esperado vem do backup anterior (sum) ou da origem, lida de novo (bem mais barato que gravar). Com a
-// conferência completa, o arquivo do destino também é relido e tem de bater.
+// se não servir. Quem chega aqui já passou pela regra do incremental (mesmo tamanho; origem sem mudança desde o início
+// da interrompida). Com a conferência completa, o arquivo é relido do destino e o SHA-256 sai dele, sem reler a origem
+// (0.0.74: a origem pode ser bem mais lenta, como um disco iSCSI de 5 MB/s com o NFS a 100 MB/s); se há o SHA-256 do
+// backup anterior (sum), tem de bater com ele. Na conferência pelo tamanho, o SHA-256 vem do anterior ou da origem.
 func keepResumed(ctx context.Context, conn netdest.Conn, dst, cur string, meta fileMeta, sum string, full bool) (string, error) {
+	if full {
+		rc, err := conn.Open(ctx, path.Dir(dst), path.Base(dst))
+		if err != nil {
+			return "", err
+		}
+		hs := sha256.New()
+		n, err := io.Copy(hs, ctxRd(ctx, rc))
+		rc.Close()
+		if err != nil || n != meta.Size {
+			return "", err
+		}
+		got := hex.EncodeToString(hs.Sum(nil))
+		if sum != "" && got != sum {
+			return "", nil
+		}
+		return got, nil
+	}
 	if sum == "" {
 		f, err := os.Open(cur)
 		if err != nil {
@@ -560,11 +583,6 @@ func keepResumed(ctx context.Context, conn netdest.Conn, dst, cur string, meta f
 			return "", err
 		}
 		sum = hex.EncodeToString(hs.Sum(nil))
-	}
-	if full {
-		if err := verifyRemote(ctx, conn, path.Dir(dst), path.Base(dst), meta.Size, sum, true); err != nil {
-			return "", err
-		}
 	}
 	return sum, nil
 }

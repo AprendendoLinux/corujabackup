@@ -12,8 +12,19 @@ chmod 600 /etc/coruja-agent/coruja-agent.conf
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload >/dev/null 2>&1 || true
 	systemctl enable coruja-agent.service >/dev/null 2>&1 || true
-	# instalação: sobe e espera o token; atualização: reinicia com a versão nova
-	systemctl restart coruja-agent.service >/dev/null 2>&1 || true
+	# instalação: sobe e espera o token; atualização: reinicia com a versão nova. Com backup ou restauração em andamento
+	# (0.0.72), não reinicia: o agente passa sozinho para a versão nova quando terminar.
+	busy=0
+	if [ "$first" = 0 ] && systemctl is-active --quiet coruja-agent.service 2>/dev/null; then
+		rc=0
+		CORUJA_CONFIG=/etc/coruja-agent/coruja-agent.conf /usr/bin/coruja-agent ocupado >/dev/null 2>&1 || rc=$?
+		[ "$rc" = 75 ] && busy=1
+	fi
+	if [ "$busy" = 1 ]; then
+		echo "Coruja Backup: há um backup ou uma restauração em andamento; o agente passa para a versão nova sozinho quando terminar."
+	else
+		systemctl restart coruja-agent.service >/dev/null 2>&1 || true
+	fi
 fi
 if [ "$first" = 1 ]; then
 	cat <<'MSG'

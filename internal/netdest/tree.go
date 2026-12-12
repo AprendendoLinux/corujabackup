@@ -111,8 +111,9 @@ func (t *Target) RemoveTree(name string) error {
 	}
 }
 
-// SweepParts apaga as pastas provisórias deste job deixadas por execuções interrompidas (o agente parou no meio).
-func (t *Target) SweepParts(prefix string) []string {
+// SweepParts apaga as pastas provisórias deste job deixadas por execuções interrompidas (o agente parou no meio), menos
+// keep (a que vai ser retomada, 0.0.72).
+func (t *Target) SweepParts(prefix, keep string) []string {
 	ds, err := t.conn.Dirs(t.folder)
 	if err != nil {
 		return nil
@@ -120,7 +121,7 @@ func (t *Target) SweepParts(prefix string) []string {
 	var out []string
 	for _, d := range ds {
 		name := strings.TrimSuffix(d, partSuffix)
-		if name == d {
+		if name == d || d == keep {
 			continue
 		}
 		if _, _, ok := bkname.Parse(name, prefix); ok && t.conn.RemoveAll(path.Join(t.folder, d)) == nil {
@@ -128,6 +129,30 @@ func (t *Target) SweepParts(prefix string) []string {
 		}
 	}
 	return out
+}
+
+// ResumablePart é a pasta provisória mais recente deste job deixada por uma execução interrompida, e o carimbo dela (o
+// início daquela execução, no fuso loc). "" se não houver.
+func (t *Target) ResumablePart(prefix string, loc *time.Location) (string, time.Time) {
+	ds, err := t.conn.Dirs(t.folder)
+	if err != nil {
+		return "", time.Time{}
+	}
+	best, at := "", time.Time{}
+	for _, d := range ds {
+		name := strings.TrimSuffix(d, partSuffix)
+		if name == d {
+			continue
+		}
+		stamp, _, ok := bkname.Parse(name, prefix)
+		if !ok {
+			continue
+		}
+		if ts, err := time.ParseInLocation("20060102-150405", stamp, loc); err == nil && ts.After(at) {
+			best, at = d, ts
+		}
+	}
+	return best, at
 }
 
 // Retain aplica a retenção na pasta do job: as pastas de backup e os .tar.gz antigos do mesmo job (de quando o formato

@@ -72,7 +72,10 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	t := dt.t
 	conn, folder := t.Conn(), t.Folder()
 	prefix := job.prefix()
-	for _, d := range t.SweepParts(prefix) {
+	// 0.0.72: a pasta provisória de uma execução interrompida (o agente foi reiniciado, a máquina caiu) é retomada, em vez
+	// de apagada: o que já está lá e não mudou na origem desde o início daquela execução é aproveitado
+	resumeFrom, resumeAt := t.ResumablePart(prefix, loc)
+	for _, d := range t.SweepParts(prefix, resumeFrom) {
 		h.log("info", "pasta provisória de uma execução interrompida apagada: %s", d)
 	}
 	// o carimbo não repete nem com os .tar.gz do job (de quando o formato era outro)
@@ -92,6 +95,19 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	}
 	part := name + netdest.PartSuffix
 	root := path.Join(folder, part)
+	resumed := false
+	if resumeFrom != "" {
+		if err := conn.Rename(folder, resumeFrom, part); err != nil {
+			h.log("warn", "não foi possível retomar a pasta provisória %s (%v): ela é apagada e esta execução começa do zero", resumeFrom, err)
+			if err := t.RemoveTree(resumeFrom); err != nil {
+				h.log("warn", "não foi possível apagar a pasta provisória %s: %v", resumeFrom, err)
+			}
+		} else {
+			resumed = true
+			h.log("info", "continuando a execução interrompida de %s: o que já está no storage e não mudou na origem desde então é aproveitado (conferido pelo SHA-256), e só o resto é gravado",
+				resumeAt.Format("02/01/2006 15:04:05"))
+		}
+	}
 	if err := conn.MkdirAll(root); err != nil {
 		return res, fmt.Errorf("não foi possível criar a pasta no destino: %w", err)
 	}
@@ -99,11 +115,19 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		_ = ch.Chmod(root, 0o700) // os arquivos ficam abertos: a pasta da execução, só para o dono
 	}
 	done := false
+	var kept int64 // bytes já gravados nesta pasta (aproveitados de uma execução interrompida)
+	var written int64
 	defer func() {
-		if !done {
-			if err := t.RemoveTree(part); err != nil {
-				h.log("warn", "não foi possível apagar a pasta provisória %s: %v", part, err)
-			}
+		if done {
+			return
+		}
+		// falha (não cancelamento) com bastante coisa gravada: a pasta fica para a próxima execução continuar daqui
+		if ctx.Err() == nil && written+kept >= keepPartMin {
+			h.log("info", "a pasta provisória fica no storage (%s já gravados): a próxima execução continua daqui, sem começar do zero", HumanBytes(written+kept))
+			return
+		}
+		if err := t.RemoveTree(part); err != nil {
+			h.log("warn", "não foi possível apagar a pasta provisória %s: %v", part, err)
 		}
 	}()
 
@@ -137,9 +161,10 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	full := t.FullVerify()
 	var (
 		mu                    sync.Mutex
-		written               int64
 		linked, copied        int
 		linkWarned, slInfoned bool
+		reused, recopied      int
+		changed               = map[string]bool{} // gravados, mas mudaram durante a leitura (fora do catálogo)
 	)
 	warn := func(f string, a ...any) {
 		h.log("warn", f, a...)
@@ -151,9 +176,36 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		cur, logical, rel string
 		meta              fileMeta
 		link              bool
+		keep, stale       bool // retomada: já está no destino e serve / está lá mas precisa ser regravado
 	}
 	put := func(ctx context.Context, it item) error {
 		dst := path.Join(root, it.rel)
+		if it.keep {
+			ok, err := keepResumed(ctx, conn, dst, it.cur, it.meta, baseHashIf(it.link, base, it.logical), full)
+			if err != nil && ctx.Err() != nil {
+				return ErrCanceled
+			}
+			if ok != "" {
+				it.meta.H = ok
+				mu.Lock()
+				next.Files.Set(it.logical, it.meta)
+				kept += it.meta.Size
+				reused++
+				res.Files++
+				if !it.link {
+					res.BytesSource += it.meta.Size
+				}
+				mu.Unlock()
+				return nil
+			}
+			it.stale = true
+		}
+		if it.stale {
+			_ = conn.Remove(path.Dir(dst), path.Base(dst))
+			mu.Lock()
+			recopied++
+			mu.Unlock()
+		}
 		if it.link {
 			err := linker.Link(path.Join(folder, base.Last, it.rel), dst)
 			if err == nil {
@@ -210,6 +262,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		if cr.n != it.meta.Size {
 			h.log("warn", "arquivo mudou durante o backup: %s", it.logical)
 			res.Warnings++
+			changed[it.logical] = true
 		} else {
 			it.meta.H = sum
 			next.Files.Set(it.logical, it.meta) // só entra no catálogo o que foi lido por inteiro
@@ -257,6 +310,26 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	}
 	defer finish()
 
+	// retomada: os tamanhos do que já está no destino, por pasta (lidos uma vez, na ordem do percurso)
+	remote := map[string]map[string]int64{}
+	remoteSize := func(rel string) (int64, bool) {
+		d := path.Dir(rel)
+		m, ok := remote[d]
+		if !ok {
+			if len(remote) > 256 {
+				remote = map[string]map[string]int64{}
+			}
+			m = map[string]int64{}
+			if fs, err := conn.List(path.Join(root, d)); err == nil {
+				for _, f := range fs {
+					m[f.Name] = f.Size
+				}
+			}
+			remote[d] = m
+		}
+		n, ok := m[path.Base(rel)]
+		return n, ok
+	}
 	made := map[string]bool{"": true}
 	ensureDir := func(rel string) error {
 		if rel == "." || made[rel] {
@@ -319,6 +392,9 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			meta.L = link
 			if symlinks != nil {
 				dst := path.Join(root, rel)
+				if resumed {
+					_ = conn.Remove(path.Dir(dst), path.Base(dst)) // o da execução interrompida, se houver
+				}
 				if err := symlinks.Symlink(dst, link); err != nil {
 					warn("link simbólico não criado no destino (%s): %v", logical, err)
 				} else if attrs != nil {
@@ -339,6 +415,15 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				inc.same++
 			} else if inc != nil {
 				inc.reads++
+			}
+			if resumed {
+				if n, ok := remoteSize(rel); ok {
+					// a origem não mudou desde o início da execução interrompida (nem o conteúdo, nem o inode): o que foi
+					// gravado lá é o de agora; o tamanho igual mostra que a gravação terminou
+					since := resumeAt.UnixNano()
+					it.keep = n == meta.Size && meta.MTime < since && (meta.CTime == 0 || meta.CTime < since)
+					it.stale = !it.keep
+				}
 			}
 			if work == nil {
 				if err := put(wctx, it); err != nil {
@@ -376,6 +461,12 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		return res, walkErr
 	case entries == 0:
 		return res, errors.New("nada foi salvo: nenhuma das origens existe ou todas foram excluídas")
+	}
+
+	if resumed {
+		n := pruneResumed(conn, root, next, changed)
+		h.log("info", "retomada: %d arquivo(s) aproveitado(s) da execução interrompida (%s, conferidos pelo SHA-256), %d regravado(s) porque mudaram ou ficaram pela metade, %d item(ns) que não existem mais na origem retirado(s)",
+			reused, HumanBytes(kept), recopied, n)
 	}
 
 	// pastas: dono, permissões e data originais por último (gravar dentro delas mudaria a data), das mais fundas
@@ -417,7 +508,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		}
 	}
 	res.OutputName, res.Prefix, res.Snapshot = name, prefix, next
-	res.BytesOutput = written + int64(buf.Len())
+	res.BytesOutput = written + kept + int64(buf.Len())
 	h.log("info", "pasta gravada: %s (%d itens; %s copiados)", name, entries, HumanBytes(written))
 	verified := "sha256"
 	if full {
@@ -436,6 +527,77 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 }
 
 // verifyRemote confere um arquivo gravado: relido inteiro (SHA-256) ou só o tamanho.
+// keepPartMin: a partir de quanto já gravado a pasta de uma execução que falhou fica para a próxima continuar (0.0.72).
+const keepPartMin = 1 << 30
+
+// baseHashIf é o SHA-256 do arquivo no backup anterior quando ele não mudou desde lá (link físico): sem precisar relê-lo.
+func baseHashIf(unchanged bool, base *Snapshot, logical string) string {
+	if !unchanged || base == nil {
+		return ""
+	}
+	return baseHash(base, logical)
+}
+
+// keepResumed confere um arquivo que já está no destino (de uma execução interrompida) e devolve o SHA-256 dele, ou ""
+// se não servir. O esperado vem do backup anterior (sum) ou da origem, lida de novo (bem mais barato que gravar). Com a
+// conferência completa, o arquivo do destino também é relido e tem de bater.
+func keepResumed(ctx context.Context, conn netdest.Conn, dst, cur string, meta fileMeta, sum string, full bool) (string, error) {
+	if sum == "" {
+		f, err := os.Open(cur)
+		if err != nil {
+			return "", err
+		}
+		hs := sha256.New()
+		n, err := io.Copy(hs, ctxRd(ctx, f))
+		f.Close()
+		if err != nil || n != meta.Size {
+			return "", err
+		}
+		sum = hex.EncodeToString(hs.Sum(nil))
+	}
+	if full {
+		if err := verifyRemote(ctx, conn, path.Dir(dst), path.Base(dst), meta.Size, sum, true); err != nil {
+			return "", err
+		}
+	}
+	return sum, nil
+}
+
+// pruneResumed retira da pasta retomada o que não existe mais na origem (nem no catálogo novo), para a pasta aberta ficar
+// igual à origem. Devolve quantos itens saíram.
+func pruneResumed(conn netdest.Conn, root string, next *Snapshot, keep map[string]bool) int {
+	n := 0
+	var walk func(rel string)
+	walk = func(rel string) {
+		dir := path.Join(root, rel)
+		if fs, err := conn.List(dir); err == nil {
+			for _, f := range fs {
+				if rel == "" && f.Name == dirManifest {
+					continue
+				}
+				logical := "/" + path.Join(rel, f.Name)
+				if _, ok := next.Files.Get(logical); !ok && !keep[logical] && conn.Remove(dir, f.Name) == nil {
+					n++
+				}
+			}
+		}
+		if ds, err := conn.Dirs(dir); err == nil {
+			for _, d := range ds {
+				logical := "/" + path.Join(rel, d)
+				if _, ok := next.Files.Get(logical); !ok {
+					if conn.RemoveAll(path.Join(dir, d)) == nil {
+						n++
+					}
+					continue
+				}
+				walk(path.Join(rel, d))
+			}
+		}
+	}
+	walk("")
+	return n
+}
+
 func verifyRemote(ctx context.Context, conn netdest.Conn, dir, name string, n int64, sum string, full bool) error {
 	if !full {
 		size, err := conn.Size(dir, name)

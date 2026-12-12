@@ -1,5 +1,8 @@
 # Changelog
 
+## [0.0.75] - Continuação de backup em pasta guarda o início verdadeiro
+- **A pasta retomada mantém o nome original:** ao continuar um backup em pasta interrompido, a pasta provisória era renomeada com o horário da execução nova. Se a continuação também fosse interrompida, a terceira tentativa passava a comparar a origem com o início da segunda, e não com o da primeira: um arquivo gravado na primeira e alterado na origem entre as duas passaria pela regra sem ser regravado. Agora a pasta continua com o nome (e o carimbo) da execução que começou a gravá-la até o backup terminar, quando ganha o nome final.
+
 ## [0.0.74] - Continuação do backup em pasta mais rápida e protegida
 - **Parar o agente não apaga mais a pasta provisória:** quando o agente era parado do jeito normal (SIGTERM: `systemctl restart`, atualização do pacote, desligamento da máquina), o backup em pasta em andamento era tratado como cancelado pelo usuário e a pasta provisória era apagada, perdendo o que a 0.0.72 passou a aproveitar. Agora só o **cancelamento pedido no painel** apaga a pasta; uma parada do agente a mantém para a próxima execução continuar.
 - **Continuação sem reler a origem:** na conferência completa, os arquivos aproveitados de uma execução interrompida passam a ter o SHA-256 calculado **relendo só a cópia no storage**, sem ler a origem de novo. Eles já passaram pela mesma regra do incremental (mesmo tamanho; origem sem mudança desde o início da interrompida). Num servidor cuja origem é um disco iSCSI lendo a ~5 MB/s, com o NFS de destino a ~100 MB/s, a conferência dos 574 GB já gravados cai de ~14 h para cerca de 1 h 30. Se houver o SHA-256 do backup anterior, ele também tem de bater.

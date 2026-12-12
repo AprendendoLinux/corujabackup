@@ -98,16 +98,13 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	root := path.Join(folder, part)
 	resumed := false
 	if resumeFrom != "" {
-		if err := conn.Rename(folder, resumeFrom, part); err != nil {
-			h.log("warn", "não foi possível retomar a pasta provisória %s (%v): ela é apagada e esta execução começa do zero", resumeFrom, err)
-			if err := t.RemoveTree(resumeFrom); err != nil {
-				h.log("warn", "não foi possível apagar a pasta provisória %s: %v", resumeFrom, err)
-			}
-		} else {
-			resumed = true
-			h.log("info", "continuando a execução interrompida de %s: o que já está no storage e não mudou na origem desde então é aproveitado (o SHA-256 relido do storage), e só o resto é gravado",
-				resumeAt.Format("02/01/2006 15:04:05"))
-		}
+		// a pasta continua com o nome dela até o fim (0.0.75): o carimbo do nome é o início da execução que começou a
+		// gravá-la, a referência da regra "não mudou na origem desde então". Renomeá-la para o carimbo desta execução
+		// faria uma terceira tentativa aceitar arquivos gravados antes de uma mudança na origem.
+		part, root = resumeFrom, path.Join(folder, resumeFrom)
+		resumed = true
+		h.log("info", "continuando a execução interrompida de %s: o que já está no storage e não mudou na origem desde então é aproveitado (o SHA-256 relido do storage), e só o resto é gravado",
+			resumeAt.Format("02/01/2006 15:04:05"))
 	}
 	if err := conn.MkdirAll(root); err != nil {
 		return res, fmt.Errorf("não foi possível criar a pasta no destino: %w", err)

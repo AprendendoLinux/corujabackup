@@ -152,3 +152,26 @@ func TestPararOAgenteMantemAPastaProvisoria(t *testing.T) {
 		}
 	}
 }
+
+// Uma continuação interrompida de novo deixa a pasta com o nome (o carimbo) da execução original: a terceira tentativa
+// compara a origem com o início verdadeiro, não com o da segunda (0.0.75).
+func TestContinuacaoInterrompidaMantemOInicioOriginal(t *testing.T) {
+	old := keepPartMin
+	keepPartMin = 0
+	defer func() { keepPartMin = old }()
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "srv", "a.txt"), "a")
+	dest := filepath.Join(bk, "pasta")
+	orig := "pasta-20261212-000101" + netdest.PartSuffix
+	write(t, filepath.Join(dest, orig, "srv", "a.txt"), "a")
+	tg, _ := netdest.LocalTarget(dest)
+	defer tg.Close()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(nil) // o agente parou no meio da continuação
+	RunDir(ctx, FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}, dirTarget{t: tg, dest: dest}, root, bk, time.UTC,
+		time.Date(2026, 12, 12, 20, 15, 9, 0, time.UTC), discard())
+	left, _ := os.ReadDir(dest)
+	if len(left) != 1 || left[0].Name() != orig {
+		t.Fatalf("a pasta deveria continuar com o nome original %s: %v", orig, left)
+	}
+}

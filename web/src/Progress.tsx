@@ -8,6 +8,7 @@ type RunLike = { status: string; phase: string; progress_pct: number; progress?:
 /** O que cada fase significa, do jeito que aparece na tela. */
 export const PHASES: Record<string, string> = {
   archiving: 'Compactando os arquivos',
+  copying_files: 'Copiando os arquivos',
   verifying: 'Conferindo o arquivo gerado',
   uploading: 'Enviando ao storage',
   remote_check: 'Relendo do storage para conferir',

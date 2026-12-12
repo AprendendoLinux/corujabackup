@@ -107,3 +107,25 @@ func TestFalhaComPoucoGravadoApagaAPastaProvisoria(t *testing.T) {
 		t.Fatalf("a pasta provisória deveria sair: %v", left)
 	}
 }
+
+// Backup em pasta (0.0.73): a fase é "copiando os arquivos" (nada é compactado) e o andamento é em bytes, não em itens:
+// com um arquivo grande e muitos pequenos, o percentual acompanha o volume.
+func TestAndamentoDoBackupEmPastaEmBytes(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "srv", "grande.bin"), noise(512<<10, 3))
+	for i := 0; i < 20; i++ {
+		write(t, filepath.Join(root, "srv", "p", fmt.Sprintf("%02d.txt", i)), "x")
+	}
+	dest := filepath.Join(bk, "pasta")
+	tg, _ := netdest.LocalTarget(dest)
+	defer tg.Close()
+	m := NewMeter(nil)
+	if _, err := RunDir(WithMeter(context.Background(), m), FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, time.Now(), discard()); err != nil {
+		t.Fatal(err)
+	}
+	st := m.State()
+	want := int64(512<<10 + 20)
+	if st.Phase != PhaseCopyFiles || st.Unit != UnitBytes || st.Done != want || st.Total != want {
+		t.Fatalf("andamento: %+v (esperava %d bytes)", st, want)
+	}
+}

@@ -200,7 +200,10 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 	m.Phase(PhaseArchiving, "", UnitBytes, 0)
 	mctx, stopMeasure := context.WithCancel(ctx)
 	measured := make(chan struct{})
-	go func() { measureSources(mctx, m, UnitBytes, job, hostRoot, backupDir, dest, prefix); close(measured) }()
+	go func() {
+		measureSources(mctx, m, PhaseArchiving, UnitBytes, job, hostRoot, backupDir, dest, prefix)
+		close(measured)
+	}()
 	endMeasure := func() { stopMeasure(); <-measured } // a medição nunca sobrevive à compactação (canal fechado: chamar de novo não trava)
 	defer endMeasure()
 

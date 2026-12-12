@@ -69,6 +69,7 @@ func (c *countReader) Read(p []byte) (int, error) {
 // RunDir grava o backup como uma pasta com os arquivos abertos (veja o começo do arquivo).
 func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir string, loc *time.Location, now time.Time, h Hooks) (Result, error) {
 	var res Result
+	m := MeterFrom(ctx)
 	t := dt.t
 	conn, folder := t.Conn(), t.Folder()
 	prefix := job.prefix()
@@ -191,6 +192,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				next.Files.Set(it.logical, it.meta)
 				kept += it.meta.Size
 				reused++
+				m.Add(it.meta.Size)
 				res.Files++
 				if !it.link {
 					res.BytesSource += it.meta.Size
@@ -214,6 +216,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				mu.Lock()
 				next.Files.Set(it.logical, it.meta)
 				linked++
+				m.Add(it.meta.Size)
 				res.Files++
 				mu.Unlock()
 				return nil
@@ -236,7 +239,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		}
 		defer src.Close()
 		hs := sha256.New()
-		cr := &countReader{r: ctxRd(ctx, src)}
+		cr := &countReader{r: m.Reader(ctxRd(ctx, src))}
 		if err := conn.Write(ctx, path.Dir(dst), path.Base(dst), io.TeeReader(cr, hs)); err != nil {
 			if ctx.Err() != nil {
 				return ErrCanceled
@@ -350,12 +353,16 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	var dirs []dirAttr
 	var entries int64
 	last := time.Now()
-	// andamento por item (cada arquivo vira um arquivo no destino); o total vem da medição em paralelo
-	m := MeterFrom(ctx)
-	m.Phase(PhaseArchiving, "", UnitItems, 0)
+	// andamento em bytes (0.0.73; antes, por item: com arquivos de tamanhos muito diferentes, o percentual e o tempo que
+	// falta ficavam longe da realidade): o copiado conta enquanto é gravado, o aproveitado e o ligado contam inteiros. O
+	// total vem da medição em paralelo.
+	m.Phase(PhaseCopyFiles, "", UnitBytes, 0)
 	mctx, stopMeasure := context.WithCancel(wctx)
 	measured := make(chan struct{})
-	go func() { measureSources(mctx, m, UnitItems, job, hostRoot, backupDir, dt.dest, prefix); close(measured) }()
+	go func() {
+		measureSources(mctx, m, PhaseCopyFiles, UnitBytes, job, hostRoot, backupDir, dt.dest, prefix)
+		close(measured)
+	}()
 	defer func() { stopMeasure(); <-measured }()
 	walkErr := walkSources(wctx, job, hostRoot, backupDir, dt.dest, prefix, "copiando", h, &res, func(cur, logical string, info fs.FileInfo, link string) error {
 		if err := wctx.Err(); err != nil {
@@ -438,7 +445,6 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			}
 		}
 		entries++
-		m.Set(entries)
 		if h.Progress != nil && time.Since(last) > 2*time.Second {
 			last = time.Now()
 			mu.Lock()

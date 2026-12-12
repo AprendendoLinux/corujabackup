@@ -16,17 +16,18 @@ import (
 
 // Fases informadas à interface (o texto mostrado fica na interface).
 const (
-	PhaseArchiving   = "archiving"    // compactando os arquivos
-	PhaseVerifying   = "verifying"    // conferindo o arquivo gerado no agente
-	PhaseUploading   = "uploading"    // enviando ao storage principal
-	PhaseRemoteCheck = "remote_check" // relendo do storage para conferir
-	PhaseCopying     = "copying"      // enviando às cópias em outros storages
-	PhaseCopyCheck   = "copy_check"   // relendo da cópia para conferir
-	PhaseDumping     = "dumping"      // exportando os bancos
-	PhaseRestoreTest = "restore_test" // teste de restauração num servidor descartável
-	PhasePacking     = "packing"      // empacotando os dumps / exportações
-	PhaseExporting   = "exporting"    // lendo a configuração do roteador
-	PhaseStep        = "step"         // job com várias etapas: a etapa em andamento
+	PhaseArchiving   = "archiving"     // compactando os arquivos
+	PhaseCopyFiles   = "copying_files" // backup em pasta: copiando os arquivos abertos para o destino (0.0.73)
+	PhaseVerifying   = "verifying"     // conferindo o arquivo gerado no agente
+	PhaseUploading   = "uploading"     // enviando ao storage principal
+	PhaseRemoteCheck = "remote_check"  // relendo do storage para conferir
+	PhaseCopying     = "copying"       // enviando às cópias em outros storages
+	PhaseCopyCheck   = "copy_check"    // relendo da cópia para conferir
+	PhaseDumping     = "dumping"       // exportando os bancos
+	PhaseRestoreTest = "restore_test"  // teste de restauração num servidor descartável
+	PhasePacking     = "packing"       // empacotando os dumps / exportações
+	PhaseExporting   = "exporting"     // lendo a configuração do roteador
+	PhaseStep        = "step"          // job com várias etapas: a etapa em andamento
 	// restaurações (0.0.65)
 	PhaseFetching     = "fetching"     // buscando o backup no storage (e conferindo o SHA-256)
 	PhaseCataloging   = "cataloging"   // montando a lista de arquivos do backup
@@ -303,7 +304,7 @@ func destProgress(m *Meter, copy bool, where string) func(stage string, done, to
 // exclusão do backup) e informa o total ao Meter quando termina. Só lê os metadados: o conteúdo não é tocado. Como corre
 // à frente da compactação (que lê o conteúdo), o total costuma chegar logo no começo.
 // Com unit UnitItems, conta os itens (o backup em pasta mede o andamento por item).
-func measureSources(ctx context.Context, m *Meter, unit string, job FilesJob, hostRoot, backupDir, dest, prefix string) {
+func measureSources(ctx context.Context, m *Meter, phase, unit string, job FilesJob, hostRoot, backupDir, dest, prefix string) {
 	if m == nil {
 		return
 	}
@@ -319,6 +320,6 @@ func measureSources(ctx context.Context, m *Meter, unit string, job FilesJob, ho
 		return nil
 	})
 	if err == nil && ctx.Err() == nil {
-		m.setTotalIf(PhaseArchiving, total)
+		m.setTotalIf(phase, total)
 	}
 }

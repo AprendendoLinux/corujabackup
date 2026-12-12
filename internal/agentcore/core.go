@@ -523,14 +523,18 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	case "mikrotik":
 		meter.Phase(PhaseExporting, "", "", 0)
 	default:
-		meter.Phase(PhaseArchiving, "", UnitBytes, 0)
+		if r.spec.Format == FormatDir {
+			meter.Phase(PhaseCopyFiles, "", UnitBytes, 0) // em pasta: nada é compactado (0.0.73)
+		} else {
+			meter.Phase(PhaseArchiving, "", UnitBytes, 0)
+		}
 	}
 	var res Result
 	if perr := c.policyCheck(r.spec); perr != nil {
 		err = perr
 	} else if r.spec.Format == FormatDir && (r.spec.Kind == "files" || r.spec.Kind == "") {
 		// backup em pasta: os arquivos vão abertos para o destino (a pasta local ou o storage), sem .tar.gz
-		res, err = c.runDirJob(ctx, r.spec, job, loc, started, c.progressHooks(base, logf))
+		res, err = c.runDirJob(ctx, r.spec, job, loc, started, c.progressHooksAs(base, logf, PhaseCopyFiles))
 	} else if d := r.spec.Dest; d != nil && d.Direct && r.spec.CloudAccountId != 0 {
 		// modo direto: o .tar.gz vai em fluxo para o storage, sem arquivo no agente
 		var cfg netdest.Config
@@ -674,9 +678,14 @@ func (c *Core) runExec(ctx context.Context, job FilesJob, loc *time.Location, st
 
 // progressHooks envia o andamento (bytes e itens) à interface enquanto o backup roda.
 func (c *Core) progressHooks(base *pb.RunReport, logf func(level, f string, a ...any)) Hooks {
+	return c.progressHooksAs(base, logf, PhaseArchiving)
+}
+
+// progressHooksAs é progressHooks informando a fase (o backup em pasta copia, não compacta).
+func (c *Core) progressHooksAs(base *pb.RunReport, logf func(level, f string, a ...any), phase string) Hooks {
 	return Hooks{Logf: logf, Progress: func(p Result) {
 		pr := proto.Clone(base).(*pb.RunReport)
-		pr.State, pr.Phase, pr.BytesSource, pr.BytesOutput, pr.Files = pb.RunReport_PROGRESS, PhaseArchiving, p.BytesSource, p.BytesOutput, p.Files
+		pr.State, pr.Phase, pr.BytesSource, pr.BytesOutput, pr.Files = pb.RunReport_PROGRESS, phase, p.BytesSource, p.BytesOutput, p.Files
 		c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: pr}})
 	}}
 }

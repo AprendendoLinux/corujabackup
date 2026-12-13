@@ -11,6 +11,35 @@ Um storage de rede é o **equipamento**: o NAS ou servidor (tipo, endereço, por
 - **Testes:** ao criar o storage ou um acesso, o teste entra no equipamento com o usuário e lista os compartilhamentos (SMB), as exportações (NFS) ou a pasta inicial (FTP). No SFTP, depois do login, o acesso só é salvo se passar no teste de gravação na pasta dele. No job, **Testar gravação** (na etapa Storage) faz o agente do job gravar, reler, renomear e apagar um arquivo pequeno na pasta final do job, com o acesso e o compartilhamento escolhidos, criando as pastas que faltarem: é a prova de que aquele usuário pode gravar ali. Listar compartilhamentos e exportações **exige agente 0.0.39**; com um agente mais antigo, digite o nome na mesma janela.
 - **Atualização a partir da 0.0.38:** na primeira subida, o Server junta os storages antigos do mesmo equipamento (mesmo tipo, endereço, porta e opções do servidor) num só; credenciais iguais viram um acesso só; o compartilhamento e a pasta base de cada storage antigo vão para os jobs que o usavam. O caminho final de cada job fica **idêntico**: nenhum backup muda de lugar, as cadeias de incremental continuam e nada precisa ser reconfigurado. O storage que sobra fica com o nome do mais antigo do grupo.
 
+## Onde os backups ficam: a pasta do job no storage
+
+Cada job tem uma **pasta no storage** (em **Storage**, o campo **Pasta na exportação**, **Pasta no compartilhamento**, **Pasta no bucket** ou **Pasta no storage**, conforme o tipo). Deixada em branco, ela é preenchida sozinha com:
+
+```
+Coruja Backup/<agente>/<job>/
+```
+
+Num job "storage3" do agente "storage3", gravado em pasta aberta num NFS, o caminho fica assim:
+
+```
+/volume1/backup-storage3/                                   ← a exportação NFS (escolhida no job)
+└── Coruja Backup/                                          ← tudo o que o Coruja grava fica aqui dentro
+    └── storage3/                                           ← o agente
+        └── storage3/                                       ← o job
+            ├── storage3_storage3_2026-12-12_20h-53m-51s/   ← um backup (<agente>_<job>_data)
+            └── storage3_storage3_2026-12-13_00h-01m-00s/   ← o incremental seguinte
+```
+
+Parece repetitivo quando o agente e o job têm o mesmo nome, mas cada nível tem uma razão:
+
+- **`Coruja Backup/`** separa o que é do Coruja do resto do compartilhamento, que muitas vezes é usado por outras ferramentas e pessoas.
+- **`<agente>/<job>/`**: um mesmo storage costuma receber backups de várias máquinas e de vários jobs. Cada job ter a **própria pasta** garante que nomes nunca se misturem, e que a **retenção** e a **cadeia de incrementais** (os links físicos para a pasta anterior) só olhem os backups daquele job. Achar o backup de uma máquina no meio de dezenas fica imediato.
+- **`<agente>_<job>_<data>`** no nome de cada backup: um arquivo ou uma pasta copiados para outro lugar, ou anexados a um chamado, continuam dizendo de onde vieram e de quando são.
+
+**Dá para mudar.** Quando a exportação ou o compartilhamento já é exclusivo de uma máquina (por exemplo, `backup-storage3` só para o storage3), a pasta do job pode ser só `Coruja Backup`, ou qualquer outra. Os jobs de **várias etapas** usam a pasta do job principal, e cada etapa tem nomes próprios.
+
+**Cuidado ao mudar a pasta de um job que já tem backups.** Os backups antigos **não são movidos**: continuam na pasta anterior. A retenção e os incrementais passam a olhar só a pasta nova: o próximo incremental vira um full, e as cópias antigas deixam de ser apagadas pela retenção. Prefira mudar num dia de full e mover ou apagar a pasta antiga à mão quando não precisar mais dela.
+
 ## Quem faz o quê
 
 Um NAS ou servidor interno normalmente só é alcançado pela rede do agente. Por isso, nesses storages **o agente** grava, confere e aplica a retenção. O Server guarda a configuração **cifrada** e a entrega ao agente pelo canal TLS (no agente ela fica em arquivo com permissão 600). Para testar um storage, escolha o agente que vai acessá-lo.
@@ -38,7 +67,7 @@ Nos jobs de pastas e arquivos, **Storage → Formato do backup**:
 
 - **Compactado (.tar.gz)** (padrão): um arquivo por execução, como sempre. Vale também nas nuvens.
 - **Pasta com os arquivos abertos:** cada execução vira uma pasta `<agente>_<job>_AAAA-MM-DD_HHh-MMm-SSs/` com a árvore original, arquivo por arquivo, gravada **direto** no storage (ou na pasta do backup local, num job sem storage). Dá para abrir e copiar sem o Coruja.
-  - A pasta é gravada como `<nome>.coruja-part` e só recebe o nome final com tudo conferido; uma falha ou um cancelamento a apagam. Uma provisória deixada por um agente que parou no meio é apagada na execução seguinte.
+  - A pasta é gravada como `<nome>.coruja-part` e só recebe o nome final com tudo conferido. O **cancelamento** pedido no painel a apaga. Uma **falha** com mais de 1 GiB gravado, ou o agente parado no meio (reinício, atualização, desligamento), a **mantém**, e a execução seguinte **continua dela**: aproveita o que já está gravado e não mudou na origem desde o início da interrompida (conferido pelo SHA-256), regrava o resto e retira o que saiu da origem (0.0.72 a 0.0.76).
   - Cada arquivo tem o SHA-256 calculado na leitura da origem e é conferido depois de gravado (relido do storage, na conferência completa).
   - **Incrementais:** o que não mudou vira um **link físico** para o arquivo da pasta anterior. Cada pasta continua completa por si. Pasta local, NFS e SFTP (servidor OpenSSH) têm link físico; **SMB e FTP não têm**, então cada pasta é uma cópia completa.
   - O catálogo `.coruja-catalogo.json.gz`, na raiz da pasta, guarda SHA-256, permissões, dono, data e links simbólicos de cada item (SMB e FTP não guardam esses dados). A restauração pelo Coruja confere cada arquivo e reaplica tudo.

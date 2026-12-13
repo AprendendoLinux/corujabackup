@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.76] - Continuação do backup em pasta não apaga mais o que fica dentro das origens
+- **Perda do backup ao continuar uma execução interrompida (0.0.72 a 0.0.75):** no fim da continuação, a limpeza do que "não existe mais na origem" tomava as pastas **acima** das origens do job (`/mnt` de `/mnt/dados`, `/usr` e `/usr/local` de `/usr/local/bin`), que não aparecem no catálogo, por pastas que saíram da origem, e as apagava inteiras com tudo o que fora salvo dentro. A execução terminava com sucesso, mas a pasta no storage ficava só com as origens de primeiro nível (como `/etc`). Agora essas pastas são preservadas, e a limpeza só apaga uma pasta inteira se nada do catálogo novo estiver dentro dela. Só eram afetadas as execuções que continuaram uma interrompida, com alguma origem abaixo do primeiro nível. Teste com origens aninhadas (`TestRetomadaComOrigensAninhadasNaoApagaOBackup`).
+- **Documentação:** nova seção [Onde os backups ficam](docs/DESTINOS.md#onde-os-backups-ficam-a-pasta-do-job-no-storage), que explica a pasta automática `Coruja Backup/<agente>/<job>/`, o porquê de cada nível e o cuidado ao mudá-la. Há também uma pergunta no FAQ e um trecho no site. A descrição da pasta provisória foi atualizada (falha e parada do agente a mantêm para continuar).
+
 ## [0.0.75] - Continuação de backup em pasta guarda o início verdadeiro
 - **A pasta retomada mantém o nome original:** ao continuar um backup em pasta interrompido, a pasta provisória era renomeada com o horário da execução nova. Se a continuação também fosse interrompida, a terceira tentativa passava a comparar a origem com o início da segunda, e não com o da primeira: um arquivo gravado na primeira e alterado na origem entre as duas passaria pela regra sem ser regravado. Agora a pasta continua com o nome (e o carimbo) da execução que começou a gravá-la até o backup terminar, quando ganha o nome final.
 

@@ -175,3 +175,45 @@ func TestContinuacaoInterrompidaMantemOInicioOriginal(t *testing.T) {
 		t.Fatalf("a pasta deveria continuar com o nome original %s: %v", orig, left)
 	}
 }
+
+// Origens aninhadas (/mnt/dados e /usr/local/bin): as pastas acima delas (/mnt, /usr, /usr/local) não estão no catálogo,
+// e a retomada as apagava inteiras com todo o backup dentro (caso real: 765 GiB, sobrou só /etc). 0.0.76.
+func TestRetomadaComOrigensAninhadasNaoApagaOBackup(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "etc", "hosts"), "h")
+	write(t, filepath.Join(root, "mnt", "dados", "a.txt"), "a v1")
+	write(t, filepath.Join(root, "mnt", "dados", "sub", "b.txt"), "b v1")
+	write(t, filepath.Join(root, "usr", "local", "bin", "x"), "x")
+	write(t, filepath.Join(root, "mnt", "outra", "fora.txt"), "fora do job")
+	t0 := time.Now().UTC().Truncate(time.Second).Add(2 * time.Second)
+	old := t0.Add(-time.Hour)
+	filepath.Walk(root, func(p string, _ os.FileInfo, _ error) error { return os.Chtimes(p, old, old) })
+	dest := filepath.Join(bk, "pasta")
+	part := filepath.Join(dest, "pasta-"+t0.Format("20060102-150405")+netdest.PartSuffix)
+	write(t, filepath.Join(part, "etc", "hosts"), "h")
+	write(t, filepath.Join(part, "mnt", "dados", "a.txt"), "a v1")
+	write(t, filepath.Join(part, "mnt", "dados", "sub", "b.txt"), "b v1")
+	write(t, filepath.Join(part, "mnt", "lixo", "velho.txt"), "sumiu da origem") // fora das origens: sai
+	tg, _ := netdest.LocalTarget(dest)
+	defer tg.Close()
+	var logs []string
+	h := Hooks{Logf: func(level, f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
+	job := FilesJob{Name: "Pasta", Paths: []string{"/etc", "/mnt/dados", "/usr/local/bin"}, Subdir: "pasta", Keep: 2}
+	res, err := RunDir(context.Background(), job, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, t0.Add(30*time.Minute), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(logs, "\n")
+	out := filepath.Join(dest, res.OutputName)
+	for _, f := range []string{"etc/hosts", "mnt/dados/a.txt", "mnt/dados/sub/b.txt", "usr/local/bin/x"} {
+		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
+			t.Fatalf("%s sumiu do backup retomado: %v\n%s", f, err, all)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "mnt", "lixo")); err == nil {
+		t.Fatalf("a pasta que saiu da origem deveria ser retirada")
+	}
+	if !strings.Contains(all, "retomada: 3 arquivo(s) aproveitado(s)") {
+		t.Fatalf("log:\n%s", all)
+	}
+}

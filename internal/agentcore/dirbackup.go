@@ -468,7 +468,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	}
 
 	if resumed {
-		n := pruneResumed(conn, root, next, changed)
+		n := pruneResumed(conn, root, next, changed, sourceAncestors(job.Paths))
 		h.log("info", "retomada: %d arquivo(s) aproveitado(s) da execução interrompida (%s, conferidos pelo SHA-256), %d regravado(s) porque mudaram ou ficaram pela metade, %d item(ns) que não existem mais na origem retirado(s)",
 			reused, HumanBytes(kept), recopied, n)
 	}
@@ -586,7 +586,11 @@ func keepResumed(ctx context.Context, conn netdest.Conn, dst, cur string, meta f
 
 // pruneResumed retira da pasta retomada o que não existe mais na origem (nem no catálogo novo), para a pasta aberta ficar
 // igual à origem. Devolve quantos itens saíram.
-func pruneResumed(conn netdest.Conn, root string, next *Snapshot, keep map[string]bool) int {
+//
+// As pastas acima das origens (/mnt de /mnt/dados) não estão no catálogo, mas guardam o backup: até a 0.0.75 elas eram
+// tomadas por "não existem mais na origem" e apagadas inteiras, levando junto tudo o que fora salvo dentro (0.0.76).
+// Por segurança, uma pasta só é apagada inteira se nada do catálogo novo estiver dentro dela.
+func pruneResumed(conn netdest.Conn, root string, next *Snapshot, keep map[string]bool, above map[string]bool) int {
 	n := 0
 	var walk func(rel string)
 	walk = func(rel string) {
@@ -605,7 +609,7 @@ func pruneResumed(conn netdest.Conn, root string, next *Snapshot, keep map[strin
 		if ds, err := conn.Dirs(dir); err == nil {
 			for _, d := range ds {
 				logical := "/" + path.Join(rel, d)
-				if _, ok := next.Files.Get(logical); !ok {
+				if _, ok := next.Files.Get(logical); !ok && !above[logical] {
 					if conn.RemoveAll(path.Join(dir, d)) == nil {
 						n++
 					}
@@ -617,6 +621,17 @@ func pruneResumed(conn netdest.Conn, root string, next *Snapshot, keep map[strin
 	}
 	walk("")
 	return n
+}
+
+// sourceAncestors devolve as pastas acima de cada origem do job ("/mnt/dados" → "/mnt"), sem a raiz.
+func sourceAncestors(paths []string) map[string]bool {
+	m := map[string]bool{}
+	for _, p := range paths {
+		for d := path.Dir(path.Clean("/" + p)); d != "/" && d != "."; d = path.Dir(d) {
+			m[d] = true
+		}
+	}
+	return m
 }
 
 func verifyRemote(ctx context.Context, conn netdest.Conn, dir, name string, n int64, sum string, full bool) error {

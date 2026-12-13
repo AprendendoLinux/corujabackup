@@ -136,7 +136,7 @@ header.top nav a{padding:10px 12px}
 
 <main>
 <div class="hero"><div class="wrap"><div>
-<span class="selo"><i></i>Em desenvolvimento · versão 0.0.75</span>
+<span class="selo"><i></i>Em desenvolvimento · versão 0.0.76</span>
 <h1>Backups <span>conferidos</span>, do jeito que você precisa.</h1>
 <p class="lead">Um servidor com interface web orquestra agentes leves nas suas máquinas: arquivos, bancos de dados e roteadores, enviados para onde você escolher e prontos para voltar quando precisar. Auto-hospedado, em Docker e de código aberto.</p>
 <div class="botoes"><a class="btn pri" href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Ver no GitHub</a><a class="btn sec" href="/instalacao">Como instalar</a></div>
@@ -172,6 +172,15 @@ header.top nav a{padding:10px 12px}
 <div class="chips">
 <span class="chip"><i></i>Pasta local <small>qualquer disco, iSCSI, USB</small></span><span class="chip"><i></i>SFTP <small>pasta por acesso, testada</small></span><span class="chip"><i></i>FTP / FTPS</span><span class="chip"><i></i>SMB / CIFS</span><span class="chip"><i></i>NFS <small>cliente embutido</small></span>
 <span class="chip nuvem"><i></i>Google Drive</span><span class="chip nuvem"><i></i>OneDrive / SharePoint</span><span class="chip nuvem"><i></i>Dropbox</span><span class="chip nuvem"><i></i>Amazon S3</span><span class="chip nuvem"><i></i>Wasabi · B2 · R2 · MinIO <small>compatíveis com S3</small></span></div>
+<h3 id="pasta-no-storage" style="margin:34px 0 10px">Onde os backups ficam no storage</h3>
+<p class="sub" style="margin-bottom:14px">Cada job tem a sua pasta, que, deixada em branco, vira <code>Coruja Backup/&lt;agente&gt;/&lt;job&gt;/</code>. Um mesmo storage costuma receber backups de várias máquinas: com uma pasta por job, os nomes nunca se misturam, e a retenção e os incrementais só olham os backups daquele job. O nome de cada backup repete o agente e o job, para continuar identificável quando for copiado para outro lugar.</p>
+<pre style="white-space:pre;overflow-x:auto;overflow-wrap:normal;font-size:12.5px">/volume1/backup-servidor1/    ← exportação NFS
+└── Coruja Backup/            ← o que o Coruja grava
+    └── servidor1/            ← o agente
+        └── arquivos/         ← o job
+            ├── servidor1_arquivos_2026-12-13_00h-01m-00s/
+            └── servidor1_arquivos_2026-12-14_00h-01m-00s/</pre>
+<p class="sub" style="margin-top:14px;margin-bottom:0">Se o compartilhamento já é exclusivo de uma máquina, a pasta do job pode ser só <code>Coruja Backup</code>. Num job que já tem backups, mude num dia de full: os antigos ficam na pasta anterior, fora da retenção.</p>
 <p class="sub" style="margin-top:22px;margin-bottom:0">Na nuvem, o Coruja envia os backups para a <b>sua própria conta</b> no Google Drive, OneDrive ou Dropbox, depois que <b>você</b> autoriza o acesso. Este endereço identifica o aplicativo de autorização usado nesse login.</p>
 </div></section>
 
@@ -209,7 +218,7 @@ corujabackup/main/deploy/docker-compose.server.yml
 <p class="sub" style="margin:24px 0 0">Veja os <a href="/correcoes">problemas encontrados no uso real e como foram corrigidos</a>. Acompanhe as novidades nas <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">releases</a> e relate problemas nas <a href="https://github.com/AprendendoLinux/corujabackup/issues" target="_blank" rel="noopener noreferrer">issues</a>.</p>
 </div></section>
 </main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.75 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.76 (em desenvolvimento) - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

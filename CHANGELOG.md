@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.80] - O Histórico mostra o storage das etapas na linha do job com várias etapas
+- **"Só no agente" enganoso:** num job com várias etapas, a linha do Histórico dizia "só no agente", mesmo com todas as etapas enviadas e conferidas no storage. A execução do job principal só agrupa as etapas e não envia nada sozinha, e a coluna Storage olhava apenas para ela.
+- **Correção:** a linha passa a resumir o storage das etapas. Ela mostra o storage (ou "N storages", quando são vários) e "todas as 6 etapas conferidas", ou "envio falhou em 1 de 6 etapas" em vermelho. As etapas sem storage aparecem como "· N só no agente", e as cópias em outros storages também entram. O detalhe da execução ganha a linha **Storage das etapas**.
+- Na API, as execuções de jobs com várias etapas trazem `steps_storage`, montado numa consulta só para toda a página.
+- O aviso do Telegram, o e-mail e os resumos já somavam as etapas e não mudam. Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.79] - A execução pulada não aparece no resumo
 - **Resumo sem as puladas:** a execução que não rodou porque a anterior do mesmo job ainda estava em andamento fica fora dos resumos consolidados: da lista do ciclo, das contagens, do gráfico das últimas execuções e dos detalhes. A "última execução" de cada job no resumo passa a ser a última que de fato rodou (antes, um job com um backup grande podia aparecer com "Pulada" como último resultado).
 - No Histórico e no painel, a pulada continua registrada, como na 0.0.77.

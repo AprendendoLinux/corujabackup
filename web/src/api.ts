@@ -59,7 +59,9 @@ export type Run = {
   bytes_source: number; bytes_output: number; files: number; sha256: string; output_name: string; error: string; created_at: string
   phase: string; progress_pct: number; progress?: RunProgressData; hint?: string; cloud_status: string; cloud_path: string; cloud_hash: string; cloud_verified_by: string; backup_kind?: 'full' | 'incremental'; dest_name?: string; cancel_requested?: boolean; group_uid?: string
   copies_total?: number; copies_ok?: number // cópias em outros storages (0.0.47)
+  steps_storage?: StepsStorage // job com várias etapas: onde as etapas guardaram o backup (0.0.80)
 }
+export type StepsStorage = { steps: number; with_storage: number; ok: number; failed: number; dests: string[]; copies_total: number; copies_ok: number }
 export type RunLog = { seq: number; at: string; level: string; text: string }
 /** Restauração com registro próprio (0.0.65). */
 export type Restore = {

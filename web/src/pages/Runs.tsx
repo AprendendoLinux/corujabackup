@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Job, Restore, RESTORE_KIND, Run, RunCopy, RunLog, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
+import { Job, Restore, RESTORE_KIND, Run, RunCopy, RunLog, StepsStorage, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
 import { Combo, ComboOption } from '../Combo'
 import { RestoreWatch, cancelRestore, restoreActive, useRestore } from '../RestoreWatch'
 import { FailureDetails, RunProgress } from '../Progress'
@@ -353,6 +353,7 @@ function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User
         <div className="col-span-2 sm:col-span-3"><Item k={(isDir ? 'Pasta (arquivos abertos)' : 'Arquivo') + (running && r.output_name ? ' · sendo gravada' : '')} v={r.output_name || (running ? 'definido em instantes…' : r.status === 'failed' || r.status === 'canceled' ? 'não gerado: o backup não chegou ao fim' : '—')} /></div>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
         </>)}
+        {r.cloud_status === 'none' && !!r.steps_storage?.with_storage && <div className="col-span-2 sm:col-span-3"><Item k={`Storage das etapas (${stepsStorageText(r.steps_storage).status})`} v={r.steps_storage.dests.join(' · ') || '—'} /></div>}
         {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'envio falhou'})`} v={r.dest_name ? `${r.dest_name} › ${r.cloud_path || '—'}` : r.cloud_path || '—'} /></div>}
         {copies.map((c, i) => (
           <div key={c.copy_id} className="col-span-2 sm:col-span-3">
@@ -534,6 +535,8 @@ function KindTag({ r }: { r: Run }) {
 
 /** Em que storage o backup ficou (foto do momento da execução) e se o envio foi conferido. */
 function StorageCell({ r }: { r: Run }) {
+  const st = r.steps_storage
+  if (st && st.with_storage > 0) return <StepsStorageCell st={st} />
   if (r.cloud_status === 'none') return <span className="text-xs text-muted">{r.status === 'ok' || r.status === 'warning' ? 'só no agente' : '—'}</span>
   const name = r.dest_name || 'storage'
   return (
@@ -543,6 +546,31 @@ function StorageCell({ r }: { r: Run }) {
       {!!r.copies_total && (r.copies_ok === r.copies_total
         ? <div className="text-xs text-muted">+ {r.copies_total} cópia{r.copies_total > 1 ? 's' : ''} conferida{r.copies_total > 1 ? 's' : ''}</div>
         : <div className="text-xs text-accent">{r.copies_total - (r.copies_ok ?? 0)} de {r.copies_total} cópia{r.copies_total > 1 ? 's' : ''} sem o arquivo</div>)}
+    </div>
+  )
+}
+
+const plural = (n: number, s: string, p: string) => `${n} ${n === 1 ? s : p}`
+
+/** Num job com várias etapas, o principal não envia nada: o storage é o das etapas (0.0.80). */
+function stepsStorageText(st: StepsStorage) {
+  const where = st.dests.length === 1 ? st.dests[0] : st.dests.length > 1 ? `${st.dests.length} storages` : 'storage'
+  const local = st.steps - st.with_storage
+  const status = st.failed > 0
+    ? `envio falhou em ${st.failed} de ${plural(st.with_storage, 'etapa', 'etapas')}`
+    : `${st.ok === st.with_storage && st.ok === st.steps ? 'todas as ' : ''}${plural(st.ok, 'etapa conferida', 'etapas conferidas')}${local > 0 ? ` · ${local} só no agente` : ''}`
+  return { where, status }
+}
+
+function StepsStorageCell({ st }: { st: StepsStorage }) {
+  const { where, status } = stepsStorageText(st)
+  return (
+    <div className="max-w-[12rem] max-sm:max-w-none">
+      <div className="truncate max-sm:whitespace-normal" title={st.dests.join('\n') || where}>☁ {where}</div>
+      <div className={`text-xs ${st.failed > 0 ? 'text-danger' : 'text-muted'}`}>{status}</div>
+      {!!st.copies_total && (st.copies_ok === st.copies_total
+        ? <div className="text-xs text-muted">+ {plural(st.copies_total, 'cópia conferida', 'cópias conferidas')}</div>
+        : <div className="text-xs text-accent">{st.copies_total - st.copies_ok} de {plural(st.copies_total, 'cópia', 'cópias')} sem o arquivo</div>)}
     </div>
   )
 }

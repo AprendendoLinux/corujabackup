@@ -77,6 +77,7 @@ type Core struct {
 	busyJobs  map[int64]bool                // jobs enfileirados ou rodando
 	lastSweep time.Time                     // última faxina dos jobs excluídos
 	active    map[string]bool               // run_uid enfileirados ou rodando (vai no Hello)
+	lastProg  map[string]Result             // último andamento de cada execução (preenche o relatório de uma falha)
 	actions   map[string]bool               // ações posteriores em andamento (tipo:run_uid)
 	send      func(*pb.AgentMessage) bool   // nil quando desconectado
 
@@ -102,7 +103,7 @@ type UploadFn func(ctx context.Context, spec *pb.JobSpec, runUID string, res Res
 func New(cfg Config, st *State, log *slog.Logger) *Core {
 	c := &Core{cfg: cfg, st: st, log: log, now: time.Now, queue: make(chan runReq, 64),
 		jobs: map[int64]*pb.JobSpec{}, lastFire: st.LoadLastFire(), running: map[string]context.CancelFunc{}, busyJobs: map[int64]bool{},
-		active: map[string]bool{}, actions: map[string]bool{}, docker: dockerapi.New(os.Getenv("CORUJA_DOCKER_SOCKET")), waiters: map[string]chan *pb.ServerMessage{}, httpc: &httpClientHolder{}}
+		active: map[string]bool{}, lastProg: map[string]Result{}, actions: map[string]bool{}, docker: dockerapi.New(os.Getenv("CORUJA_DOCKER_SOCKET")), waiters: map[string]chan *pb.ServerMessage{}, httpc: &httpClientHolder{}}
 	c.upload = c.uploadToCloud
 	for _, j := range st.LoadJobs() {
 		c.jobs[j.JobId] = j
@@ -315,11 +316,15 @@ func ms(t time.Time) int64 {
 	return t.UnixMilli()
 }
 
+// StatusSkipped é a execução que não rodou (a anterior do job ainda estava em andamento, ou a fila estava cheia). Até a
+// 0.0.76 ela ia como "failed"; o Server converte o relato dos agentes antigos pelo motivo ("pulado: …").
+const StatusSkipped = "skipped"
+
 func (c *Core) finishSkipped(spec *pb.JobSpec, uid, trigger string, sf time.Time, why string) {
 	n := c.now()
 	rep := &pb.RunReport{RunUid: uid, JobId: spec.JobId, State: pb.RunReport_FINISHED, Trigger: trigger, ScheduledForMs: ms(sf),
-		StartedMs: ms(n), FinishedMs: ms(n), Status: "failed", Error: why, JobVersion: spec.Version,
-		Logs: []*pb.LogLine{{Seq: 1, UnixMs: ms(n), Level: "error", Text: why}}}
+		StartedMs: ms(n), FinishedMs: ms(n), Status: StatusSkipped, Error: why, JobVersion: spec.Version,
+		Logs: []*pb.LogLine{{Seq: 1, UnixMs: ms(n), Level: "warn", Text: why}}}
 	c.deliver(rep)
 }
 
@@ -402,6 +407,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		delete(c.running, r.uid)
 		delete(c.busyJobs, r.spec.JobId)
 		delete(c.active, r.uid)
+		delete(c.lastProg, r.uid)
 		c.mu.Unlock()
 	}()
 
@@ -537,7 +543,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 		err = perr
 	} else if r.spec.Format == FormatDir && (r.spec.Kind == "files" || r.spec.Kind == "") {
 		// backup em pasta: os arquivos vão abertos para o destino (a pasta local ou o storage), sem .tar.gz
-		res, err = c.runDirJob(ctx, r.spec, job, loc, started, c.progressHooksAs(base, logf, PhaseCopyFiles))
+		res, err = c.runDirJob(ctx, r.spec, job, loc, started, c.progressHooksAs(base, logf, PhaseCopyFiles, planKind(job)))
 	} else if d := r.spec.Dest; d != nil && d.Direct && r.spec.CloudAccountId != 0 {
 		// modo direto: o .tar.gz vai em fluxo para o storage, sem arquivo no agente
 		var cfg netdest.Config
@@ -609,8 +615,22 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	fin.CloudStatus, fin.CloudPath, fin.CloudHash, fin.CloudVerifiedBy = cloudStatus, cinfo.Path, cinfo.Hash, cinfo.VerifiedBy
 	fin.Copies = copies
 	fin.BackupKind = ModeFull
+	if (r.spec.Kind == "files" || r.spec.Kind == "") && err != nil {
+		fin.BackupKind = planKind(job) // a falha mantém o tipo previsto (0.0.77)
+	}
 	if res.Kind != "" {
 		fin.BackupKind = res.Kind
+	}
+	if err != nil {
+		// uma falha mostra o que chegou a ser feito: o que faltar no resultado vem do último andamento (0.0.77)
+		c.mu.Lock()
+		lp, ok := c.lastProg[r.uid]
+		c.mu.Unlock()
+		if ok {
+			fin.BytesSource = max(fin.BytesSource, lp.BytesSource)
+			fin.BytesOutput = max(fin.BytesOutput, lp.BytesOutput)
+			fin.Files = max(fin.Files, lp.Files)
+		}
 	}
 	switch {
 	case (err != nil || cloudErr != nil) && ctx.Err() != nil && parent.Err() == nil:
@@ -676,19 +696,28 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 
 // runExec roda o executor informando o andamento da compactação.
 func (c *Core) runExec(ctx context.Context, job FilesJob, loc *time.Location, started time.Time, base *pb.RunReport, logf func(level, f string, a ...any)) (Result, error) {
-	return c.exec(ctx, job, loc, started, c.progressHooks(base, logf))
+	return c.exec(ctx, job, loc, started, c.progressHooksAs(base, logf, PhaseArchiving, planKind(job)))
 }
 
-// progressHooks envia o andamento (bytes e itens) à interface enquanto o backup roda.
-func (c *Core) progressHooks(base *pb.RunReport, logf func(level, f string, a ...any)) Hooks {
-	return c.progressHooksAs(base, logf, PhaseArchiving)
+// planKind é o tipo previsto do backup (full ou incremental), mostrado desde o início da execução (0.0.77).
+func planKind(job FilesJob) string {
+	if job.inc != nil && job.inc.base != nil {
+		return ModeIncremental
+	}
+	return ModeFull
 }
 
-// progressHooksAs é progressHooks informando a fase (o backup em pasta copia, não compacta).
-func (c *Core) progressHooksAs(base *pb.RunReport, logf func(level, f string, a ...any), phase string) Hooks {
+// progressHooksAs envia o andamento à interface enquanto o backup roda: bytes, itens, o tipo (full ou incremental) e o
+// nome do arquivo ou da pasta (0.0.77), na fase informada (o backup em pasta copia, não compacta). O último andamento
+// fica guardado para o relatório de uma falha não sair em branco.
+func (c *Core) progressHooksAs(base *pb.RunReport, logf func(level, f string, a ...any), phase, kind string) Hooks {
 	return Hooks{Logf: logf, Progress: func(p Result) {
 		pr := proto.Clone(base).(*pb.RunReport)
 		pr.State, pr.Phase, pr.BytesSource, pr.BytesOutput, pr.Files = pb.RunReport_PROGRESS, phase, p.BytesSource, p.BytesOutput, p.Files
+		pr.BackupKind, pr.OutputName = kind, p.OutputName
+		c.mu.Lock()
+		c.lastProg[base.RunUid] = p
+		c.mu.Unlock()
 		c.trySend(&pb.AgentMessage{Body: &pb.AgentMessage_RunReport{RunReport: pr}})
 	}}
 }

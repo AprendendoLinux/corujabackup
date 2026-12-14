@@ -792,7 +792,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	jobID, _ := strconv.ParseInt(q.Get("job_id"), 10, 64)
 	status := q.Get("status")
 	switch status {
-	case "", "queued", "running", "ok", "warning", "failed", "canceled", "missed":
+	case "", "queued", "running", "ok", "warning", "failed", "canceled", "missed", "skipped":
 	default:
 		writeErr(w, 400, "status inválido")
 		return
@@ -829,7 +829,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	logs, _ := s.Store.RunLogs(r.Context(), id)
 	info := map[string]any{}
 	if j, err := s.Store.GetJob(r.Context(), run.JobID); err == nil {
-		info = map[string]any{"kind": j.Kind, "has_cloud": j.CloudAccountID != nil, "keep": j.Keep}
+		info = map[string]any{"kind": j.Kind, "has_cloud": j.CloudAccountID != nil, "keep": j.Keep, "format": j.Format}
 		if j.CloudAccountID != nil && s.Clouds != nil {
 			d, derr := s.Clouds.DestConfig(r.Context(), *j.CloudAccountID)
 			info["net_destination"] = derr == nil && d != nil

@@ -144,6 +144,8 @@ func (e RunEvent) Headline() string {
 		return "O backup não rodou"
 	case "canceled":
 		return "Backup cancelado"
+	case "skipped":
+		return "Execução pulada"
 	}
 	return StatusLabel(e.Run.Status)
 }
@@ -174,6 +176,8 @@ func (e RunEvent) Lead() string {
 		return "O backup " + where + " não rodou no horário agendado. Veja abaixo o motivo."
 	case "canceled":
 		return "O backup " + where + " foi interrompido antes de terminar."
+	case "skipped":
+		return "Esta execução agendada não rodou porque a anterior do mesmo job ainda estava em andamento. Não é uma falha: o backup em andamento segue normalmente."
 	}
 	return ""
 }

@@ -118,7 +118,7 @@ func (d Daily) Telegram() string {
 // Telegram devolve o aviso de uma execução: uma mensagem curta, com o motivo quando não deu certo.
 func (e RunEvent) Telegram() string {
 	r, loc := e.Run, e.loc()
-	what := map[string]string{"ok": "Backup concluído", "warning": "Backup com avisos", "failed": "Falha no backup", "missed": "Backup perdido (não rodou)", "canceled": "Backup cancelado"}[r.Status]
+	what := map[string]string{"ok": "Backup concluído", "warning": "Backup com avisos", "failed": "Falha no backup", "missed": "Backup perdido (não rodou)", "canceled": "Backup cancelado", "skipped": "Execução pulada (a anterior ainda rodava)"}[r.Status]
 	if what == "" {
 		what = StatusLabel(r.Status)
 	}

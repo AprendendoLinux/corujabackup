@@ -114,7 +114,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 
 func IsFinal(status string) bool {
 	switch status {
-	case "ok", "warning", "failed", "canceled", "missed":
+	case "ok", "warning", "failed", "canceled", "missed", "skipped":
 		return true
 	}
 	return false
@@ -231,7 +231,7 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 		}
 	}
 	if r.Final {
-		if r.GroupUID == "" && r.Status != "failed" && r.Status != "canceled" {
+		if r.GroupUID == "" && r.Status != "failed" && r.Status != "canceled" && r.Status != "skipped" {
 			// job com etapas: uma etapa com falha (inclusive a que o Server deu como perdida) é falha do job, sempre
 			if failed, err := failedSteps(ctx, tx, r.UID); err != nil {
 				return false, 0, err
@@ -264,6 +264,17 @@ func (s *Store) ApplyReportX(ctx context.Context, r Report) (finished bool, runI
 	} else {
 		if r.BytesSource > 0 || r.Files > 0 {
 			if _, err := tx.ExecContext(ctx, "UPDATE runs SET bytes_source=?, bytes_output=?, files=? WHERE id=?", r.BytesSource, r.BytesOutput, r.Files, id); err != nil {
+				return false, 0, err
+			}
+		}
+		// o tipo e o nome aparecem desde o início (agentes 0.0.77+); o resultado final os confirma
+		if r.BackupKind == "full" || r.BackupKind == "incremental" {
+			if _, err := tx.ExecContext(ctx, "UPDATE runs SET backup_kind=? WHERE id=? AND status IN ('queued','running')", r.BackupKind, id); err != nil {
+				return false, 0, err
+			}
+		}
+		if r.OutputName != "" {
+			if _, err := tx.ExecContext(ctx, "UPDATE runs SET output_name=? WHERE id=? AND status IN ('queued','running')", r.OutputName, id); err != nil {
 				return false, 0, err
 			}
 		}

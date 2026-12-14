@@ -447,7 +447,17 @@ func (s *Store) ListRunsOf(ctx context.Context, agentID, jobID int64, status str
 
 // LastRuns devolve a execução mais recente de cada job.
 func (s *Store) LastRuns(ctx context.Context) (map[int64]Run, error) {
-	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE r.id = (SELECT MAX(id) FROM runs WHERE job_id=r.job_id)")
+	return s.lastRuns(ctx, "")
+}
+
+// LastRealRuns é a última execução de cada job que de fato rodou ou deveria ter rodado: as puladas (a anterior ainda
+// rodava) ficam de fora (0.0.79). É a que o resumo mostra como "última" do job.
+func (s *Store) LastRealRuns(ctx context.Context) (map[int64]Run, error) {
+	return s.lastRuns(ctx, " AND status<>'skipped'")
+}
+
+func (s *Store) lastRuns(ctx context.Context, cond string) (map[int64]Run, error) {
+	rows, err := s.DB.QueryContext(ctx, runSelect+"WHERE r.id = (SELECT MAX(id) FROM runs WHERE job_id=r.job_id"+cond+")")
 	if err != nil {
 		return nil, err
 	}

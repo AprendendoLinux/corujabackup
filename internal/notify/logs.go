@@ -197,9 +197,15 @@ func (s *Service) jobHistory(ctx context.Context, run store.Run, kind string) []
 
 // scopedRuns são as execuções (do job principal) do intervalo que o resumo cobre.
 func (s *Service) scopedRuns(ctx context.Context, from, to time.Time, p store.RuleParams) []store.Run {
-	runs, err := s.Store.RunsBetween(ctx, from, to)
+	all, err := s.Store.RunsBetween(ctx, from, to)
 	if err != nil {
 		return nil
+	}
+	var runs []store.Run
+	for _, r := range all {
+		if r.Status != "skipped" { // a pulada não rodou: fora do resumo (0.0.79)
+			runs = append(runs, r)
+		}
 	}
 	if !p.Scoped() {
 		return runs

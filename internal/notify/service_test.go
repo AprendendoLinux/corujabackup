@@ -417,3 +417,39 @@ func TestAtencaoJuntaLinhasIguais(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// Resumo (0.0.79): a execução pulada (a anterior ainda rodava) não rodou, então não aparece no resumo: nem na lista do
+// ciclo, nem nas contagens, nem no gráfico, nem como a "última" do job.
+func TestResumoSemExecucaoPulada(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.finishRun("ok1", "ok", "")
+	r.now = r.now.Add(time.Minute)
+	if _, _, err := r.st.ApplyReportX(ctx, store.Report{UID: "pul1", JobID: r.jobID, AgentID: r.agent.ID, Final: true, Status: "skipped",
+		Error: "pulado: a execução anterior deste job ainda está em andamento", StartedAt: r.now, FinishedAt: r.now}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	r.st.DB.QueryRow("SELECT COUNT(*) FROM runs WHERE status='skipped'").Scan(&n)
+	if n != 1 {
+		t.Fatalf("a pulada devia estar gravada: %d", n)
+	}
+	d, err := Collect(ctx, r.st, report.Brand{Name: "Coruja"}, r.now.Add(time.Minute), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Runs) != 1 || d.Runs[0].Status != "ok" || d.Counts.OK != 1 || d.Counts.Failed != 0 {
+		t.Fatalf("o resumo não devia ter a pulada: %+v %+v", d.Runs, d.Counts)
+	}
+	if len(d.Jobs) != 1 || d.Jobs[0].Last == nil || d.Jobs[0].Last.Status != "ok" {
+		t.Fatalf("a última do job devia ser a que rodou: %+v", d.Jobs)
+	}
+	for _, s := range []string{d.HTML(), d.Text(), d.Telegram()} {
+		if strings.Contains(s, "Pulada") || strings.Contains(s, "pulado") {
+			t.Fatalf("o resumo mostra a pulada:\n%s", s)
+		}
+	}
+	if last, _ := r.st.LastRuns(ctx); last[r.jobID].Status != "skipped" {
+		t.Fatalf("o painel continua vendo a pulada: %+v", last[r.jobID].Status)
+	}
+}

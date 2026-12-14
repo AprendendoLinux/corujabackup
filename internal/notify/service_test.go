@@ -146,7 +146,7 @@ func TestEntregaDeFalhaPorEmailETelegramEHistorico(t *testing.T) {
 	if !strings.Contains(parts["text/plain"], "Backup web") || !strings.Contains(parts["text/html"], "sessão expirada") || !strings.Contains(parts["text/html"], "Desenvolvido por") {
 		t.Fatalf("conteúdo: %v", parts)
 	}
-	if len(tg.Messages) != 2 || !strings.Contains(tg.Messages[0]["text"], "Falha no backup") || !strings.Contains(tg.Messages[0]["text"], "Backup web") {
+	if len(tg.Messages) != 2 || !strings.Contains(tg.Messages[0]["text"], "falhou") || !strings.Contains(tg.Messages[0]["text"], "Backup web") {
 		t.Fatalf("telegram: %v", tg.Messages)
 	}
 	for _, n := range r.log() {

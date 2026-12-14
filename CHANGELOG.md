@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.78] - Aviso de Telegram mais claro: resultado, o que foi salvo, a conferência e a próxima execução
+- **Mensagem nova, sem caminhos:** o aviso de cada execução no Telegram responde a quatro perguntas em poucas linhas: se deu certo, quanto foi salvo (tamanho, itens e **média de velocidade**), se o storage conferiu (uma linha: relido e conferido pelo SHA-256, ou pelo tamanho) e **quando é a próxima execução**, com o tipo previsto (full ou incremental). Nomes de pastas e caminhos saíram da mensagem e ficam no detalhe do Histórico, com o link no fim.
+- **Numa falha:** "Feito até parar" mostra o que chegou a ser feito. Quando o backup ficou pronto e o que falhou foi o envio, a linha diz "Gerado". Seguem o motivo e o que fazer.
+- **Datas por extenso curto:** "hoje 04:31", "ontem 23:10" e "amanhã às 00:01", no fuso da regra de notificação.
+- **Cópias e etapas:** as cópias em outros storages ganham uma linha ("Cópias: 2 de 2 conferidas"), e um job com várias etapas diz se o storage conferiu todas.
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.77] - Execução "Pulada" e o detalhe preenchido em tempo real
 - **"Pulada" em vez de "Falhou":** uma execução agendada que chega com a anterior do mesmo job ainda rodando (ou com a fila de backups cheia) não roda, e aparecia como **falha** no Histórico, com "pulado: a execução anterior deste job ainda não terminou". Agora ela tem o estado próprio, **Pulada**: cinza, sem alerta de falha, fora das estatísticas de sucesso, com a explicação no detalhe. As execuções puladas antigas são convertidas na atualização (migração 031), e o Server também converte o relato dos agentes anteriores à 0.0.77.
 - **Detalhe da execução preenchido enquanto ela roda:** Fim, Duração, Copiado, Gravado no destino, Itens, Tipo e o nome da pasta ou do arquivo ficavam em branco até o backup terminar. Agora o Fim mostra "em andamento", a duração corre na tela, e os bytes e os itens acompanham o andamento. O tipo (full ou incremental) e o nome aparecem logo no início, pois o agente os envia junto com o andamento. A lista do Histórico também mostra o tipo e a duração das execuções em andamento.

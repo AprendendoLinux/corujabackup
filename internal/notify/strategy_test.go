@@ -93,7 +93,7 @@ func TestEstrategiaACadaJob(t *testing.T) {
 	r.svc.OnRunFinished(ctx, r.run("f3", "failed", r.now.Add(-6*time.Minute), true, ""))
 	r.svc.OnRunFinished(ctx, r.run("o2", "ok", r.now.Add(-5*time.Minute), true, ""))
 	r.svc.Tick(ctx)
-	if len(srv.Messages()) != 1 || len(tg.Messages) != 1 || !strings.Contains(tg.Messages[0]["text"], "Backup concluído") || len(tg.Docs) != 0 {
+	if len(srv.Messages()) != 1 || len(tg.Messages) != 1 || !strings.Contains(tg.Messages[0]["text"], "terminou com sucesso") || len(tg.Docs) != 0 {
 		t.Fatalf("personalizado: %d e-mails, telegram %v, docs %v", len(srv.Messages()), tg.Messages, tg.Docs)
 	}
 	// o padrão desligado não cala o job personalizado

@@ -99,7 +99,7 @@ func TestTelegramRespeitaOLimiteEEscapa(t *testing.T) {
 		t.Fatalf("truncamento/escape:\n%s", tg[:300])
 	}
 	ev := RunEvent{Brand: DefaultBrand(), Run: d.Runs[2]}
-	if s := ev.Telegram(); !strings.Contains(s, "Falha no backup") || !strings.Contains(s, "<code>") || len(s) > 4096 {
+	if s := ev.Telegram(); !strings.Contains(s, "falhou") || !strings.Contains(s, "<code>") || len(s) > 4096 {
 		t.Fatal(s)
 	}
 	long := ev
@@ -163,7 +163,7 @@ func TestEventoDeAgenteOfflineEExecucao(t *testing.T) {
 			t.Fatalf("evento sem os dados:\n%s", s)
 		}
 	}
-	if tg := e.Telegram(); !strings.Contains(tg, "Servidor web") || !strings.Contains(tg, "Backup concluído") || !strings.Contains(tg, "conferido") {
+	if tg := e.Telegram(); !strings.Contains(tg, "Servidor web") || !strings.Contains(tg, "terminou com sucesso") || !strings.Contains(tg, "conferido") {
 		t.Fatalf("Telegram do evento:\n%s", tg)
 	}
 }
@@ -230,5 +230,41 @@ func TestLogoPadrao(t *testing.T) {
 	}
 	if len(DefaultBrand().LogoPNG) != 0 {
 		t.Fatal("sem tema definido, quem escolhe o logo é LoadBrand (só o tema Coruja usa a coruja)")
+	}
+}
+
+// Aviso do Telegram (0.0.78): o resultado, o que foi salvo (com a média), a conferência no storage numa linha e a próxima
+// execução, sem caminhos nem nomes de pastas.
+func TestTelegramEnxuto(t *testing.T) {
+	loc := time.FixedZone("BRT", -3*3600)
+	ini := time.Date(2026, 12, 13, 8, 1, 42, 0, loc)
+	fim := ini.Add(20*time.Hour + 29*time.Minute + 45*time.Second)
+	next := time.Date(2026, 12, 15, 0, 1, 0, 0, loc)
+	r := RunRow{Job: "storage3", Agent: "storage3", Kind: "files", Status: "ok", StartedAt: &ini, FinishedAt: &fim, BytesOut: 820887929998,
+		BytesSource: 820887929998, Files: 547782, CloudStatus: "ok", VerifiedBy: "sha256", Dest: "nas-cpd › /volume1/backup-storage3",
+		BackupKind: "full", OutputName: "storage3_storage3_2026-12-13_08h-01m-42s", CloudPath: "Coruja Backup/storage3/storage3/x"}
+	e := RunEvent{Brand: DefaultBrand(), Loc: loc, Run: r, Next: &next, NextKind: "incremental", Now: fim.Add(15 * time.Minute)}
+	tg := e.Telegram()
+	for _, want := range []string{"✅", "o backup full do job <b>storage3</b> terminou com sucesso", "Fim: hoje 04:31 · duração 20h 29min",
+		"764.5 GiB · 547.782 itens · média de 10.6 MiB/s", "✔ Storage nas-cpd: relido e conferido pelo SHA-256", "Próximo: incremental amanhã às 00:01"} {
+		if !strings.Contains(tg, want) {
+			t.Fatalf("faltou %q:\n%s", want, tg)
+		}
+	}
+	for _, no := range []string{"Agente:", "volume1", "Coruja Backup/", "08h-01m-42s"} {
+		if strings.Contains(tg, no) {
+			t.Fatalf("não devia ter %q:\n%s", no, tg)
+		}
+	}
+	// falha: o que foi feito até parar, o motivo e o que fazer
+	r.Status, r.Error, r.Hint, r.CloudStatus, r.OutputName = "failed", "a rede caiu", "confira o storage", "none", ""
+	tg = RunEvent{Brand: DefaultBrand(), Loc: loc, Run: r, Now: fim}.Telegram()
+	for _, want := range []string{"❌", "falhou", "Feito até parar: 764.5 GiB", "Motivo: <code>a rede caiu</code>", "O que fazer"} {
+		if !strings.Contains(tg, want) {
+			t.Fatalf("falha: faltou %q:\n%s", want, tg)
+		}
+	}
+	if strings.Contains(tg, "Storage") || strings.Contains(tg, "Próximo") {
+		t.Fatalf("falha sem storage nem agenda:\n%s", tg)
 	}
 }

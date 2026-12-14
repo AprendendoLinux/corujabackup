@@ -808,6 +808,9 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	}
 	agentID, _ := strconv.ParseInt(q.Get("agent_id"), 10, 64)
 	runs, err := s.Store.ListRunsOf(r.Context(), agentID, jobID, status, start, stop, limit)
+	if err == nil {
+		err = s.Store.FillStepsStorage(r.Context(), runs) // storage das etapas na linha do job com etapas (0.0.80)
+	}
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -825,6 +828,9 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	if err != nil {
 		writeErr(w, 404, "execução não encontrada")
 		return
+	}
+	if one := []store.Run{*run}; s.Store.FillStepsStorage(r.Context(), one) == nil {
+		run = &one[0]
 	}
 	logs, _ := s.Store.RunLogs(r.Context(), id)
 	info := map[string]any{}

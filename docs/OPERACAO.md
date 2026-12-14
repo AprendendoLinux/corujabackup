@@ -103,6 +103,14 @@ Tudo no mesmo lugar? Deixe todas as etapas no **Padrão**: é exatamente o compo
 | Banco | Outro: Google Drive, `Backups/Bancos`, 30 dias | sim |
 | Configurações | Nenhum: só no agente (as 7 últimas) | não (não tem storage) |
 
+**No Histórico (0.0.80)**, a linha de um job com várias etapas mostra, na coluna **Storage**, onde as etapas guardaram o backup. A execução do job principal só agrupa as etapas e não envia nada sozinha. Por exemplo:
+- "☁ nas-cpd › /volume1/backup-tokio · todas as 6 etapas conferidas";
+- "envio falhou em 1 de 6 etapas", em vermelho;
+- "N storages", quando as etapas vão para lugares diferentes;
+- "· 1 só no agente", para as etapas sem storage.
+
+Também aparecem as cópias em outros storages. O detalhe da execução traz a mesma informação na linha **Storage das etapas**. "Só no agente" na linha do job aparece apenas quando nenhuma etapa tem storage.
+
 **Regras que o editor e o Server conferem:**
 - uma etapa só pode ter cópia se tiver storage, no formato `.tar.gz` e sem a gravação direta (a cópia sai do arquivo gerado no agente, depois do envio ao storage da etapa);
 - uma cópia não pode gravar no mesmo lugar (storage, local e pasta) que o storage de uma etapa que ela copia, nem no mesmo lugar de outra cópia;

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/AprendendoLinux/corujabackup/internal/diagnose"
+	"slices"
 	"strings"
 	"time"
 )
@@ -51,6 +52,81 @@ type Run struct {
 	CopiesOK    int `json:"copies_ok"`
 	// Hint: o que provavelmente aconteceu e o que fazer, a partir do erro (0.0.60; vazio quando não há dica)
 	Hint string `json:"hint,omitempty"`
+	// StepsStorage: num job com várias etapas, onde as etapas guardaram o backup (0.0.80). A execução do principal não
+	// envia nada sozinha; sem isto, o Histórico dizia "só no agente" mesmo com todas as etapas no storage.
+	StepsStorage *StepsStorage `json:"steps_storage,omitempty"`
+}
+
+// StepsStorage resume o storage das etapas de uma execução com várias etapas (0.0.80).
+type StepsStorage struct {
+	Steps       int      `json:"steps"`        // etapas da execução
+	WithStorage int      `json:"with_storage"` // etapas que enviam a um storage
+	OK          int      `json:"ok"`           // enviadas e conferidas
+	Failed      int      `json:"failed"`       // envio falhou
+	Dests       []string `json:"dests"`        // storages usados (sem repetir)
+	CopiesTotal int      `json:"copies_total"`
+	CopiesOK    int      `json:"copies_ok"`
+}
+
+// FillStepsStorage preenche StepsStorage nas execuções de jobs com várias etapas (as que têm etapas), numa consulta só.
+func (s *Store) FillStepsStorage(ctx context.Context, runs []Run) error {
+	idx := map[string][]int{}
+	var args []any
+	for i, r := range runs {
+		if r.GroupUID == "" && r.UID != "" {
+			if _, ok := idx[r.UID]; !ok {
+				args = append(args, r.UID)
+			}
+			idx[r.UID] = append(idx[r.UID], i)
+		}
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	q := `SELECT r.group_uid, r.cloud_status, r.dest_name,
+  (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id), (SELECT COUNT(*) FROM run_copies rc WHERE rc.run_id=r.id AND rc.status='ok')
+  FROM runs r WHERE r.group_uid IN (?` + strings.Repeat(",?", len(args)-1) + `) ORDER BY r.id`
+	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	sum := map[string]*StepsStorage{}
+	for rows.Next() {
+		var uid, cs, dest string
+		var ct, co int
+		if err := rows.Scan(&uid, &cs, &dest, &ct, &co); err != nil {
+			return err
+		}
+		x := sum[uid]
+		if x == nil {
+			x = &StepsStorage{Dests: []string{}}
+			sum[uid] = x
+		}
+		x.Steps++
+		x.CopiesTotal += ct
+		x.CopiesOK += co
+		switch cs {
+		case "ok":
+			x.WithStorage++
+			x.OK++
+		case "failed":
+			x.WithStorage++
+			x.Failed++
+		}
+		if dest != "" && (cs == "ok" || cs == "failed") && !slices.Contains(x.Dests, dest) {
+			x.Dests = append(x.Dests, dest)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for uid, x := range sum {
+		for _, i := range idx[uid] {
+			runs[i].StepsStorage = x
+		}
+	}
+	return nil
 }
 
 // Progress é o andamento detalhado de uma execução em curso (0.0.60). Total 0 = total ainda desconhecido; Unit diz o que

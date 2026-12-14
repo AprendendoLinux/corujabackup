@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 )
 
 func (d Daily) Text() string {
@@ -115,46 +116,209 @@ func (d Daily) Telegram() string {
 	return sb.String()
 }
 
-// Telegram devolve o aviso de uma execução: uma mensagem curta, com o motivo quando não deu certo.
+// Telegram devolve o aviso de uma execução (0.0.78): em poucas linhas, se deu certo, quanto foi salvo, se o storage
+// conferiu e quando é a próxima. Quando não deu certo, o motivo e o que fazer. Os caminhos ficam no Histórico.
 func (e RunEvent) Telegram() string {
 	r, loc := e.Run, e.loc()
-	what := map[string]string{"ok": "Backup concluído", "warning": "Backup com avisos", "failed": "Falha no backup", "missed": "Backup perdido (não rodou)", "canceled": "Backup cancelado", "skipped": "Execução pulada (a anterior ainda rodava)"}[r.Status]
-	if what == "" {
-		what = StatusLabel(r.Status)
+	icon, verb := "✅", "terminou com sucesso"
+	switch r.Status {
+	case "warning":
+		icon, verb = "⚠️", "terminou com avisos"
+	case "failed":
+		icon, verb = "❌", "falhou"
+	case "missed":
+		icon, verb = "❌", "não rodou no horário"
+	case "canceled":
+		icon, verb = "⏹", "foi cancelado"
+	case "skipped":
+		icon, verb = "↷", "foi pulado: a execução anterior ainda rodava"
+	case "ok":
+	default:
+		icon, verb = "⚪", strings.ToLower(StatusLabel(r.Status))
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s <b>%s · %s</b>\n<b>%s</b> · %s\n", StatusIcon(r.Status), h(e.Name), h(what), h(r.Job), h(r.Agent))
-	start := r.StartedAt
-	if start == nil {
-		start = r.Scheduled
+	fmt.Fprintf(&sb, "%s <b>%s</b>: %s <b>%s</b> %s.", icon, h(e.Name), h(tgWhat(r)), h(r.Job), h(verb))
+	if r.Agent != "" && !strings.EqualFold(r.Agent, r.Job) {
+		sb.WriteString("\nAgente: " + h(r.Agent))
 	}
-	parts := []string{fmtTime(start, loc)}
-	if d := r.Duration(); d > 0 {
-		parts = append(parts, FmtDuration(d))
-	}
-	if r.BytesOut > 0 {
-		parts = append(parts, FmtBytes(r.BytesOut))
-	}
-	if k := r.KindLabel(); k != "—" {
-		parts = append(parts, k)
-	}
-	sb.WriteString(h(strings.Join(parts, " · ")))
-	switch r.CloudStatus {
-	case "ok":
-		sb.WriteString("\n☁ " + h(firstNonEmpty(r.Dest, "storage")) + ": conferido")
-	case "failed":
-		sb.WriteString("\n☁ " + h(firstNonEmpty(r.Dest, "storage")) + ": <b>o envio falhou</b>")
+	ran := r.StartedAt != nil && r.Status != "missed" && r.Status != "skipped"
+	if ran {
+		line := "Início: " + tgWhen(r.StartedAt, loc, e.now())
+		if r.FinishedAt != nil {
+			line = "Fim: " + tgWhen(r.FinishedAt, loc, e.now())
+		}
+		if d := r.Duration(); d > 0 {
+			line += " · duração " + FmtDuration(d)
+		}
+		sb.WriteString("\n" + h(line))
+		if s := tgSaved(r); s != "" {
+			label := "Salvo"
+			switch {
+			case (r.Status == "failed" || r.Status == "canceled") && r.OutputName != "":
+				label = "Gerado" // o backup ficou pronto; o que falhou foi depois (o envio, uma cópia)
+			case r.Status == "failed" || r.Status == "canceled":
+				label = "Feito até parar"
+			}
+			sb.WriteString("\n" + h(label+": "+s))
+		}
+		if c := tgCheck(r); c != "" {
+			sb.WriteString("\n" + h(c))
+		}
+	} else if r.Scheduled != nil {
+		sb.WriteString("\n" + h("Horário previsto: "+tgWhen(r.Scheduled, loc, e.now())))
 	}
 	if r.Error != "" && r.Status != "ok" {
 		sb.WriteString("\n\nMotivo: <code>" + h(clip(r.Error, 500)) + "</code>")
 		if r.Hint != "" {
-			sb.WriteString("\n\n💡 <b>O que fazer:</b> " + h(clip(r.Hint, 500)))
+			sb.WriteString("\n💡 <b>O que fazer:</b> " + h(clip(r.Hint, 500)))
 		}
+	}
+	if e.Next != nil {
+		next := "Próximo"
+		if e.NextKind != "" {
+			next += ": " + e.NextKind
+		}
+		sb.WriteString("\n\n" + h(next+" "+tgWhenNext(e.Next, loc, e.now())))
 	}
 	if u := link(e.BaseURL, "/#/historico"); u != "" {
 		sb.WriteString("\n" + u)
 	}
 	return sb.String()
+}
+
+func (e RunEvent) now() time.Time {
+	if e.Now.IsZero() {
+		return time.Now()
+	}
+	return e.Now
+}
+
+// tgWhat: "o backup full do", "o backup do banco", "o backup do roteador"…
+func tgWhat(r RunRow) string {
+	switch {
+	case r.Kind == "database":
+		return "o backup de banco do job"
+	case r.Kind == "mikrotik":
+		return "o backup do roteador"
+	case r.Kind == "group":
+		return "o backup do job"
+	case r.BackupKind == "incremental":
+		return "o backup incremental do job"
+	case r.Status == "missed" || r.Status == "skipped":
+		return "o backup do job"
+	}
+	return "o backup full do job"
+}
+
+// tgSaved: "764.5 GiB · 547.782 itens · média de 10.6 MiB/s".
+func tgSaved(r RunRow) string {
+	var p []string
+	if r.BytesOut > 0 {
+		p = append(p, FmtBytes(r.BytesOut))
+	}
+	if r.Files > 0 {
+		p = append(p, fmtInt(r.Files)+" itens")
+	}
+	if d := r.Duration(); d >= time.Second {
+		b := r.BytesSource
+		if b <= 0 {
+			b = r.BytesOut
+		}
+		if rate := int64(float64(b) / d.Seconds()); rate > 0 {
+			p = append(p, "média de "+FmtBytes(rate)+"/s")
+		}
+	}
+	return strings.Join(p, " · ")
+}
+
+// tgCheck: a conferência no storage, numa linha, sem caminhos.
+func tgCheck(r RunRow) string {
+	dest, _, _ := strings.Cut(r.Dest, " › ")
+	dest = strings.TrimSpace(dest)
+	label := "Storage"
+	if dest != "" {
+		label += " " + dest
+	}
+	if len(r.Steps) > 0 {
+		with, ok := 0, 0
+		for _, s := range r.Steps {
+			if s.CloudStatus != "none" && s.CloudStatus != "" {
+				with++
+				if s.CloudStatus == "ok" {
+					ok++
+				}
+			}
+		}
+		switch {
+		case with == 0:
+			return ""
+		case ok == with:
+			return fmt.Sprintf("✔ Storage: conferido nas %d etapa(s)", with)
+		default:
+			return fmt.Sprintf("⚠️ Storage: %d de %d etapa(s) conferida(s)", ok, with)
+		}
+	}
+	var s string
+	switch r.CloudStatus {
+	case "ok":
+		s = "✔ " + label + ": " + verifLabel(r.VerifiedBy)
+	case "failed":
+		s = "⚠️ " + label + ": o envio falhou"
+	default:
+		if r.Status == "ok" || r.Status == "warning" {
+			s = "✔ Guardado e conferido no agente (job sem storage)"
+		}
+	}
+	if r.CopiesTotal > 0 {
+		mark := "✔"
+		if r.CopiesOK < r.CopiesTotal {
+			mark = "⚠️"
+		}
+		s += fmt.Sprintf("\n%s Cópias: %d de %d conferida(s)", mark, r.CopiesOK, r.CopiesTotal)
+	}
+	return s
+}
+
+func verifLabel(v string) string {
+	switch strings.ToLower(v) {
+	case "sha256":
+		return "relido e conferido pelo SHA-256"
+	case "size":
+		return "conferido pelo tamanho (conferência rápida)"
+	case "":
+		return "conferido"
+	}
+	return "conferido (" + v + ")"
+}
+
+// tgWhen: "hoje 04:31", "ontem 23:10" ou "12/12 00:01".
+func tgWhen(t *time.Time, loc *time.Location, now time.Time) string {
+	lt, ln := t.In(loc), now.In(loc)
+	switch {
+	case sameDay(lt, ln):
+		return "hoje " + lt.Format("15:04")
+	case sameDay(lt, ln.AddDate(0, 0, -1)):
+		return "ontem " + lt.Format("15:04")
+	}
+	return lt.Format("02/01 15:04")
+}
+
+// tgWhenNext: "hoje às 00:01", "amanhã às 00:01" ou "em 19/12 às 00:01".
+func tgWhenNext(t *time.Time, loc *time.Location, now time.Time) string {
+	lt, ln := t.In(loc), now.In(loc)
+	switch {
+	case sameDay(lt, ln):
+		return "hoje às " + lt.Format("15:04")
+	case sameDay(lt, ln.AddDate(0, 0, 1)):
+		return "amanhã às " + lt.Format("15:04")
+	}
+	return "em " + lt.Format("02/01") + " às " + lt.Format("15:04")
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 func (e RunEvent) Text() string {

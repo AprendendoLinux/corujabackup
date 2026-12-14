@@ -137,8 +137,13 @@ type RunEvent struct {
 	History []RunRow
 	// o que vai anexado (aparece no fim do e-mail)
 	AttachPDF, AttachLog bool
-	inSummary            bool // parte do resumo consolidado (as imagens levam o id da execução)
-	compact              bool // resumo grande: bancos sem ressalva só pelo nome
+	// Next: a próxima execução agendada do job (nil = sem agenda, job desligado ou agente pausado); NextKind: "full",
+	// "incremental" ou "" (banco, MikroTik ou job sem incremental). Now: a hora do envio (zero = agora). 0.0.78
+	Next      *time.Time
+	NextKind  string
+	Now       time.Time
+	inSummary bool // parte do resumo consolidado (as imagens levam o id da execução)
+	compact   bool // resumo grande: bancos sem ressalva só pelo nome
 }
 
 func (e RunEvent) attachNote() string {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/report"
+	"github.com/AprendendoLinux/corujabackup/internal/sched"
 	"github.com/AprendendoLinux/corujabackup/internal/secrets"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
@@ -390,7 +391,8 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		loc := s.locOf(rule.Params.Timezone)
 		row := s.runRow(ctx, *run, jk)
 		logs := s.runLogLines(ctx, *run, loc)
-		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, History: s.jobHistory(ctx, *run, jk), AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs}
+		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, History: s.jobHistory(ctx, *run, jk), AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs, Now: s.now()}
+		ev.Next, ev.NextKind = s.nextRun(ctx, job)
 		m := &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram(), images: ev.Images()}
 		stamp := fileStamp(run, loc)
 		if rule.Params.AttachPDF {
@@ -655,4 +657,37 @@ func (s *Service) QueueRuleNow(ctx context.Context, ruleID int64) error {
 		}
 	}
 	return nil
+}
+
+// nextRun devolve a próxima execução agendada do job e o tipo previsto (0.0.78), para o aviso dizer o que esperar. Sem
+// agenda, com o job desligado, numa etapa (roda com o principal) ou com o agente pausado, não há próxima.
+func (s *Service) nextRun(ctx context.Context, j *store.Job) (*time.Time, string) {
+	if j == nil || !j.Enabled || j.ParentID != nil || strings.TrimSpace(j.Cron) == "" {
+		return nil, ""
+	}
+	if a, err := s.Store.AgentByID(ctx, j.AgentID); err == nil && a.Paused() {
+		return nil, ""
+	}
+	sc, err := sched.Parse(j.Cron, j.Timezone)
+	if err != nil {
+		return nil, ""
+	}
+	n := sc.Next(s.now())
+	if n.IsZero() {
+		return nil, ""
+	}
+	kind := ""
+	if j.Kind == "files" || j.Kind == "" {
+		kind = "full"
+		if j.BackupMode == "incremental" {
+			tz, err := time.LoadLocation(j.Timezone)
+			if err != nil {
+				tz = time.UTC
+			}
+			if int(n.In(tz).Weekday()) != j.FullWeekday {
+				kind = "incremental"
+			}
+		}
+	}
+	return &n, kind
 }

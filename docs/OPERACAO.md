@@ -128,6 +128,20 @@ Em **Notificações › Remetentes** ficam, para o sistema inteiro, **um** servi
 Em **Notificações › Estratégia** fica como o sistema avisa sobre os backups. Cada bloco tem um botão de ligar e os destinatários (cada um recebe pelo e-mail e/ou pelo Telegram que tiver):
 
 - **A cada job:** um aviso por execução, logo que ela termina, para falha (inclui backups perdidos), aviso e/ou sucesso. O e-mail é um relatório para o cliente final (0.0.68), sem linhas de log: o resultado, os números, **o que foi garantido** (integridade, bancos salvos, teste de restauração, guardado fora do servidor, cópias), a linha do tempo e a tabela das etapas, **cada banco de dados**, as pastas, o **roteador MikroTik** e os últimos 14 backups do job; numa falha, o motivo e o que fazer. Se marcados, os anexos: o mesmo **relatório em PDF** e o **log completo** (`.log`). No Telegram, uma mensagem curta com o motivo. As etapas de um job com várias etapas não avisam sozinhas: o aviso é o do job principal.
+  - **No Telegram (0.0.78)**, o aviso é curto e sem caminhos:
+    ```
+    ✅ Coruja Backup: o backup full do job storage3 terminou com sucesso.
+    Fim: hoje 04:31 · duração 20h 29min
+    Salvo: 764.5 GiB · 547.782 itens · média de 10.6 MiB/s
+    ✔ Storage nas-cpd: relido e conferido pelo SHA-256
+
+    Próximo: incremental amanhã às 00:01
+    ```
+    - **A conferência no storage**, numa linha: relido e conferido pelo SHA-256, ou pelo tamanho (conferência rápida). Também pode aparecer "o envio falhou" ou, num job sem storage, "guardado e conferido no agente". As cópias em outros storages ganham uma linha própria ("Cópias: 2 de 2 conferidas"), e um job com etapas mostra se todas foram conferidas.
+    - **A média** é a velocidade do backup inteiro (dados de origem ÷ duração): mostra na hora se ele andou no ritmo de sempre.
+    - **A próxima execução** vem da agenda do job, com o tipo previsto (full no dia do full, incremental nos outros). Não aparece num job sem agenda, desligado ou com o agente pausado. É uma previsão: o agente faz um full fora do dia marcado se as origens mudarem ou se o último full tiver 7 dias ou mais.
+    - **Numa falha:** "Feito até parar" com o que chegou a ser feito (ou "Gerado", quando o backup ficou pronto e o que falhou foi o envio), o motivo e **o que fazer**.
+    - O agente aparece numa linha própria só quando tem nome diferente do job. O caminho, o nome da pasta ou do arquivo e o log ficam no detalhe da execução, no Histórico (o link vai no fim da mensagem).
 - **Resumos consolidados:** pode haver vários (0.0.68), um por cliente: cada um com nome, os **servidores** e os **roteadores MikroTik** que cobre (nenhum marcado = todos), os destinatários e os horários próprios. Cada um é um único envio por ciclo, em um ou mais horários por dia. O ciclo vai do horário anterior até o atual (com 07:00 e 19:00, o das 07:00 traz o que rodou desde as 19:00 da véspera; com um horário só, as 24 horas anteriores). Ele pode **esperar** os jobs do ciclo que ainda estão rodando (até 240 minutos) e ser enviado **só quando houver problema**. O e-mail traz o resultado geral, os números (backups, volume protegido, bancos de dados, taxa de sucesso), o que precisa de atenção, o que foi garantido, o panorama (um backup por linha) e, para cada servidor, o mesmo detalhe do aviso do job, mais o gráfico dos últimos dias. Num resumo muito grande, para o Gmail não cortar o e-mail, os bancos sem ressalva aparecem só pelo nome. Anexos: o **relatório completo em PDF** (um servidor por página, banco a banco) e os **logs das execuções** num `.zip`. No Telegram vão os números, o status geral e só os jobs que precisam de atenção, cada um com o motivo.
 - **Agente offline:** avisa quando um agente fica N minutos sem sinal.
 

@@ -305,7 +305,7 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		if h.Progress != nil && time.Since(last) > 2*time.Second {
 			last = time.Now()
 			r := res
-			r.BytesOutput = cw.n
+			r.BytesOutput, r.OutputName = cw.n, name
 			h.Progress(r)
 		}
 		return nil

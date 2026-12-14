@@ -151,7 +151,9 @@ Cada job pode **seguir a estratégia**, ter **eventos e destinatários próprios
   - **Memória:** ~100 MB, mais ~0,4 KB por arquivo da origem no pico de um incremental (o retrato anterior e o novo; 0.0.49). 1 milhão de arquivos ≈ 450 MB. No envio, conte também até 64 MiB por pedaço para as nuvens ou 128 MiB de partes para o S3.
 
 ## Andamento e falhas (0.0.60)
-Cada execução mostra a fase em curso com barra, percentual, quantidade feita, velocidade e tempo restante (no Histórico e na lista de Jobs). Uma execução que falha ou termina com aviso traz, além do motivo, o bloco **O que fazer**, montado pelo Server a partir do erro. O mesmo bloco vai no e-mail, no Telegram e no PDF.
+Cada execução mostra a fase em curso com barra, percentual, quantidade feita, velocidade e tempo restante (no Histórico e na lista de Jobs). No detalhe da execução, os dados aparecem **enquanto ela roda** (0.0.77): a duração corre na tela, o copiado, o gravado e os itens acompanham o andamento, e o tipo (full ou incremental) e o nome do arquivo ou da pasta aparecem logo no início. Numa falha ou num cancelamento, o que chegou a ser feito continua lá, e o nome indica que o arquivo não foi gerado.
+
+Uma execução agendada que chega com a anterior do mesmo job ainda rodando fica como **Pulada** (0.0.77; até a 0.0.76, aparecia como falha). Ela não é uma falha: não gera alerta nem conta nas estatísticas de sucesso. A próxima execução agendada roda normalmente. Uma execução que falha ou termina com aviso traz, além do motivo, o bloco **O que fazer**, montado pelo Server a partir do erro. O mesmo bloco vai no e-mail, no Telegram e no PDF.
 
 Nos jobs de banco, cada banco é independente: um banco que falha não impede que os outros sejam salvos e enviados. A execução termina **com falha** e lista só os bancos não salvos. No MySQL/MariaDB, um banco com um objeto quebrado na origem (uma view que aponta para um banco que não existe mais, por exemplo) é salvo sem esse objeto, com **aviso**. Corrija ou apague o objeto na origem para o aviso sumir.
 
@@ -168,6 +170,7 @@ Nos jobs de banco, cada banco é independente: um banco que falha não impede qu
 | "o Server recusou a credencial deste agente (excluído ou revogado no painel)" | o agente foi excluído ou revogado no painel | com um token novo configurado, o agente se matricula de novo na conexão seguinte; sem ele, gere um agente novo e entregue o token |
 | "o Server recusou o token configurado (já usado, expirado ou cancelado)" | o token da stack ou do `.conf` já foi usado ou venceu | gere outro em **Agentes › Novo agente**; o agente não tenta de novo o mesmo token |
 | **Todos** os agentes "offline" ao mesmo tempo, com as portas respondendo | queda de rede entre o Server e os agentes (link, VPN, firewall) que deixou as conexões mortas sem fechar | a partir da 0.0.50, o Server volta a discar sozinho em segundos; nas versões anteriores, reinicie o contêiner do Server |
+| Execução "Pulada" | a anterior do mesmo job ainda rodava no horário (um backup grande atravessou o horário seguinte) | nada a fazer; se acontecer sempre, espace os horários do job ou acelere o backup |
 | Backup "Perdido" | agente parado/offline no horário | veja o log do agente; o agente recupera horários perdidos em até 6 h |
 | "o envio para a nuvem falhou" | token revogado, cota cheia, rede | página Nuvem (Testar conexão); depois **Reenviar** no detalhe da execução |
 | Backup **com aviso** "falhou a cópia em …" | o storage da cópia está fora do ar, sem espaço ou sem permissão (o principal está bom) | corrija o storage (Storages › Testar) e use **Reenviar à cópia** no detalhe da execução; o arquivo ficou no agente para isso |

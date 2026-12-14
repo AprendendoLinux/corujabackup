@@ -137,9 +137,9 @@ export default function Runs({ me, jobFilter, restoreParam = 0 }: { me: User; jo
                   <td className="p-3 whitespace-nowrap">{fmtDate(r.started_at ?? r.scheduled_for ?? r.created_at)}<div className="text-xs text-muted">{r.trigger === 'manual' ? 'manual' : 'agendado'}</div></td>
                   <td className="p-3 whitespace-nowrap"><b>{r.job_name}</b><div className="text-xs text-muted">{r.agent_name}</div></td>
                   <td className="p-3 whitespace-nowrap"><KindTag r={r} /></td>
-                  <td className="p-3" data-card={r.status === 'running' && !r.cancel_requested ? 'full' : undefined}><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && !r.cancel_requested && <div className="mt-1 w-full sm:w-56"><RunProgress run={r} size="sm" /></div>}</td>
+                  <td className="p-3" data-card={r.status === 'running' && !r.cancel_requested ? 'full' : undefined}><StatusBadge s={r.status} canceling={r.cancel_requested} />{r.status === 'running' && !r.cancel_requested && <div className="mt-1 w-full sm:w-44"><RunProgress run={r} size="sm" /></div>}</td>
                   <td data-card="full" className="p-3"><StorageCell r={r} /></td>
-                  <td className="p-3 whitespace-nowrap text-muted">{fmtDuration(r.started_at, r.finished_at)}</td>
+                  <td className="p-3 whitespace-nowrap text-muted">{r.status === 'skipped' ? '—' : fmtDuration(r.started_at, r.finished_at ?? (r.status === 'running' ? new Date().toISOString() : null))}</td>
                   <td className="p-3 whitespace-nowrap text-muted">{fmtBytes(r.bytes_output)}</td>
                   <td className="p-3 text-muted">{r.files || '—'}</td>
                 </tr>
@@ -252,7 +252,7 @@ function RestoreDetail({ id, me, onChange, onRun }: { id: number; me: User; onCh
   )
 }
 
-type JobInfo = { kind?: string; has_cloud?: boolean; net_destination?: boolean; keep?: number; engine?: string }
+type JobInfo = { kind?: string; format?: string; has_cloud?: boolean; net_destination?: boolean; keep?: number; engine?: string }
 
 function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User; onChange: () => void; onOpen: (id: number) => void; onRestores: (runId: number) => void }) {
   const [run, setRun] = useState<Run | null>(null)
@@ -309,11 +309,18 @@ function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight }, [logs])
 
   useEffect(() => { if (!running) setCanceling(false) }, [running])
+  // a duração corre na tela enquanto o backup roda (0.0.77)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!running) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [running])
   if (!run) return <p className="text-muted">{err || 'Carregando…'}</p>
   const r = run
   const color = (l: string) => (l === 'error' ? 'text-danger' : l === 'warn' ? 'text-accent' : 'text-text')
   const canAct = me.role !== 'viewer' && !running && !!r.output_name
-  const isDir = isDirBackup(r.output_name)
+  const isDir = isDirBackup(r.output_name) || (!r.output_name && job.format === 'dir')
   const post = (path: string, body?: unknown, ok?: string) => api<{ restore_id?: number }>('POST', path, body).then((d) => { setErr(''); if (d?.restore_id) { setExtractId(d.restore_id); setNote(''); return } setPending(60); if (ok) setNote(ok) }).catch((x) => { setNote(''); setErr((x as ApiError).message) })
   return (
     <div className="space-y-4 text-sm">
@@ -336,13 +343,14 @@ function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User
       <ErrorBox message={err} />
       {!running && (r.status === 'failed' || r.status === 'missed' || r.status === 'warning') && <FailureDetails status={r.status} error={r.error} hint={r.hint} />}
       {note && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-ok">{note}</div>}
+      {r.status === 'skipped' && <div className="rounded-lg border border-border bg-bg px-3 py-2 text-muted"><b className="text-text">Esta execução não rodou.</b> {r.error ? `${r.error.replace(/^pulado:\s*/, '').replace(/^./, (c) => c.toUpperCase())}.` : ''} Não é uma falha: o horário foi pulado para não rodar dois backups do mesmo job ao mesmo tempo.</div>}
       {running && !(r.cancel_requested || canceling) && <div className="rounded-lg border border-border p-3"><RunProgress run={r} /></div>}
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-        <Item k="Início" v={fmtDate(r.started_at)} /><Item k="Fim" v={fmtDate(r.finished_at)} /><Item k="Duração" v={fmtDuration(r.started_at, r.finished_at)} />
-        <Item k={r.backup_kind === 'incremental' ? (isDir ? 'Copiado (novo ou alterado)' : 'Origem (alterada)') : isDir ? 'Copiado' : 'Origem'} v={fmtBytes(r.bytes_source)} /><Item k={isDir ? 'Gravado no destino' : 'Arquivo gerado'} v={fmtBytes(r.bytes_output)} /><Item k="Itens" v={String(r.files || '—')} />
+      {r.status !== 'skipped' && <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+        <Item k="Início" v={fmtDate(r.started_at)} /><Item k="Fim" v={running ? 'em andamento' : fmtDate(r.finished_at)} /><Item k={running ? 'Até agora' : 'Duração'} v={fmtDuration(r.started_at, r.finished_at ?? (running ? new Date(now).toISOString() : null))} />
+        <Item k={r.backup_kind === 'incremental' ? (isDir ? 'Copiado (novo ou alterado)' : 'Origem (alterada)') : isDir ? 'Copiado' : 'Origem'} v={fmtBytes(r.bytes_source)} /><Item k={isDir ? 'Gravado no destino' : running ? 'Gerado até agora' : 'Arquivo gerado'} v={fmtBytes(r.bytes_output)} /><Item k="Itens" v={String(r.files || '—')} />
         <Item k="Tipo" v={r.backup_kind === 'incremental' ? (isDir ? 'Incremental (o que não mudou é link físico)' : 'Incremental (só o que mudou)') : 'Completo (full)'} />
         {job.kind !== 'group' && (<>
-        <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'Pasta (arquivos abertos)' : 'Arquivo'} v={r.output_name || '—'} /></div>
+        <div className="col-span-2 sm:col-span-3"><Item k={(isDir ? 'Pasta (arquivos abertos)' : 'Arquivo') + (running && r.output_name ? ' · sendo gravada' : '')} v={r.output_name || (running ? 'definido em instantes…' : r.status === 'failed' || r.status === 'canceled' ? 'não gerado: o backup não chegou ao fim' : '—')} /></div>
         <div className="col-span-2 sm:col-span-3"><Item k={isDir ? 'SHA-256 do catálogo da pasta' : 'SHA-256'} v={r.sha256 || '—'} mono /></div>
         </>)}
         {r.cloud_status !== 'none' && <div className="col-span-2 sm:col-span-3"><Item k={`Storage (${r.cloud_status === 'ok' ? `conferido por ${r.cloud_verified_by}` : 'envio falhou'})`} v={r.dest_name ? `${r.dest_name} › ${r.cloud_path || '—'}` : r.cloud_path || '—'} /></div>}
@@ -352,7 +360,7 @@ function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User
               v={c.status === 'ok' ? `${c.label} › ${c.path || '—'}` : `${c.label}${c.error ? ` · ${c.error}` : ''}`} />
           </div>
         ))}
-      </dl>
+      </dl>}
 
       {groupRun > 0 && <button className="text-sm text-primary hover:underline" onClick={() => onOpen(groupRun)}>← Esta é uma etapa de um job com várias etapas: ver a execução completa</button>}
       {job.kind === 'group' && (
@@ -517,7 +525,8 @@ cp -a "${where}/etc/exemplo.conf" /etc/exemplo.conf
 
 /** Full ou incremental: só se sabe ao terminar (antes disso, ou sem backup gerado, fica um traço). */
 function KindTag({ r }: { r: Run }) {
-  if (r.status !== 'ok' && r.status !== 'warning') return <span className="text-muted">—</span>
+  // o tipo aparece também enquanto roda e numa falha ou cancelamento (0.0.77); pulada, perdida e na fila não têm tipo
+  if (!['ok', 'warning', 'running', 'failed', 'canceled'].includes(r.status)) return <span className="text-muted">—</span>
   return r.backup_kind === 'incremental'
     ? <span className="inline-flex rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Incremental</span>
     : <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-xs font-medium">Full</span>
@@ -539,5 +548,5 @@ function StorageCell({ r }: { r: Run }) {
 }
 
 function Item({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
-  return <div><dt className="text-xs text-muted">{k}</dt><dd className={`break-all ${mono ? 'font-mono text-xs' : ''}`}>{v}</dd></div>
+  return <div><dt className="text-xs text-muted">{k}</dt><dd className={mono ? 'break-all font-mono text-xs' : '[overflow-wrap:anywhere]'}>{v}</dd></div>
 }

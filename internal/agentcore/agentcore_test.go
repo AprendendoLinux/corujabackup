@@ -428,7 +428,7 @@ func TestMesmoJobNaoRodaEmParaleloECancelamento(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	r.core.Enqueue(1, "u2", "manual", time.Time{}) // enquanto u1 roda
 	f := r.finished(t, 1)
-	if f[0].RunUid != "u2" || f[0].Status != "failed" || !strings.Contains(f[0].Error, "ainda não terminou") {
+	if f[0].RunUid != "u2" || f[0].Status != StatusSkipped || !strings.Contains(f[0].Error, "ainda não terminou") {
 		t.Fatalf("a segunda execução deveria ser pulada: %+v", f[0])
 	}
 	r.core.Cancel("u1")

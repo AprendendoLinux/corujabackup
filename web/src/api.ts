@@ -128,7 +128,7 @@ export function fmtDuration(a: string | null, b: string | null) {
 
 export const STATUS: Record<string, { label: string; tone: 'ok' | 'off' | 'warn' | 'danger' }> = {
   ok: { label: 'Sucesso', tone: 'ok' }, warning: { label: 'Com avisos', tone: 'warn' }, failed: { label: 'Falhou', tone: 'danger' },
-  canceled: { label: 'Cancelado', tone: 'off' }, missed: { label: 'Perdido', tone: 'danger' }, running: { label: 'Executando', tone: 'warn' }, queued: { label: 'Na fila', tone: 'off' },
+  canceled: { label: 'Cancelado', tone: 'off' }, missed: { label: 'Perdido', tone: 'danger' }, skipped: { label: 'Pulada', tone: 'off' }, running: { label: 'Executando', tone: 'warn' }, queued: { label: 'Na fila', tone: 'off' },
 }
 
 export type Credit = { label: string; name: string; url: string }

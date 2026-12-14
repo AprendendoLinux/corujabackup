@@ -447,7 +447,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			last = time.Now()
 			mu.Lock()
 			r := res
-			r.BytesOutput = written
+			r.BytesOutput, r.OutputName = written+kept, name
 			mu.Unlock()
 			h.Progress(r)
 		}

@@ -251,8 +251,12 @@ func reportFrom(agentID int64, r *pb.RunReport) store.Report {
 		out.Progress = &store.Progress{Done: max(r.ProgressDone, 0), Total: max(r.ProgressTotal, 0), Unit: unit, Detail: clip(r.PhaseDetail, 200),
 			Rate: max(r.ProgressRate, 0), ETA: max(r.ProgressEtaS, 0), Step: int(max(r.StepIndex, 0)), Steps: int(max(r.StepCount, 0))}
 	}
+	// pulada (0.0.77): não rodou porque a anterior do job ainda rodava. Agentes antigos a relatavam como falha "pulado: …"
+	if out.Final && out.Status == "failed" && strings.HasPrefix(out.Error, "pulado:") {
+		out.Status = "skipped"
+	}
 	switch out.Status {
-	case "ok", "warning", "failed", "canceled":
+	case "ok", "warning", "failed", "canceled", "skipped":
 	default:
 		if out.Final {
 			out.Status = "failed"

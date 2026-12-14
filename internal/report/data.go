@@ -160,7 +160,7 @@ type AgentEvent struct {
 	Minutes int
 }
 
-var statusPT = map[string]string{"ok": "Sucesso", "warning": "Com avisos", "failed": "Falhou", "canceled": "Cancelado", "missed": "Perdido", "running": "Executando", "queued": "Na fila"}
+var statusPT = map[string]string{"ok": "Sucesso", "warning": "Com avisos", "failed": "Falhou", "canceled": "Cancelado", "missed": "Perdido", "skipped": "Pulada", "running": "Executando", "queued": "Na fila"}
 
 func StatusLabel(s string) string {
 	if v, ok := statusPT[s]; ok {
@@ -177,6 +177,8 @@ func StatusIcon(s string) string {
 		return "🟡"
 	case "failed", "missed":
 		return "🔴"
+	case "skipped":
+		return "↷"
 	}
 	return "⚪"
 }

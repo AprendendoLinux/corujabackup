@@ -173,11 +173,11 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 	}
 	var runs []store.Run
 	for _, r := range allRuns {
-		if p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
+		if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) { // a pulada não rodou: fora do resumo (0.0.79)
 			runs = append(runs, r)
 		}
 	}
-	last, _ := st.LastRuns(ctx)
+	last, _ := st.LastRealRuns(ctx)
 	allAgents, _ := st.ListAgents(ctx)
 	var agents []store.Agent
 	for _, a := range allAgents {
@@ -285,7 +285,7 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 	if hist, err := st.RunsBetween(ctx, now.AddDate(0, 0, -HistoryDays), now); err == nil {
 		rows := make([]report.RunRow, 0, len(hist))
 		for _, r := range hist {
-			if p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
+			if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
 				rows = append(rows, rowFrom(r, kindOf[r.JobID]))
 			}
 		}

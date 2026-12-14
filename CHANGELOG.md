@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.79] - A execução pulada não aparece no resumo
+- **Resumo sem as puladas:** a execução que não rodou porque a anterior do mesmo job ainda estava em andamento fica fora dos resumos consolidados: da lista do ciclo, das contagens, do gráfico das últimas execuções e dos detalhes. A "última execução" de cada job no resumo passa a ser a última que de fato rodou (antes, um job com um backup grande podia aparecer com "Pulada" como último resultado).
+- No Histórico e no painel, a pulada continua registrada, como na 0.0.77.
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.78] - Aviso de Telegram mais claro: resultado, o que foi salvo, a conferência e a próxima execução
 - **Mensagem nova, sem caminhos:** o aviso de cada execução no Telegram responde a quatro perguntas em poucas linhas: se deu certo, quanto foi salvo (tamanho, itens e **média de velocidade**), se o storage conferiu (uma linha: relido e conferido pelo SHA-256, ou pelo tamanho) e **quando é a próxima execução**, com o tipo previsto (full ou incremental). Nomes de pastas e caminhos saíram da mensagem e ficam no detalhe do Histórico, com o link no fim.
 - **Numa falha:** "Feito até parar" mostra o que chegou a ser feito. Quando o backup ficou pronto e o que falhou foi o envio, a linha diz "Gerado". Seguem o motivo e o que fazer.

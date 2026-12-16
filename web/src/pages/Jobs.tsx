@@ -6,7 +6,7 @@ import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
 import { Step, Wizard } from '../Wizard'
-import { ScheduleEditor, describeSched } from '../Schedule'
+import { ScheduleEditor, describeSched, runWeekdays } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
 import { EventPicker, ListPicker } from './Strategy'
@@ -147,6 +147,13 @@ function Count({ value, min, max, onChange, unit }: { value: number; min: number
 
 const WEEKDAYS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado']
 const fullDay = (d: number) => (d === 0 || d === 6 ? `todo ${WEEKDAYS[d]}` : `toda ${WEEKDAYS[d]}`)
+/** O dia do full que cabe na agenda (0.0.82): o escolhido, se o job roda nele; senão, o primeiro dia da semana em que
+ * roda (de segunda a domingo). Agenda mensal: fica como está (lá vale a regra dos 7 dias). */
+function fitFullDay(cron: string, day: number): number {
+  const days = runWeekdays(cron)
+  if (days === 'monthly' || days.length === 0 || days.includes(day)) return day
+  return [1, 2, 3, 4, 5, 6, 0].find((d) => days.includes(d)) ?? day
+}
 
 /** inc: job incremental, em que a unidade da retenção é a semana (o full e os incrementais dele). */
 function retentionText(keep: number, days: number, where: string, inc = false) {
@@ -236,6 +243,19 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const asDir = filesLike && !destIsCloud && f.format === 'dir'
   const direct = !!dest && !destIsCloud && (f.cloud_direct || asDir) // grava direto no storage, sem arquivo no agente
   const inc = filesLike && f.backup_mode === 'incremental'
+  const runDays = runWeekdays(f.cron)
+  // o dia do full precisa ser um dia em que o job roda (0.0.82): ao mudar a agenda (ou ligar o incremental), ele vai para
+  // o primeiro dia da semana em que o job roda, e a tela avisa
+  const [moved, setMoved] = useState<{ cron: string; text: string } | null>(null)
+  const fullMoved = moved && moved.cron === f.cron ? moved.text : '' // o aviso vale para a agenda que o causou
+  useEffect(() => {
+    if (!inc) return
+    const day = fitFullDay(f.cron, f.full_weekday)
+    if (day === f.full_weekday) return
+    const old = WEEKDAYS[f.full_weekday]
+    setMoved({ cron: f.cron, text: `O job não roda ${old === 'sábado' || old === 'domingo' ? 'no' : 'na'} ${old}: o backup full passou para ${fullDay(day)}.` })
+    setF((v) => ({ ...v, full_weekday: day }))
+  }, [inc, f.cron, f.full_weekday])
   const chains = inc && !asDir // retenção por semana (full + incrementais); em pasta, cada execução é completa
   const noLinks = !!dest && ['smb', 'ftp'].includes(dest.type) // storages sem links físicos
   // cópias em outros storages: só no .tar.gz gerado no agente (o arquivo de lá é que vai para cada cópia)
@@ -427,20 +447,27 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             <div className="mt-3 space-y-2 rounded-xl border border-border bg-bg p-4 text-sm">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <span className="font-medium">Dia do backup full</span>
+              {runDays === 'monthly' ? <span className="text-xs text-muted">não se aplica à agenda por dias do mês</span> : (
               <div role="radiogroup" aria-label="Dia do backup full" className="flex flex-wrap gap-1.5">
-                {WEEKDAYS.map((d, i) => (
-                  <button key={d} type="button" role="radio" aria-checked={f.full_weekday === i} aria-label={d} onClick={() => setF({ ...f, full_weekday: i })}
-                    className={`h-9 min-w-11 rounded-lg border px-2 text-sm font-medium transition ${f.full_weekday === i ? 'border-primary bg-primary text-primary-contrast' : 'border-border bg-surface hover:border-primary/60'}`}>
-                    {d.slice(0, 3).replace(/^./, (c) => c.toUpperCase())}
-                  </button>
-                ))}
+                {WEEKDAYS.map((d, i) => {
+                  const off = !runDays.includes(i) // o job não roda neste dia: o full nunca cairia nele (0.0.82)
+                  return (
+                    <button key={d} type="button" role="radio" aria-checked={f.full_weekday === i} aria-label={off ? `${d} (o job não roda neste dia)` : d} disabled={off}
+                      title={off ? 'O job não roda neste dia' : undefined} onClick={() => { setF({ ...f, full_weekday: i }); setMoved(null) }}
+                      className={`h-9 min-w-11 rounded-lg border px-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${f.full_weekday === i ? 'border-primary bg-primary text-primary-contrast' : 'border-border bg-surface hover:border-primary/60 disabled:hover:border-border'}`}>
+                      {d.slice(0, 3).replace(/^./, (c) => c.toUpperCase())}
+                    </button>
+                  )
+                })}
+              </div>)}
               </div>
-              </div>
+              {fullMoved && <div className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs" role="status">{fullMoved}</div>}
+              {runDays === 'monthly' ? <p className="text-xs text-muted">Com a agenda por dias do mês, não há um dia da semana fixo: a execução faz o full quando o último full tiver 7 dias ou mais (e na primeira vez); nas outras, só o que mudou. Na restauração, o Coruja aplica o full e os incrementais seguintes, em ordem.</p> : (
               <p className="text-xs text-muted">
                 {f.format === 'dir' ? <>Em pasta: {fullDay(f.full_weekday)} a pasta é copiada inteira; nos outros dias, só os arquivos novos ou alterados são copiados, e o que não mudou
-                vira um link físico para o arquivo da pasta anterior (sem ocupar espaço de novo). Cada pasta continua completa: dá para abrir qualquer uma sozinha.</> : <>Full {fullDay(f.full_weekday)}; nos outros dias, só os arquivos novos ou alterados (e a lista do que foi apagado). Se o full do dia marcado não rodar,
-                o próximo backup faz o full; mudar as origens ou exclusões também. Na restauração, o Coruja aplica o full e os incrementais da semana, em ordem.</>}
-              </p>
+                vira um link físico para o arquivo da pasta anterior (sem ocupar espaço de novo). Cada pasta continua completa: dá para abrir qualquer uma sozinha. Se a pasta completa do dia marcado não rodar, o próximo backup a faz (a última terá 7 dias ou mais). Só os dias em que o job roda podem ser o dia dela.</> : <>Full {fullDay(f.full_weekday)}; nos outros dias, só os arquivos novos ou alterados (e a lista do que foi apagado). Se o full do dia marcado não rodar,
+                o próximo backup faz o full (o último full terá 7 dias ou mais); mudar as origens ou exclusões também. Só os dias em que o job roda podem ser o dia do full. Na restauração, o Coruja aplica o full e os incrementais da semana, em ordem.</>}
+              </p>)}
             </div>
           )}
         </div>

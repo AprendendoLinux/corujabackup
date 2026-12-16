@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.82] - O dia do backup full só pode ser um dia em que o job roda
+- **Combinação sem sentido:** no editor do job, com a agenda "Dias da semana" de segunda a sexta, dava para escolher o domingo (ou o sábado) como dia do backup full. Como o job nunca roda nesse dia, o full não caía nele: vinha só pela regra de segurança dos 7 dias, num dia que dependia de quando o job começou. O aviso do Telegram também errava a previsão ("Próximo: incremental" sempre).
+- **Tela:** em "Dia do backup full", só os dias em que o job roda ficam disponíveis; os outros aparecem esmaecidos, com a dica "o job não roda neste dia". Ao mudar a agenda (ou ligar o incremental), um dia do full fora dela passa para o primeiro dia da semana em que o job roda, e a tela avisa a troca.
+- **Agenda por dias do mês:** a escolha do dia do full é escondida, porque o dia da semana varia. A tela explica que a execução faz o full quando o último full tiver 7 dias ou mais (e na primeira vez).
+- **Servidor:** o Server recusa salvar um job incremental (ou um job com etapas de arquivos incrementais) cujo dia do full não está na agenda, inclusive pela API: "o dia do backup full (domingo) não está na agenda do job: escolha um dos dias em que ele roda".
+- O texto de ajuda descreve a regra real: se o full do dia marcado não rodar, o próximo backup o faz, porque o último full terá 7 dias ou mais.
+- Só o Server muda: a regra do agente continua a mesma. Nenhum job da produção tinha a combinação.
+
 ## [0.0.81] - "Medir agora" funciona num storage sem job, e o erro aparece na linha do storage
 - **"Nada acontece" ao medir:** o espaço de um storage de rede é medido por um agente que já grava nele (por um job). Num storage sem job, o Server respondia "nenhum agente conectado grava neste storage agora", mas a tela mostrava o aviso no topo da página, fora da vista, e parecia que o botão não fazia nada.
 - **Erro na própria linha:** o motivo de uma medição que não deu certo aparece abaixo da barra (ou do "espaço ainda não medido"), com o atalho **medir por outro agente**.

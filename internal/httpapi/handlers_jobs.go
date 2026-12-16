@@ -350,6 +350,11 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 	if j.FullWeekday < 0 || j.FullWeekday > 6 {
 		return "dia do backup full inválido"
 	}
+	if j.ParentID == nil && j.Kind != "group" && j.BackupMode == "incremental" {
+		if msg := fullDayOutOfSchedule(j.Cron, j.Timezone, j.FullWeekday); msg != "" {
+			return msg
+		}
+	}
 	if in.CloudAccountID != nil && *in.CloudAccountID > 0 {
 		acc, err := s.Store.GetCloud(ctx, *in.CloudAccountID)
 		if err != nil {
@@ -1052,4 +1057,19 @@ func (s *Server) dbTest(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	}
 	payload, _ := json.Marshal(cfg)
 	s.agentCall(w, r, id, "db_test", payload, 70*time.Second)
+}
+
+// fullDayOutOfSchedule recusa o dia do backup full em que o job não roda (0.0.82): com "seg a sex" e full no domingo, o
+// full nunca caía no dia escolhido e só vinha pela regra dos 7 dias, num dia qualquer. Agenda por dias do mês não tem
+// dia da semana fixo: lá vale só a regra dos 7 dias, e o dia escolhido não importa.
+func fullDayOutOfSchedule(cron, tz string, day int) string {
+	sc, err := sched.Parse(cron, tz)
+	if err != nil {
+		return "" // a agenda inválida já tem a sua própria mensagem
+	}
+	days, monthly := sc.Weekdays(cron)
+	if monthly || days[day] {
+		return ""
+	}
+	return "o dia do backup full (" + sched.WeekdayName(day) + ") não está na agenda do job: escolha um dos dias em que ele roda"
 }

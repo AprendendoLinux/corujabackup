@@ -142,6 +142,9 @@ func (s *Server) saveGroup(ctx context.Context, parent *store.Job, in jobIn, isN
 	parent.BackupMode, parent.FullWeekday = "full", 0
 	if incremental { // o botão "Executar agora" oferece full/incremental quando alguma etapa de arquivos é incremental
 		parent.BackupMode, parent.FullWeekday = "incremental", fullDay
+		if msg := fullDayOutOfSchedule(parent.Cron, parent.Timezone, fullDay); msg != "" {
+			return 0, 400, msg
+		}
 	}
 
 	// grava: o principal, as etapas (novas e alteradas) e apaga as que saíram

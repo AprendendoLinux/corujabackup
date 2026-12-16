@@ -1754,6 +1754,13 @@ func TestJobIncremental(t *testing.T) {
 		t.Fatalf("agente antigo não pode ter job incremental: %d %v", code, m)
 	}
 	e.api.Store.DB.Exec("UPDATE agents SET agent_version='0.0.21' WHERE id=?", ag.ID)
+	// 0.0.82: o dia do full precisa ser um dia em que o job roda (seg a sex com full no domingo: o full nunca caía nele)
+	if code, m := adm.do("POST", "/api/jobs", with(map[string]any{"name": "util", "cron": "0 21 * * 1-5", "backup_mode": "incremental", "full_weekday": 0})); code != 400 || !strings.Contains(m["error"].(string), "domingo") {
+		t.Fatalf("full fora da agenda: %d %v", code, m)
+	}
+	adm.mustOK("POST", "/api/jobs", with(map[string]any{"name": "util", "cron": "0 21 * * 1-5", "backup_mode": "incremental", "full_weekday": 5}))
+	adm.mustOK("POST", "/api/jobs", with(map[string]any{"name": "mensal", "cron": "0 2 1,15 * *", "backup_mode": "incremental", "full_weekday": 0})) // por dias do mês: regra dos 7 dias
+	adm.mustOK("POST", "/api/jobs", with(map[string]any{"name": "util-full", "cron": "0 21 * * 1-5", "backup_mode": "full", "full_weekday": 0}))     // completo: o dia não importa
 	jid := int64(adm.mustOK("POST", "/api/jobs", with(map[string]any{"name": "inc", "backup_mode": "incremental", "full_weekday": 3}))["id"].(float64))
 	j, _ := e.api.Store.GetJob(context.Background(), jid)
 	if j.BackupMode != "incremental" || j.FullWeekday != 3 {

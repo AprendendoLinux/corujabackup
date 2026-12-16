@@ -47,3 +47,21 @@ func (sc *Schedule) Prev(after, upTo time.Time) time.Time {
 	}
 	return last
 }
+
+// Weekdays diz em quais dias da semana a agenda roda, no fuso do job (0 = domingo), para o dia do backup full caber na
+// agenda (0.0.82). monthly = true numa agenda por dias do mês: aí o dia da semana varia e não há um conjunto fixo.
+func (sc *Schedule) Weekdays(spec string) (days [7]bool, monthly bool) {
+	if f := strings.Fields(spec); len(f) == 5 && f[2] != "*" {
+		return days, true
+	}
+	ref := time.Date(2026, 1, 4, 0, 0, 0, 0, sc.Loc) // um domingo: 8 dias a partir dele passam por toda a semana
+	for t := sc.Next(ref); !t.IsZero() && t.Sub(ref) < 8*24*time.Hour; t = sc.Next(t) {
+		days[t.In(sc.Loc).Weekday()] = true
+	}
+	return days, false
+}
+
+// WeekdayName é o nome do dia da semana em português (0 = domingo).
+func WeekdayName(d int) string {
+	return [...]string{"domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"}[((d%7)+7)%7]
+}

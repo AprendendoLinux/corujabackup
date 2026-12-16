@@ -58,6 +58,15 @@ export function fromCron(c: string): Sched | null {
   return null
 }
 
+/** Dias da semana em que a agenda roda (0 = domingo), para o dia do backup full (0.0.82). 'monthly' = agenda por dias do
+ * mês (o dia da semana varia); uma agenda que a tela não sabe ler conta como todos os dias (o Server confere). */
+export function runWeekdays(c: string): number[] | 'monthly' {
+  const s = fromCron(c)
+  if (!s || s.kind === 'daily' || s.kind === 'hourly') return [0, 1, 2, 3, 4, 5, 6]
+  if (s.kind === 'monthly') return 'monthly'
+  return [...s.days].sort((a, b) => a - b)
+}
+
 /** Frase em português para listas e revisão. */
 export function describeSched(c: string): string {
   const s = fromCron(c)

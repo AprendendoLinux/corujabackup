@@ -141,6 +141,14 @@ func (s *Server) spaceNow(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		writeErr(w, 503, "canal dos agentes indisponível")
 		return
 	}
+	var in spaceIn
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	if in.AgentID > 0 { // 0.0.81: storage sem job (ou sem agente dele conectado): mede pelo agente escolhido
+		s.spaceByAgent(w, r, a, in)
+		return
+	}
 	jobs, err := s.Store.ListJobs(r.Context())
 	if err != nil {
 		writeErr(w, 500, "erro interno")
@@ -155,4 +163,103 @@ func (s *Server) spaceNow(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	}
 	a, _ = s.Store.GetCloud(r.Context(), id)
 	writeJSON(w, 200, map[string]any{"quota_total": a.QuotaTotal, "quota_used": a.QuotaUsed, "quota_checked_at": a.QuotaCheckedAt})
+}
+
+// spaceIn: o agente que mede, o acesso e a exportação/compartilhamento (vazio = descobrir) e a pasta base (0.0.81).
+type spaceIn struct {
+	AgentID  int64  `json:"agent_id"`
+	AccessID int64  `json:"access_id"`
+	Share    string `json:"share"`
+	Base     string `json:"base"`
+}
+
+// spaceByAgent mede o espaço de um storage pelo agente escolhido na tela, para um storage que ainda não tem job (0.0.81).
+// No NFS e no SMB, a medição é numa exportação/compartilhamento: sem um escolhido, o agente lista os que o acesso alcança;
+// com um só, mede nele; com vários, devolve a lista para a tela perguntar ({"shares": [...]}, sem medir).
+func (s *Server) spaceByAgent(w http.ResponseWriter, r *http.Request, a *store.CloudAccount, in spaceIn) {
+	ctx := r.Context()
+	if netdest.UsesAccesses(a.Type) && in.AccessID <= 0 {
+		writeErr(w, 400, "escolha o acesso")
+		return
+	}
+	loc := netdest.Location{Share: strings.TrimSpace(in.Share), Base: in.Base}
+	cfg, err := s.Clouds.Compose(ctx, a.ID, in.AccessID, loc)
+	if err != nil || cfg == nil {
+		writeErr(w, 422, "não foi possível montar o acesso ao storage")
+		return
+	}
+	if netdest.HasLocation(a.Type) && loc.Share == "" {
+		if err := cfg.NormalizeNoLocation(); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if msg := s.destAgentCheckID(ctx, cfg, in.AgentID); msg != "" {
+			writeErr(w, 422, msg)
+			return
+		}
+		payload, _ := json.Marshal(cfg)
+		out, err := s.Agents.Call(ctx, in.AgentID, "dest_access_test", payload, 70*time.Second)
+		if err != nil {
+			writeErr(w, 422, "não foi possível listar as exportações: "+agentErr(err).Error())
+			return
+		}
+		var t struct {
+			Shares []string `json:"shares"`
+		}
+		_ = json.Unmarshal(out, &t)
+		switch len(t.Shares) {
+		case 0:
+			writeErr(w, 422, "o agente não encontrou nenhuma exportação/compartilhamento liberado para este acesso")
+			return
+		case 1:
+			loc.Share = t.Shares[0]
+			if cfg, err = s.Clouds.Compose(ctx, a.ID, in.AccessID, loc); err != nil || cfg == nil {
+				writeErr(w, 422, "não foi possível montar o acesso ao storage")
+				return
+			}
+		default:
+			writeJSON(w, 200, map[string]any{"shares": t.Shares})
+			return
+		}
+	}
+	if err := cfg.Normalize(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if msg := s.destAgentCheckID(ctx, cfg, in.AgentID); msg != "" {
+		writeErr(w, 422, msg)
+		return
+	}
+	payload, _ := json.Marshal(cfg)
+	out, err := s.Agents.Call(ctx, in.AgentID, "dest_space", payload, 50*time.Second)
+	if err != nil {
+		writeErr(w, 422, "não foi possível medir o espaço: "+agentErr(err).Error())
+		return
+	}
+	var sp struct {
+		Total int64 `json:"total"`
+		Free  int64 `json:"free"`
+	}
+	if json.Unmarshal(out, &sp) != nil || sp.Total <= 0 {
+		writeErr(w, 422, "o storage não informou o espaço")
+		return
+	}
+	sp.Free = min(sp.Free, sp.Total)
+	if err := s.Store.SetCloudQuota(ctx, a.ID, sp.Total, sp.Total-sp.Free); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	a, _ = s.Store.GetCloud(ctx, a.ID)
+	writeJSON(w, 200, map[string]any{"quota_total": a.QuotaTotal, "quota_used": a.QuotaUsed, "quota_checked_at": a.QuotaCheckedAt, "share": loc.Share})
+}
+
+// agentErr traduz os erros do canal com o agente que a tela mostra.
+func agentErr(err error) error {
+	switch {
+	case errors.Is(err, agentsrv.ErrOffline):
+		return errors.New("o agente escolhido não está conectado")
+	case strings.HasPrefix(err.Error(), "chamada desconhecida"):
+		return errors.New("o agente é antigo e não faz esta medição: atualize-o")
+	}
+	return err
 }

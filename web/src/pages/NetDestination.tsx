@@ -81,7 +81,7 @@ export function AgentSelect({ agents, value, onChange, min }: { agents: Agent[];
 }
 
 /** O agente escolhido por padrão: o primeiro online que suporta o storage. */
-function useDefaultAgent(agents: Agent[], min?: string): [number, (v: number) => void] {
+export function useDefaultAgent(agents: Agent[], min?: string): [number, (v: number) => void] {
   const [agent, setAgent] = useState(0)
   useEffect(() => { const on = agents.find((a) => agentOK(a, min)); if (on && !agent) setAgent(on.id) }, [agents, agent, min])
   return [agent, setAgent]
@@ -488,6 +488,53 @@ export function TestDestination({ account, access }: { account: CloudAccount; ac
       {r && <TestOK type={account.type} r={r} />}
       <ErrorBox message={err} />
       <Button onClick={run} disabled={busy || !agent}>{busy ? 'Testando…' : 'Testar'}</Button>
+    </div>
+  )
+}
+
+/** Mede o espaço de um storage pelo agente escolhido (0.0.81): para o storage que ainda não tem job, ou cujo agente que
+ * grava nele não está conectado. No NFS e no SMB, o agente descobre a exportação/compartilhamento; se houver mais de um,
+ * pergunta em qual medir. */
+export function MeasureSpace({ account, onDone }: { account: CloudAccount; onDone: () => void }) {
+  const agents = useAgents()
+  const [agent, setAgent] = useDefaultAgent(agents, MIN_AGENT[account.type])
+  const accs = account.accesses ?? []
+  const [access, setAccess] = useState(accs[0]?.id ?? 0)
+  const [shares, setShares] = useState<string[]>([])
+  const [share, setShare] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const needsAccess = account.type !== 'local'
+  const where = account.type === 'nfs' ? 'exportação' : 'compartilhamento'
+  async function run() {
+    setErr(''); setBusy(true)
+    try {
+      const r = await api<{ shares?: string[]; quota_total?: number }>('POST', `/api/destinations/${account.id}/space`, { agent_id: agent, access_id: access, share })
+      if (r.shares?.length) { setShares(r.shares); setShare(r.shares[0]); return }
+      onDone()
+    } catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-muted">Este storage ainda não tem um job com agente conectado para medir o espaço. Escolha quem mede agora; depois que um job passar a usá-lo, a medição a cada 15 minutos segue sozinha.</p>
+      <Field label="Agente que mede"><AgentSelect agents={agents} value={agent} min={MIN_AGENT[account.type]} onChange={(v) => { setAgent(v); setShares([]); setShare('') }} /></Field>
+      {needsAccess && accs.length > 1 && (
+        <Field label="Acesso">
+          <select className={sel} value={access} onChange={(e) => { setAccess(Number(e.target.value)); setShares([]); setShare('') }} aria-label="Acesso usado na medição">
+            {accs.map((x) => <option key={x.id} value={x.id}>{x.label}{x.summary ? ` · ${x.summary}` : ''}</option>)}
+          </select>
+        </Field>
+      )}
+      {needsAccess && accs.length === 0 && <ErrorBox message="Este storage não tem nenhum acesso. Cadastre um em “+ Novo acesso” antes de medir." />}
+      {shares.length > 1 && (
+        <Field label={`Em qual ${where} medir?`} hint={`O agente encontrou ${shares.length}. Cada ${where} pode ter um espaço diferente.`}>
+          <select className={sel} value={share} onChange={(e) => setShare(e.target.value)} aria-label={`Escolha a ${where}`}>
+            {shares.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </Field>
+      )}
+      <ErrorBox message={err} />
+      <Button onClick={run} disabled={busy || !agent || (needsAccess && !access)}>{busy ? 'Medindo…' : 'Medir agora'}</Button>
     </div>
   )
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AprendendoLinux/corujabackup/internal/agentsrv"
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/store"
@@ -391,5 +392,63 @@ func TestEspacoDoStorageDeRede(t *testing.T) {
 	})["id"].(float64))
 	if code, _ := adm.do("POST", "/api/destinations/"+itoa(int(s3))+"/space", nil); code != 409 {
 		t.Fatalf("S3: %d", code)
+	}
+}
+
+// 0.0.81: o storage sem job é medido pelo agente escolhido na tela. No NFS, o agente lista as exportações: com uma só,
+// mede nela; com várias, devolve a lista para a tela perguntar, e mede na escolhida.
+func TestEspacoDoStorageSemJobPeloAgenteEscolhido(t *testing.T) {
+	e := newEnv(t)
+	realClouds(e)
+	adm := setupAdmin(e)
+	ag := newAgent(t, e, "srv-ecrj")
+	e.api.Store.DB.Exec("UPDATE agents SET agent_version='0.0.80' WHERE id=?", ag.ID)
+	m := adm.mustOK("POST", "/api/destinations", map[string]any{
+		"name": "nas-ecrj", "config": map[string]any{"type": "nfs", "host": "172.16.255.100"},
+		"label": "storage1", "access": map[string]any{"uid": 0, "gid": 0},
+	})
+	nas := int64(m["id"].(float64))
+	var acc int64
+	if v, ok := m["access_id"].(float64); ok {
+		acc = int64(v)
+	} else {
+		e.api.Store.DB.QueryRow("SELECT id FROM dest_accesses WHERE cloud_account_id=?", nas).Scan(&acc)
+	}
+	url := "/api/destinations/" + itoa(int(nas)) + "/space"
+
+	// sem acesso escolhido: pede
+	if code, r := adm.do("POST", url, map[string]any{"agent_id": ag.ID}); code != 400 || !strings.Contains(r["error"].(string), "acesso") {
+		t.Fatalf("sem acesso: %d %v", code, r)
+	}
+	// agente desconectado: explica
+	e.hub.callErr = agentsrv.ErrOffline
+	if code, r := adm.do("POST", url, map[string]any{"agent_id": ag.ID, "access_id": acc}); code != 422 || !strings.Contains(r["error"].(string), "não está conectado") {
+		t.Fatalf("offline: %d %v", code, r)
+	}
+	e.hub.callErr = nil
+
+	// duas exportações: devolve a lista, sem medir
+	e.hub.callBy = map[string][]byte{"dest_access_test": []byte(`{"detail":"ok","shares":["/storage1","/storage2"]}`), "dest_space": []byte(`{"total":8000000000000,"free":6000000000000}`)}
+	r := adm.mustOK("POST", url, map[string]any{"agent_id": ag.ID, "access_id": acc})
+	if sh, _ := r["shares"].([]any); len(sh) != 2 || r["quota_total"] != nil {
+		t.Fatalf("lista de exportações: %v", r)
+	}
+	// na escolhida: mede e grava
+	r = adm.mustOK("POST", url, map[string]any{"agent_id": ag.ID, "access_id": acc, "share": "/storage2"})
+	if r["quota_total"].(float64) != 8e12 || r["quota_used"].(float64) != 2e12 {
+		t.Fatalf("medição: %v", r)
+	}
+	if last := e.hub.calls[len(e.hub.calls)-1]; !strings.HasPrefix(last, "dest_space:") || !strings.Contains(last, "storage2") {
+		t.Fatalf("pedido ao agente: %s", last)
+	}
+	// uma exportação só: mede direto nela
+	e.hub.callBy["dest_access_test"] = []byte(`{"detail":"ok","shares":["/storage1"]}`)
+	e.hub.callBy["dest_space"] = []byte(`{"total":8000000000000,"free":4000000000000}`)
+	r = adm.mustOK("POST", url, map[string]any{"agent_id": ag.ID, "access_id": acc})
+	if r["quota_used"].(float64) != 4e12 || r["share"] != "storage1" && r["share"] != "/storage1" {
+		t.Fatalf("exportação única: %v", r)
+	}
+	if a, _ := e.api.Store.GetCloud(context.Background(), nas); a.QuotaTotal != 8e12 || a.QuotaUsed != 4e12 {
+		t.Fatalf("gravado: %+v", a)
 	}
 }

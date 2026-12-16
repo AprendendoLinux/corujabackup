@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.81] - "Medir agora" funciona num storage sem job, e o erro aparece na linha do storage
+- **"Nada acontece" ao medir:** o espaço de um storage de rede é medido por um agente que já grava nele (por um job). Num storage sem job, o Server respondia "nenhum agente conectado grava neste storage agora", mas a tela mostrava o aviso no topo da página, fora da vista, e parecia que o botão não fazia nada.
+- **Erro na própria linha:** o motivo de uma medição que não deu certo aparece abaixo da barra (ou do "espaço ainda não medido"), com o atalho **medir por outro agente**.
+- **Storage sem job:** o "medir agora" abre uma janela para escolher o agente (e o acesso, se houver mais de um). No NFS e no SMB, o agente lista as exportações/compartilhamentos que o acesso alcança: com uma só, mede nela; com várias, pergunta em qual medir. O resultado fica gravado na barra, e a medição a cada 15 minutos segue sozinha quando um job passar a usar o storage.
+- API: `POST /api/destinations/{id}/space` aceita, opcionalmente, `agent_id`, `access_id`, `share` e `base`. Sem a exportação, ele devolve `{"shares": [...]}` quando há mais de uma.
+- Só o Server muda: os agentes 0.0.63 ou mais novos já fazem a medição e listam as exportações.
+
 ## [0.0.80] - O Histórico mostra o storage das etapas na linha do job com várias etapas
 - **"Só no agente" enganoso:** num job com várias etapas, a linha do Histórico dizia "só no agente", mesmo com todas as etapas enviadas e conferidas no storage. A execução do job principal só agrupa as etapas e não envia nada sozinha, e a coluna Storage olhava apenas para ela.
 - **Correção:** a linha passa a resumir o storage das etapas. Ela mostra o storage (ou "N storages", quando são vários) e "todas as 6 etapas conferidas", ou "envio falhou em 1 de 6 etapas" em vermelho. As etapas sem storage aparecem como "· N só no agente", e as cópias em outros storages também entram. O detalhe da execução ganha a linha **Storage das etapas**.

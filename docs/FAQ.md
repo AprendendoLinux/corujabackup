@@ -65,6 +65,8 @@
 
 **Num job com várias etapas, dá para mandar cada etapa para um storage diferente?** Sim (0.0.58). No passo **Storage**, você escolhe o storage padrão das etapas e, no passo **Por etapa**, escolhe, para cada uma, o padrão, outro storage (com pasta e retenção próprias) ou nenhum (fica só no agente). Exemplo: os arquivos no NAS, o banco no Google Drive e as configurações só no agente. Detalhes em [Jobs com várias etapas](OPERACAO.md#jobs-com-várias-etapas).
 
+**Cliquei em "medir agora" num storage e nada aconteceu. Por quê?** Até a 0.0.80, o espaço de um storage de rede só era medido por um agente que já gravasse nele (por um job), e o aviso de erro ia para o topo da página, fora da vista. Num storage ainda sem job, parecia que o botão não fazia nada. Desde a 0.0.81, o erro aparece na própria linha, e, num storage sem job, o botão abre uma janela para escolher o agente que mede (no NFS e no SMB, também a exportação/compartilhamento, quando há mais de um). Veja [DESTINOS.md](DESTINOS.md#espaço-ocupado-barra-da-tela-de-storages).
+
 **E as cópias em outros storages, valem para todas as etapas?** Você decide (0.0.58): em cada cópia, **Etapas copiadas** fica em **Todas** (inclusive as etapas criadas depois) ou só nas que você marcar. Etapas sem storage, em pasta ou com a gravação direta não podem ter cópia e aparecem desabilitadas, com o motivo.
 
 **Preciso atualizar os agentes para usar storage por etapa?** Não. Cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias; a mudança da 0.0.58 é só no Server e na interface.

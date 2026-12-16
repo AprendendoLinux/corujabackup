@@ -42,6 +42,7 @@ type fakeHub struct {
 	modes   []string
 	callOut []byte
 	callErr error
+	callBy  map[string][]byte // resposta por tipo de chamada (tem preferência sobre callOut)
 	wakes   int
 	online  map[int64]time.Time // agentes conectados (nil = nenhum)
 	grants  []string            // restaurações em outro servidor autorizadas (agente:job:execução)
@@ -106,6 +107,9 @@ func (f *fakeHub) Call(_ context.Context, _ int64, kind string, payload []byte, 
 	f.calls = append(f.calls, kind+":"+string(payload))
 	if f.callErr != nil {
 		return nil, f.callErr
+	}
+	if out, ok := f.callBy[kind]; ok {
+		return out, nil
 	}
 	return f.callOut, nil
 }

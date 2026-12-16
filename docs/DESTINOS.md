@@ -51,6 +51,15 @@ Cada envio segue a ordem: grava como `nome.coruja-part` → confere → renomeia
 | **Completa** (padrão) | Relê o arquivo do storage e compara o SHA-256. Dobra o tráfego. |
 | **Rápida** | Compara só o tamanho. |
 
+## Espaço ocupado (barra da tela de Storages)
+
+Nos storages de rede (NFS, SMB, SFTP e pasta local), quem alcança o equipamento é o agente: um NFS costuma liberar só alguns IPs. Por isso, o Server pede a medição a um agente conectado que **já grava** no storage, pelo acesso e pela pasta de um job. Isso acontece 1 minuto depois de o Server subir e, depois, a cada 15 minutos. O S3 não tem teto, e o FTP não informa o espaço.
+
+- **↻ (medir agora):** mede na hora pelo mesmo caminho. Se não der, o motivo aparece **na própria linha do storage** (0.0.81), com o atalho **medir por outro agente**.
+- **Storage sem job (0.0.81):** ninguém grava nele ainda, então o "medir agora" abre uma janela para escolher o **agente** (e o **acesso**, se houver mais de um).
+  - No NFS e no SMB, o agente lista as exportações/compartilhamentos que o acesso alcança. Com uma só, ele mede nela; com várias, a janela pergunta em qual medir.
+  - O resultado fica gravado na barra. Quando um job passar a usar o storage, a medição a cada 15 minutos segue sozinha.
+
 ## Como gravar: gerar no agente ou direto no storage
 
 Nos storages desta página (não nas nuvens), o job escolhe **como gravar**:

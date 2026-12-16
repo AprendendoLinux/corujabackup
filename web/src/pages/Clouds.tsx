@@ -3,7 +3,7 @@ import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, User, api, ApiError,
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import { CLOUD_ICON } from '../icons'
-import NetDestination, { ACCESS_TYPES, AccessForm, NET_TYPES, TestDestination } from './NetDestination'
+import NetDestination, { ACCESS_TYPES, AccessForm, MeasureSpace, NET_TYPES, TestDestination } from './NetDestination'
 
 // Catálogo de destinos. ok = disponível; soon = em construção (colorido); off = previsto (cinza).
 type Prov = { id: string; label: string; hint: string; state: 'ok' | 'soon' | 'off' }
@@ -33,13 +33,22 @@ const FILTERS: [Filter, string][] = [['todos', 'Todos'], ['nuvem', 'Nuvens'], ['
 const SPACE_TYPES = ['nfs', 'sftp', 'smb', 'local']
 
 /** Ocupação do storage: barra, percentual, usado, total e livre; nos de rede, um botão para medir na hora. */
-function SpaceBar({ a, canMeasure, onMeasured, onError }: { a: CloudAccount; canMeasure: boolean; onMeasured: () => void; onError: (m: string) => void }) {
+function SpaceBar({ a, canMeasure, onMeasured, onPickAgent }: { a: CloudAccount; canMeasure: boolean; onMeasured: () => void; onPickAgent: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   const measurable = SPACE_TYPES.includes(a.type)
   async function measure() {
-    setBusy(true)
-    try { await api('POST', `/api/destinations/${a.id}/space`); onError(''); onMeasured() } catch (x) { onError(`${a.name}: ${(x as ApiError).message}`) } finally { setBusy(false) }
+    // sem job, ninguém grava nele ainda: quem mede é um agente escolhido na hora (0.0.81)
+    if (a.jobs === 0) { onPickAgent(); return }
+    setBusy(true); setErr('')
+    try { await api('POST', `/api/destinations/${a.id}/space`); onMeasured() } catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
   }
+  // o erro aparece na própria linha (antes, ia para o topo da página, fora da vista); 0.0.81
+  const errLine = err && (
+    <div className="mt-1 text-xs text-danger" role="alert">
+      {err}{canMeasure && <> · <button type="button" className="font-medium underline" onClick={() => { setErr(''); onPickAgent() }}>medir por outro agente</button></>}
+    </div>
+  )
   const btn = measurable && canMeasure && (
     <button type="button" onClick={measure} disabled={busy} className="inline-flex items-center gap-1 text-xs text-primary hover:underline disabled:opacity-60" title="Medir o espaço agora">
       {busy ? <Spinner /> : <span aria-hidden>↻</span>}{a.quota_total > 0 ? <span className="sr-only">Medir o espaço de {a.name} agora</span> : 'medir agora'}
@@ -58,11 +67,12 @@ function SpaceBar({ a, canMeasure, onMeasured, onError }: { a: CloudAccount; can
           <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(pct, 1)}%` }} />
         </div>
         <div className="mt-1 text-xs tabular-nums text-muted">{fmtBytes(a.quota_used)} de {fmtBytes(a.quota_total)} · {fmtBytes(Math.max(0, a.quota_total - a.quota_used))} livres</div>
+        {errLine}
       </div>
     )
   }
   if (a.type === 's3') return <span className="text-xs text-muted">sem limite de espaço (o S3 cresce conforme o uso)</span>
-  if (measurable) return <span className="flex items-center gap-2 text-xs text-muted">espaço ainda não medido {btn}</span>
+  if (measurable) return <div><span className="flex items-center gap-2 text-xs text-muted">espaço ainda não medido {btn}</span>{errLine}</div>
   return <span className="text-xs text-muted">{a.type === 'ftp' ? 'o FTP não informa o espaço' : '—'}</span>
 }
 
@@ -145,6 +155,7 @@ export default function Clouds({ me }: { me: User }) {
   const [defs, setDefs] = useState<Defs>({})
   const [wizard, setWizard] = useState<{ id?: number; device?: DeviceInfo; name?: string; type?: string } | null>(null)
   const [testing, setTesting] = useState<{ account: CloudAccount; access?: DestAccess } | null>(null)
+  const [measuring, setMeasuring] = useState<CloudAccount | null>(null)
   const [accessEdit, setAccessEdit] = useState<{ account: CloudAccount; access?: DestAccess } | null>(null)
   const isAdmin = me.role === 'admin'
 
@@ -274,7 +285,7 @@ export default function Clouds({ me }: { me: User }) {
                       </td>
                       <td className="px-3 py-2.5" data-card="full">
                         <div className="min-w-[11rem] max-w-[22rem] space-y-1.5">
-                          <SpaceBar a={a} canMeasure={me.role !== 'viewer'} onMeasured={load} onError={setErr} />
+                          <SpaceBar a={a} canMeasure={me.role !== 'viewer'} onMeasured={load} onPickAgent={() => setMeasuring(a)} />
                           {hasAcc && (
                             <button type="button" className="flex w-full min-w-0 items-center gap-1 text-left text-sm text-primary hover:underline" aria-expanded={isOpen} onClick={() => setOpen({ ...open, [a.id]: !isOpen })}
                               title={accs.map((x) => `${x.label} · ${x.summary}`).join('\n')}>
@@ -320,6 +331,7 @@ export default function Clouds({ me }: { me: User }) {
         </section>
       ))}
 
+      {measuring && <Modal title={`Medir o espaço de "${measuring.name}"`} onClose={() => setMeasuring(null)}><MeasureSpace account={measuring} onDone={() => { setMeasuring(null); setInfo(`Espaço de ${measuring.name} medido.`); load() }} /></Modal>}
       {testing && <Modal title={`Testar "${testing.account.name}"${testing.access ? ` · ${testing.access.label}` : ''}`} onClose={() => setTesting(null)}><TestDestination account={testing.account} access={testing.access} /></Modal>}
       {accessEdit && <Modal title={accessEdit.access ? `Editar o acesso "${accessEdit.access.label}"` : `Novo acesso em "${accessEdit.account.name}"`} onClose={() => setAccessEdit(null)}>
         <AccessForm account={accessEdit.account} access={accessEdit.access} onSaved={() => { setAccessEdit(null); setInfo('Acesso salvo.'); load() }} />

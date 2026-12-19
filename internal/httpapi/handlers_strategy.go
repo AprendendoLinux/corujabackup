@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -528,7 +529,88 @@ func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, _ *ctxU
 	for id, ids := range m {
 		out[strconv.FormatInt(id, 10)] = ids
 	}
-	writeJSON(w, 200, map[string]any{"agents": out})
+	links, err := s.Store.AllAgentLinks(r.Context())
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	// strategy_events: os eventos do aviso a cada job da estratégia, que valem para o vínculo que nunca foi editado
+	// (events null), junto com o offline
+	writeJSON(w, 200, map[string]any{"agents": out, "links": links, "strategy_events": s.strategyJobEvents(r.Context())})
+}
+
+// strategyJobEvents devolve os eventos do aviso a cada job da estratégia (failed, warning, ok).
+func (s *Server) strategyJobEvents(ctx context.Context) []string {
+	rules, _ := s.Store.ListRules(ctx)
+	for _, r := range rules {
+		if r.Managed == "job" {
+			return append([]string{}, r.Params.Events...)
+		}
+	}
+	return []string{"failed"}
+}
+
+// checkLinkEvents confere o que um vínculo recebe: pelo menos um entre offline, failed, warning e ok.
+func checkLinkEvents(ev []string) ([]string, string) {
+	if ev == nil {
+		return nil, "" // segue a estratégia
+	}
+	want := map[string]bool{}
+	for _, x := range ev {
+		if !slices.Contains(store.AgentEvents, x) {
+			return nil, "evento inválido: " + x
+		}
+		want[x] = true
+	}
+	out := []string{}
+	for _, x := range store.AgentEvents { // ordem fixa, sem repetidos
+		if want[x] {
+			out = append(out, x)
+		}
+	}
+	if len(out) == 0 {
+		return nil, "escolha o que o destinatário recebe: offline, falhas, avisos e/ou sucessos"
+	}
+	return out, ""
+}
+
+// putChannelAgents grava de quais agentes um destinatário é responsável e o que recebe de cada um (0.0.84).
+func (s *Server) putChannelAgents(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	id, ok := pathID(r)
+	var in struct {
+		Links []store.AgentLink `json:"links"`
+	}
+	if !ok || !decode(w, r, &in) {
+		return
+	}
+	ctx := r.Context()
+	ch, err := s.Store.GetChannel(ctx, id)
+	if err != nil {
+		writeErr(w, 404, "destinatário não encontrado")
+		return
+	}
+	for i, l := range in.Links {
+		if _, err := s.Store.AgentByID(ctx, l.AgentID); err != nil {
+			writeErr(w, 400, "agente não encontrado")
+			return
+		}
+		ev, msg := checkLinkEvents(l.Events)
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		in.Links[i].Events = ev
+	}
+	if err := s.ensureStrategy(ctx); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := s.Store.SetChannelLinks(ctx, id, in.Links); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "notify.channel_agents", fmt.Sprintf("%s: %d agente(s)", ch.Name, len(in.Links)), s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // setAgentNotify grava as listas de destinatários de um agente: elas recebem, além das da estratégia, os avisos a cada
@@ -536,7 +618,8 @@ func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, _ *ctxU
 func (s *Server) setAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	id, ok := pathID(r)
 	var in struct {
-		ChannelIDs []int64 `json:"channel_ids"`
+		ChannelIDs []int64           `json:"channel_ids"`
+		Links      []store.AgentLink `json:"links"` // 0.0.84: com o que cada destinatário recebe
 	}
 	if !ok || !decode(w, r, &in) {
 		return
@@ -547,16 +630,35 @@ func (s *Server) setAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxU
 		writeErr(w, 404, "agente não encontrado")
 		return
 	}
+	if in.Links != nil {
+		in.ChannelIDs = in.ChannelIDs[:0]
+		for _, l := range in.Links {
+			in.ChannelIDs = append(in.ChannelIDs, l.ChannelID)
+		}
+	}
 	ids, msg := s.checkChannels(ctx, in.ChannelIDs, false, "Destinatários do agente")
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
+	for i, l := range in.Links {
+		ev, msg := checkLinkEvents(l.Events)
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		in.Links[i].Events = ev
+	}
 	if err := s.ensureStrategy(ctx); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	if err := s.Store.SetAgentNotify(ctx, id, ids); err != nil {
+	if in.Links != nil {
+		err = s.Store.SetAgentLinks(ctx, id, in.Links)
+	} else {
+		err = s.Store.SetAgentNotify(ctx, id, ids)
+	}
+	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}

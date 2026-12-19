@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Agent, Channel, Job, api, ApiError } from '../api'
 import { Button, Card, ErrorBox, Input } from '../ui'
 import { confirmar } from '../Dialogs'
+import { LinksView, resolve } from './AgentLinks'
 
 type PerJob = { enabled: boolean; events: string[]; channel_ids: number[]; attach_pdf: boolean; attach_logs: boolean }
 /** Um resumo consolidado (0.0.68: vários, cada um com os seus servidores, roteadores e destinatários). */
@@ -181,6 +182,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
   const [s, setS] = useState<StrategyView | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
   const [routers, setRouters] = useState<Job[]>([])
+  const [links, setLinks] = useState<LinksView>({ links: [], strategy_events: [] })
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -188,6 +190,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
   useEffect(() => { api<StrategyView>('GET', '/api/notify/strategy').then(setS).catch((x) => setErr((x as ApiError).message)) }, [])
   useEffect(() => {
     api<{ agents: Agent[] }>('GET', '/api/agents').then((r) => setAgents((r.agents ?? []).filter((a) => !a.revoked_at).sort((a, b) => a.name.localeCompare(b.name)))).catch(() => {})
+    api<LinksView>('GET', '/api/agents/notify').then(setLinks).catch(() => {})
     api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => setRouters((r.jobs ?? []).filter((j) => j.kind === 'mikrotik' && !j.parent_id).sort((a, b) => a.name.localeCompare(b.name)))).catch(() => {})
   }, [])
   if (!s) return err ? <ErrorBox message={err} /> : <p className="text-sm text-muted">Carregando…</p>
@@ -247,13 +250,14 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
           <a href="/api/reports/daily.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg">Ver o PDF das últimas 24 h (todos os servidores)</a>
         </div>
       </Card>
-      <Section title="Agente offline" hint="Avisa quando um agente para de dar sinal (máquina desligada ou sem rede): os backups dele não vão rodar. Os destinatários próprios de cada agente (em Agentes) também recebem este aviso, no mesmo prazo." on={s.offline.enabled} onToggle={(v) => of({ enabled: v })}>
+      <Section title="Agente offline" hint="Avisa quando um agente para de dar sinal (máquina desligada ou sem rede): os backups dele não vão rodar. Os destinatários responsáveis por um agente (sino em Agentes, ou no destinatário) recebem o aviso só dos agentes deles, no mesmo prazo." on={s.offline.enabled} onToggle={(v) => of({ enabled: v })}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Avisar depois de</span>
           <Input type="number" min={5} max={1440} style={{ width: '6rem' }} value={s.offline.minutes} onChange={(e) => of({ minutes: Number(e.target.value) })} aria-label="Minutos sem sinal" />
           <span>minutos sem sinal.</span>
         </div>
-        <Row label="Enviar para"><ListPicker channels={channels} value={s.offline.channel_ids} onChange={(v) => of({ channel_ids: v })} /></Row>
+        <Row label="Enviar para (todos os agentes)"><ListPicker channels={channels} value={s.offline.channel_ids} onChange={(v) => of({ channel_ids: v })} /></Row>
+        <OfflinePerAgent links={links} agents={agents} channels={channels} />
       </Section>
       <ErrorBox message={err} />
       {msg && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{msg}</div>}
@@ -262,5 +266,24 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
         {dirty && <span className="text-sm text-accent">Alterações não salvas</span>}
       </div>
     </form>
+  )
+}
+
+/** OfflinePerAgent mostra quem recebe o offline só de alguns agentes (0.0.84), agrupado por destinatário. */
+function OfflinePerAgent({ links, agents, channels }: { links: LinksView; agents: Agent[]; channels: Channel[] }) {
+  const by = new Map<number, string[]>()
+  for (const l of links.links) {
+    const a = agents.find((x) => x.id === l.agent_id)
+    if (!a || !resolve(l.events, links.strategy_events).includes('offline')) continue
+    by.set(l.channel_id, [...(by.get(l.channel_id) ?? []), a.name])
+  }
+  const rows = [...by.entries()].map(([cid, names]) => [channels.find((c) => c.id === cid)?.name, names] as const).filter(([n]) => n)
+  return (
+    <div className="space-y-1 text-sm">
+      <div className="font-medium">Só dos agentes de que são responsáveis</div>
+      {rows.length === 0
+        ? <p className="text-xs text-muted">Nenhum ainda. Para um grupo receber o offline só das máquinas dele, use o sino do agente em <a className="text-primary hover:underline" href="#/agentes">Agentes</a>, ou “Responsável pelos agentes” no destinatário.</p>
+        : <ul className="space-y-0.5 text-xs text-muted">{rows.map(([n, names]) => <li key={n}><b className="text-text">{n}</b>: {names.join(', ')}</li>)}</ul>}
+    </div>
   )
 }

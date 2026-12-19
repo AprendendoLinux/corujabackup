@@ -112,3 +112,61 @@ func TestDestinatariosDoAgente(t *testing.T) {
 		t.Fatalf("todas as listas dos agentes: %v", m)
 	}
 }
+
+// 0.0.84: cada destinatário do agente escolhe o que recebe (offline, falhas, avisos, sucessos), independente dos eventos
+// da estratégia; o vínculo nunca editado segue a estratégia; "não avisar" no job continua calando todos.
+func TestEventosPorDestinatarioDoAgente(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	geral, soOff, tudo, antigo := r.emailChannel("geral", 1), r.tgChannel("só offline", "111"), r.tgChannel("tudo", "222"), r.emailChannel("antigo", 1)
+	r.managed("job", "run_any", []int64{geral}, store.RuleParams{Events: []string{"failed"}})
+	r.managed("offline", "agent_offline", []int64{}, store.RuleParams{OfflineMin: 10})
+	if err := r.st.SetAgentLinks(ctx, r.agent.ID, []store.AgentLink{
+		{ChannelID: soOff, Events: []string{"offline"}},
+		{ChannelID: tudo, Events: []string{"offline", "failed", "warning", "ok"}},
+		{ChannelID: antigo}, // nunca editado: segue a estratégia
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	runOf := func(status string) string {
+		n++
+		id := r.run("e"+strconv.Itoa(n), status, r.now.Add(-time.Duration(60-n)*time.Minute), true, "")
+		r.svc.OnRunFinished(ctx, id)
+		return strconv.FormatInt(id, 10)
+	}
+	check := func(what string, got, want []int64) {
+		t.Helper()
+		if !same(got, want) {
+			t.Fatalf("%s: listas %v, esperado %v", what, got, want)
+		}
+	}
+	check("falha", r.queued("run", runOf("failed")), ids(geral, tudo, antigo))
+	check("sucesso: só quem pediu sucesso (fora da estratégia)", r.queued("run", runOf("ok")), ids(tudo))
+	check("aviso", r.queued("run", runOf("warning")), ids(tudo))
+
+	seen := r.now.Add(-30 * time.Minute)
+	r.st.DB.Exec("UPDATE agents SET last_seen_at=? WHERE id=?", seen, r.agent.ID)
+	r.svc.scheduleChecks(ctx, r.now)
+	check("offline", r.queued("offline", strconv.FormatInt(r.agent.ID, 10)+":"+strconv.FormatInt(seen.Unix(), 10)), ids(soOff, tudo, antigo))
+
+	r.st.SetJobNotify(ctx, r.jobID, store.JobNotify{Mode: "off"})
+	check("job em \"não avisar\" cala também os do agente", r.queued("run", runOf("failed")), ids())
+
+	// pelo lado do destinatário: troca os agentes dele sem mexer nos outros destinatários
+	if err := r.st.SetChannelLinks(ctx, soOff, nil); err != nil {
+		t.Fatal(err)
+	}
+	links, _ := r.st.AgentLinks(ctx, r.agent.ID)
+	if len(links) != 2 || links[0].ChannelID != tudo || links[1].ChannelID != antigo || links[1].Events != nil {
+		t.Fatalf("vínculos depois de tirar o agente do destinatário: %+v", links)
+	}
+	// o formato antigo (só ids) mantém o que cada um que continua recebe
+	if err := r.st.SetAgentNotify(ctx, r.agent.ID, []int64{tudo, soOff}); err != nil {
+		t.Fatal(err)
+	}
+	links, _ = r.st.AgentLinks(ctx, r.agent.ID)
+	if len(links) != 2 || len(links[0].Events) != 0 || len(links[1].Events) != 4 {
+		t.Fatalf("formato antigo: %+v", links)
+	}
+}

@@ -134,11 +134,14 @@ func (s *Service) OnRunFinished(ctx context.Context, runID int64) {
 					enqueue(r.ID, r.ChannelIDs)
 				}
 			}
-			// destinatários do agente (0.0.52): somam-se aos da estratégia ou do job, com os mesmos eventos, mesmo com o
-			// aviso a cada job da estratégia desligado (a mesma lista nos dois lugares recebe uma vez só)
-			if hasStr(events, class) {
-				if ids, err := s.Store.AgentNotify(ctx, run.AgentID); err == nil {
-					enqueue(r.ID, ids)
+			// destinatários do agente (0.0.52): somam-se aos da estratégia ou do job, mesmo com o aviso a cada job da
+			// estratégia desligado (a mesma lista nos dois lugares recebe uma vez só). Desde a 0.0.84 cada um tem os
+			// próprios eventos; o que nunca foi editado segue os eventos que valem para o job.
+			if links, err := s.Store.AgentLinks(ctx, run.AgentID); err == nil {
+				for _, l := range links {
+					if l.Wants(class, events) {
+						enqueue(r.ID, []int64{l.ChannelID})
+					}
 				}
 			}
 			continue
@@ -223,8 +226,17 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 // offlineChecks enfileira o aviso de agente offline da estratégia: para as listas da estratégia (se ligado) e para as
 // listas de destinatários de cada agente.
 func (s *Service) offlineChecks(ctx context.Context, r store.Rule, now time.Time, agents *[]store.Agent) {
-	perAgent, err := s.Store.AllAgentNotify(ctx)
-	if err != nil || (len(perAgent) == 0 && (!r.Enabled || len(r.ChannelIDs) == 0)) {
+	links, err := s.Store.AllAgentLinks(ctx)
+	if err != nil {
+		return
+	}
+	perAgent := map[int64][]int64{} // só os vínculos que recebem o offline (0.0.84)
+	for _, l := range links {
+		if l.Wants("offline", nil) {
+			perAgent[l.AgentID] = append(perAgent[l.AgentID], l.ChannelID)
+		}
+	}
+	if len(perAgent) == 0 && (!r.Enabled || len(r.ChannelIDs) == 0) {
 		return
 	}
 	if *agents == nil {

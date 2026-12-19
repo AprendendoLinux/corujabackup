@@ -2,6 +2,6 @@
 package version
 
 // Version é sobrescrita no build: -ldflags "-X github.com/AprendendoLinux/corujabackup/internal/version.Version=1.2.3".
-var Version = "0.0.83"
+var Version = "0.0.84"
 
 const Name = "Coruja Backup"

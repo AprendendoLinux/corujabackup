@@ -129,3 +129,57 @@ func TestPausaEAvisoDeOfflineDoAgente(t *testing.T) {
 		}
 	}
 }
+
+// 0.0.84: o que cada destinatário recebe do agente, gravado pelo sino do agente ou pelo destinatário.
+func TestEventosDosDestinatariosDoAgente(t *testing.T) {
+	e := newEnv(t)
+	e.api.Notifier = &fakeNotifier{}
+	e.api.Msg = &fakeMsg{}
+	adm := setupAdmin(e)
+	a := newAgent(t, e, "srv-ev")
+	b := newAgent(t, e, "srv-ev2")
+	adm.mustOK("PUT", "/api/notify/senders/mail", smtpOK)
+	grupo := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Grupo Infra", "emails": []string{"infra@x.com"}})["id"].(float64))
+	ti := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "TI", "emails": []string{"ti@x.com"}})["id"].(float64))
+	path := "/api/agents/" + itoa(int(a.ID)) + "/notify"
+
+	for name, ev := range map[string]any{"vazio": []string{}, "inválido": []string{"offline", "tudo"}} {
+		if code, _ := adm.do("PUT", path, map[string]any{"links": []any{map[string]any{"channel_id": grupo, "events": ev}}}); code != 400 {
+			t.Errorf("eventos %s: %d", name, code)
+		}
+	}
+	adm.mustOK("PUT", path, map[string]any{"links": []any{
+		map[string]any{"channel_id": grupo, "events": []string{"ok", "offline", "ok"}},
+		map[string]any{"channel_id": ti}, // sem eventos: segue a estratégia
+	}})
+	links, _ := e.api.Store.AgentLinks(context.Background(), a.ID)
+	if len(links) != 2 || jsonString(links[0].Events) != `["offline","ok"]` || links[1].Events != nil {
+		t.Fatalf("vínculos pelo agente: %+v", links)
+	}
+
+	// pelo destinatário: o grupo passa a cuidar dos dois agentes (o vínculo da TI com o agente a continua)
+	cpath := "/api/notifications/channels/" + itoa(grupo) + "/agents"
+	if code, _ := adm.do("PUT", cpath, map[string]any{"links": []any{map[string]any{"agent_id": 9999, "events": []string{"offline"}}}}); code != 400 {
+		t.Fatalf("agente inexistente: %d", code)
+	}
+	if code, _ := adm.do("PUT", "/api/notifications/channels/9999/agents", map[string]any{"links": []any{}}); code != 404 {
+		t.Fatalf("destinatário inexistente: %d", code)
+	}
+	adm.mustOK("PUT", cpath, map[string]any{"links": []any{
+		map[string]any{"agent_id": a.ID, "events": []string{"offline", "failed"}},
+		map[string]any{"agent_id": b.ID, "events": []string{"offline"}},
+	}})
+	got := adm.mustOK("GET", "/api/agents/notify", nil)
+	if n := len(got["links"].([]any)); n != 3 {
+		t.Fatalf("todos os vínculos: %v", got["links"])
+	}
+	if jsonString(got["strategy_events"]) == "" {
+		t.Fatalf("eventos da estratégia: %v", got)
+	}
+	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-ev", "password": pw, "role": "operator"})
+	op := e.client()
+	op.mustOK("POST", "/api/login", map[string]string{"username": "oper-ev", "password": pw})
+	if code, _ := op.do("PUT", cpath, map[string]any{"links": []any{}}); code != 403 {
+		t.Errorf("operador: %d", code)
+	}
+}

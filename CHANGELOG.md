@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.84] - Cada responsável por um agente escolhe o que recebe dele
+- **O que cada destinatário recebe:** no sino do agente (em **Agentes**), cada destinatário escolhido marca o que recebe daquele agente: **Offline**, **Falhas**, **Avisos** e/ou **Sucessos** dos jobs dele. Um grupo pode receber só o aviso de offline das máquinas de que é responsável, ou também as falhas e os sucessos dos backups delas, independente dos eventos da Estratégia.
+- **Pelo destinatário:** o cadastro do destinatário ganha **Responsável pelos agentes**, com a lista de agentes e o que recebe de cada um (é o mesmo vínculo do sino). O cartão do destinatário mostra os agentes dele, e a tabela de Agentes mostra os responsáveis de cada agente, com o detalhe ao passar o mouse.
+- **Estratégia › Agente offline:** "Enviar para" passa a dizer "(todos os agentes)", e o card lista quem recebe o offline só dos agentes de que é responsável, com o atalho para configurar.
+- **Nada muda sozinho:** os destinatários que já estavam no sino seguem a estratégia (offline e os eventos do aviso a cada job), como antes, até serem editados. Um destinatário novo começa com offline, falhas e avisos. Um job em **Não avisar** continua calando todos.
+- API: `PUT /api/agents/{id}/notify` aceita `links` (`channel_id` e `events`); `PUT /api/notifications/channels/{id}/agents` grava pelo destinatário; `GET /api/agents/notify` traz `links` e `strategy_events`.
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.83] - Vários remetentes: cada destinatário recebe pelo SMTP e pelo bot escolhidos
 - **Vários SMTP e vários bots:** em **Notificações › Remetentes**, dá para cadastrar mais de um servidor de e-mail (SMTP) e mais de um bot do Telegram, cada um com um nome (ex.: "SMTP do Cliente A"). Cada cartão tem **Editar**, o teste de envio, **Tornar padrão** e **Excluir**, e mostra para quais destinatários o remetente envia.
 - **Remetente por destinatário:** no cadastro do destinatário, **Enviar e-mail por** e **Enviar Telegram por** escolhem por qual remetente ele recebe. "Padrão (nome)" segue o padrão, mesmo que ele mude. O cartão do destinatário mostra o remetente de cada caminho, e **Testar os IDs do Telegram** usa o bot escolhido. Um bot novo só fala com quem já mandou uma mensagem (`/start`) a ele.

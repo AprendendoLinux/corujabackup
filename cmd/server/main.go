@@ -113,6 +113,12 @@ func main() {
 	hub.Cloud = clouds
 	hub.Box = box
 	notifier := notify.New(st, box)
+	// 0.0.83: o SMTP e o bot de antes viram os remetentes padrão (vários remetentes); o padrão fica espelhado em settings
+	if n, err := notify.EnsureSenders(ctx, st, box); err != nil {
+		log.Error("não foi possível preparar os remetentes (o SMTP e o bot atuais continuam funcionando)", "erro", err.Error())
+	} else if n > 0 {
+		log.Info("remetentes de notificação preparados", "remetentes", n)
+	}
 	// 0.0.43: canais antigos (cada um com o próprio SMTP ou token) passam a usar os remetentes centrais
 	if n, err := notify.ConvertLegacyChannels(ctx, st, box); err != nil {
 		log.Error("não foi possível converter os canais de notificação para os remetentes centrais (os antigos continuam funcionando)", "erro", err.Error())

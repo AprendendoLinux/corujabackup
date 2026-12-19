@@ -46,6 +46,8 @@
 
 **Onde cadastro quem recebe pelo Telegram?** Em **Notificações › Destinatários**, no mesmo cadastro do e-mail (0.0.52): um destinatário pode ter e-mails, IDs do Telegram ou os dois. Em **Remetentes** fica só o token do bot.
 
+**Dá para um cliente receber os avisos pelo SMTP (ou pelo bot do Telegram) dele?** Sim (0.0.83). Em **Notificações › Remetentes**, cadastre o servidor SMTP ou o bot do cliente (**+ Novo servidor SMTP** / **+ Novo bot**) e teste. No destinatário do cliente, escolha-o em **Enviar e-mail por** e/ou **Enviar Telegram por**. Os outros destinatários continuam pelo remetente padrão. No Telegram, cada pessoa precisa mandar uma mensagem (`/start`) ao bot novo antes do primeiro aviso.
+
 **Quem entra pelo AD FS aparece sem nome, ou com um e-mail `@empresa.intra`. Como resolver?** O AD FS, por padrão, só manda o login (`upn`) e os grupos. O jeito recomendado é o próprio AD FS mandar o nome e o e-mail no token: na aplicação do Coruja no AD FS, acrescente uma regra de emissão **"Send LDAP Attributes as Claims"** com Display-Name → **Name** (ou Given-Name → **Given Name** e Surname → **Surname**) e E-Mail-Addresses → **E-Mail Address**. O Coruja lê essas declarações a cada login, sem precisar de nada mais. Se não der para mexer no AD FS, há um plano B (0.0.53): configure a conexão em **Usuários › Active Directory** (o login pelo AD pode ficar desligado) e o Coruja busca no AD só o que o token não trouxer. Um UPN de domínio interno nunca é usado como e-mail.
 
 

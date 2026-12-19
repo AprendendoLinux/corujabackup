@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/notify"
 	"github.com/AprendendoLinux/corujabackup/internal/report"
+	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
 // Messenger manda e-mail e mensagens do Telegram na hora (testes e códigos do 2FA). nil = os de verdade.
@@ -87,18 +89,300 @@ func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 			From: m.From, FromName: m.FromName, ReplyTo: m.ReplyTo, SkipVerify: m.SkipVerify}
 	}
 	n, _ := s.Store.CountEmailMFAUsers(ctx)
-	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": botView{Configured: bok, HasToken: b.Token != ""}, "email_2fa_users": n})
+	mails, bots, err := s.senderLists(ctx)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": botView{Configured: bok, HasToken: b.Token != ""}, "email_2fa_users": n,
+		"mail_senders": mails, "telegram_senders": bots})
 }
 
-// mailInput lê o remetente da tela; senha vazia = manter a gravada.
+// senderItem é um remetente na lista (0.0.83): o SMTP (sem a senha) ou o bot (sem o token), e quem o usa.
+type senderItem struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	IsDefault bool      `json:"is_default"`
+	UsedBy    []string  `json:"used_by"` // destinatários que mandam por ele (o padrão: os que não escolheram outro)
+	Mail      *mailView `json:"mail,omitempty"`
+	HasToken  bool      `json:"has_token,omitempty"`
+}
+
+// senderUse diz, para cada remetente, os destinatários que mandam por ele (por tipo; o id 0 vale o padrão).
+func (s *Server) senderUse(ctx context.Context) (map[string]map[int64][]string, error) {
+	chans, err := s.Store.ListChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	use := map[string]map[int64][]string{notify.SenderMail: {}, notify.SenderTelegram: {}}
+	for _, ch := range chans {
+		if ch.Type != notify.TypeContact {
+			continue
+		}
+		plain, err := s.Box.Open(ch.Config)
+		if err != nil {
+			continue
+		}
+		var c notify.Contact
+		if json.Unmarshal([]byte(plain), &c) != nil {
+			continue
+		}
+		if len(c.Emails) > 0 {
+			use[notify.SenderMail][c.MailSender] = append(use[notify.SenderMail][c.MailSender], ch.Name)
+		}
+		if len(c.Telegram) > 0 {
+			use[notify.SenderTelegram][c.TgSender] = append(use[notify.SenderTelegram][c.TgSender], ch.Name)
+		}
+	}
+	return use, nil
+}
+
+func (s *Server) senderLists(ctx context.Context) ([]senderItem, []senderItem, error) {
+	all, err := s.Store.ListSenders(ctx, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	use, err := s.senderUse(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	mails, bots := []senderItem{}, []senderItem{}
+	for _, x := range all {
+		it := senderItem{ID: x.ID, Name: x.Name, IsDefault: x.IsDefault, UsedBy: append([]string{}, use[x.Kind][x.ID]...)}
+		if x.IsDefault {
+			it.UsedBy = append(it.UsedBy, use[x.Kind][0]...)
+		}
+		switch x.Kind {
+		case notify.SenderMail:
+			m, _, ok, _ := notify.LoadMailID(ctx, s.Store, s.Box, x.ID)
+			if ok {
+				v := viewOfMail(m)
+				it.Mail = &v
+			}
+			mails = append(mails, it)
+		case notify.SenderTelegram:
+			b, _, ok, _ := notify.LoadBotID(ctx, s.Store, s.Box, x.ID)
+			it.HasToken = ok && b.Token != ""
+			bots = append(bots, it)
+		}
+	}
+	return mails, bots, nil
+}
+
+func viewOfMail(m notify.EmailConfig) mailView {
+	auth := m.Auth
+	if auth == "" {
+		auth = map[bool]string{true: "login", false: "none"}[m.User != ""]
+	}
+	return mailView{Configured: true, Host: m.Host, Port: m.Port, Security: m.Security, Auth: auth, User: m.User, HasPassword: m.Password != "",
+		From: m.From, FromName: m.FromName, ReplyTo: m.ReplyTo, SkipVerify: m.SkipVerify}
+}
+
+// senderName confere o nome de um remetente.
+func senderName(n string) (string, bool) {
+	n = strings.TrimSpace(n)
+	return n, cloudNameRE.MatchString(n)
+}
+
+// senderOf lê o id da rota e confere o tipo.
+func (s *Server) senderOf(w http.ResponseWriter, r *http.Request, kind string) (*store.Sender, bool) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 400, "id inválido")
+		return nil, false
+	}
+	x, err := s.Store.GetSender(r.Context(), id)
+	if err != nil || x.Kind != kind {
+		writeErr(w, 404, "remetente não encontrado")
+		return nil, false
+	}
+	return x, true
+}
+
+// createMail e updateMail: um servidor SMTP com nome (0.0.83). Na edição, senha vazia = manter a deste remetente.
+func (s *Server) createMail(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	s.putMail(w, r, cu, nil)
+}
+func (s *Server) updateMail(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	if x, ok := s.senderOf(w, r, notify.SenderMail); ok {
+		s.putMail(w, r, cu, x)
+	}
+}
+
+func (s *Server) putMail(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
+	var in struct {
+		notify.EmailConfig
+		Name string `json:"name"`
+	}
+	var id int64
+	if x != nil {
+		id = x.ID
+	}
+	if !s.mailInputFor(w, r, &in, &in.EmailConfig, func() int64 {
+		if x == nil {
+			return -1 // remetente novo: nenhuma senha gravada para reaproveitar
+		}
+		return id
+	}) {
+		return
+	}
+	name, ok := senderName(in.Name)
+	if !ok {
+		writeErr(w, 400, "dê um nome ao remetente (2 a 100 caracteres)")
+		return
+	}
+	id, err := notify.SaveSender(r.Context(), s.Store, s.Box, notify.SenderMail, id, name, in.EmailConfig)
+	if errors.Is(err, store.ErrDuplicate) {
+		writeErr(w, 409, "já existe um remetente de e-mail com esse nome")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_mail", fmt.Sprintf("%s · %s://%s:%d · %s", name, in.Security, in.Host, in.Port, in.From), s.clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
+}
+
+// createBotSender e updateBotSender: um bot com nome (0.0.83). Na edição, token vazio = manter o deste bot.
+func (s *Server) createBotSender(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	s.putBot(w, r, cu, nil)
+}
+func (s *Server) updateBotSender(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	if x, ok := s.senderOf(w, r, notify.SenderTelegram); ok {
+		s.putBot(w, r, cu, x)
+	}
+}
+
+func (s *Server) putBot(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
+	var in struct {
+		notify.TelegramBot
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	name, ok := senderName(in.Name)
+	if !ok {
+		writeErr(w, 400, "dê um nome ao bot (2 a 100 caracteres)")
+		return
+	}
+	b, err := notify.NormalizeBot(in.TelegramBot)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	var id int64
+	if x != nil {
+		id = x.ID
+		saved, _, _, _ := notify.LoadBotID(r.Context(), s.Store, s.Box, id) // ilegível: o token precisa ser digitado
+		if b.Token == "" {
+			b.Token = saved.Token
+		}
+		b.Recipients = saved.Recipients // destinatários de antes da 0.0.52 (lidos só pela conversão)
+	}
+	if b.Token == "" {
+		writeErr(w, 400, "informe o token do bot")
+		return
+	}
+	id, err = notify.SaveSender(r.Context(), s.Store, s.Box, notify.SenderTelegram, id, name, b)
+	if errors.Is(err, store.ErrDuplicate) {
+		writeErr(w, 409, "já existe um bot com esse nome")
+		return
+	}
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_telegram", name, s.clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
+}
+
+// defaultMail e defaultBot tornam o remetente o padrão do tipo (o dos destinatários sem escolha e, no e-mail, o do 2FA).
+func (s *Server) defaultMail(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	s.makeDefault(w, r, cu, notify.SenderMail)
+}
+func (s *Server) defaultBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	s.makeDefault(w, r, cu, notify.SenderTelegram)
+}
+
+func (s *Server) makeDefault(w http.ResponseWriter, r *http.Request, cu *ctxUser, kind string) {
+	x, ok := s.senderOf(w, r, kind)
+	if !ok {
+		return
+	}
+	if err := s.Store.SetDefaultSender(r.Context(), x.ID); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := notify.MirrorDefault(r.Context(), s.Store, kind); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_default", x.Name, s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// deleteMailID e deleteBotID excluem um remetente que ninguém usa. O padrão só sai se for o único do tipo.
+func (s *Server) deleteMailID(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	if x, ok := s.senderOf(w, r, notify.SenderMail); ok {
+		s.removeSender(w, r, cu, x)
+	}
+}
+func (s *Server) deleteBotID(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	if x, ok := s.senderOf(w, r, notify.SenderTelegram); ok {
+		s.removeSender(w, r, cu, x)
+	}
+}
+
+func (s *Server) removeSender(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
+	ctx := r.Context()
+	use, err := s.senderUse(ctx)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if names := use[x.Kind][x.ID]; len(names) > 0 {
+		writeErr(w, 409, "este remetente é usado por: "+strings.Join(names, ", ")+". Escolha outro remetente nesses destinatários antes de excluí-lo")
+		return
+	}
+	if x.IsDefault {
+		others, err := s.Store.ListSenders(ctx, x.Kind)
+		if err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+		if len(others) > 1 {
+			writeErr(w, 409, "este é o remetente padrão: torne outro o padrão antes de excluí-lo")
+			return
+		}
+	}
+	if err := s.Store.DeleteSender(ctx, x.ID); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	if err := notify.MirrorDefault(ctx, s.Store, x.Kind); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "notify.sender_removed", x.Name, s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// mailInput lê o remetente padrão da tela; senha vazia = manter a gravada.
 func (s *Server) mailInput(w http.ResponseWriter, r *http.Request, dst any, cfg *notify.EmailConfig) bool {
+	return s.mailInputFor(w, r, dst, cfg, func() int64 { return 0 })
+}
+
+// mailInputFor lê um remetente de e-mail da tela; senha vazia (com o mesmo usuário) = manter a do remetente id (0 = padrão;
+// -1 = nenhum, num remetente novo).
+func (s *Server) mailInputFor(w http.ResponseWriter, r *http.Request, dst any, cfg *notify.EmailConfig, idOf func() int64) bool {
 	if !decode(w, r, dst) {
 		return false
 	}
-	saved, _, err := notify.LoadMail(r.Context(), s.Store, s.Box)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return false
+	var saved notify.EmailConfig // gravado ilegível (secret.key trocada): não reaproveita; a senha precisa ser digitada
+	if id := idOf(); id >= 0 {
+		saved, _, _, _ = notify.LoadMailID(r.Context(), s.Store, s.Box, id)
 	}
 	if cfg.Password == "" && cfg.Auth == "login" && strings.EqualFold(strings.TrimSpace(cfg.User), saved.User) {
 		cfg.Password = saved.Password
@@ -133,8 +417,10 @@ func (s *Server) testMailSender(w http.ResponseWriter, r *http.Request, cu *ctxU
 	var in struct {
 		notify.EmailConfig
 		TestTo string `json:"test_to"`
+		ID     int64  `json:"id"`   // remetente salvo de quem vem a senha (0 = o padrão; -1 = remetente novo)
+		Name   string `json:"name"` // ignorado (vem junto do formulário)
 	}
-	if !s.mailInput(w, r, &in, &in.EmailConfig) {
+	if !s.mailInputFor(w, r, &in, &in.EmailConfig, func() int64 { return in.ID }) {
 		return
 	}
 	to, err := notify.CheckAddress(in.TestTo)
@@ -177,13 +463,23 @@ func mailErr(err error) string {
 	return m
 }
 
+// deleteMailSender (formato até a 0.0.82) exclui o remetente de e-mail padrão, com as mesmas regras do excluir por id.
 func (s *Server) deleteMailSender(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
-	if err := s.Store.DeleteSetting(r.Context(), notify.KeyMail); err != nil {
+	s.deleteDefault(w, r, cu, notify.SenderMail)
+}
+
+func (s *Server) deleteDefault(w http.ResponseWriter, r *http.Request, cu *ctxUser, kind string) {
+	x, err := s.Store.DefaultSender(r.Context(), kind)
+	if errors.Is(err, store.ErrNotFound) {
+		_ = notify.MirrorDefault(r.Context(), s.Store, kind) // sem nenhum remetente: apaga a chave antiga deste tipo
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_mail_removed", "", s.clientIP(r))
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	s.removeSender(w, r, cu, x)
 }
 
 func (s *Server) saveBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
@@ -196,11 +492,7 @@ func (s *Server) saveBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	saved, _, err := notify.LoadBot(r.Context(), s.Store, s.Box)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
+	saved, _, _ := notify.LoadBot(r.Context(), s.Store, s.Box) // ilegível: o token precisa ser digitado
 	if b.Token == "" {
 		b.Token = saved.Token
 	}
@@ -221,17 +513,15 @@ func (s *Server) testBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	var in struct {
 		Token  string `json:"token"`
 		ChatID string `json:"chat_id"`
+		ID     int64  `json:"id"`   // bot salvo de quem vem o token (0 = o padrão; -1 = bot novo)
+		Name   string `json:"name"` // ignorado (vem junto do formulário)
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	saved, _, err := notify.LoadBot(r.Context(), s.Store, s.Box)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
 	token := strings.TrimSpace(in.Token)
-	if token == "" {
+	if token == "" && in.ID >= 0 {
+		saved, _, _, _ := notify.LoadBotID(r.Context(), s.Store, s.Box, in.ID)
 		token = saved.Token
 	}
 	if token == "" {
@@ -287,13 +577,9 @@ func tgErr(err error) string {
 	return m
 }
 
+// deleteBot (formato até a 0.0.82) exclui o bot padrão, com as mesmas regras do excluir por id.
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
-	if err := s.Store.DeleteSetting(r.Context(), notify.KeyTelegram); err != nil {
-		writeErr(w, 500, "erro interno")
-		return
-	}
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_telegram_removed", "", s.clientIP(r))
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	s.deleteDefault(w, r, cu, notify.SenderTelegram)
 }
 
 var errNoMail = errors.New("o envio de e-mail não está configurado")

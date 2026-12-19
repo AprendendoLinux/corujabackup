@@ -534,7 +534,7 @@ func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note 
 	}
 	if len(c.Emails) > 0 {
 		total++
-		cfg, ready, e := LoadMail(ctx, s.Store, s.Box)
+		cfg, _, ready, e := LoadMailID(ctx, s.Store, s.Box, c.MailSender) // o remetente do destinatário (0.0.83)
 		switch {
 		case e != nil:
 			fail("e-mail", e, false)
@@ -550,7 +550,7 @@ func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note 
 	}
 	if len(c.Telegram) > 0 {
 		total += len(c.Telegram)
-		bot, ready, e := LoadBot(ctx, s.Store, s.Box)
+		bot, _, ready, e := LoadBotID(ctx, s.Store, s.Box, c.TgSender) // o bot do destinatário (0.0.83)
 		switch {
 		case e != nil:
 			fail("Telegram", e, false)

@@ -74,36 +74,182 @@ func loadSealed(ctx context.Context, st *store.Store, box *secrets.Box, key stri
 	return true, json.Unmarshal([]byte(plain), dst)
 }
 
-func saveSealed(ctx context.Context, st *store.Store, box *secrets.Box, key string, v any) error {
+// Tipos de remetente (0.0.83).
+const (
+	SenderMail     = "mail"
+	SenderTelegram = "telegram"
+)
+
+// keyOf é a chave de settings em que o padrão de cada tipo fica espelhado (o formato até a 0.0.82).
+func keyOf(kind string) string {
+	if kind == SenderMail {
+		return KeyMail
+	}
+	return KeyTelegram
+}
+
+// DefaultName é o nome dado ao SMTP e ao bot que vieram de antes dos vários remetentes.
+func DefaultName(kind string) string {
+	if kind == SenderMail {
+		return "SMTP principal"
+	}
+	return "Bot principal"
+}
+
+// loadSender lê a configuração de um remetente (id 0 = o padrão do tipo). Sem nenhum remetente na tabela (banco antes
+// da conversão), lê o formato antigo em settings. Devolve o nome e se achou.
+func loadSender(ctx context.Context, st *store.Store, box *secrets.Box, kind string, id int64, dst any) (string, bool, error) {
+	var x *store.Sender
+	var err error
+	if id > 0 {
+		if x, err = st.GetSender(ctx, id); err == nil && x.Kind != kind {
+			err = store.ErrNotFound
+		}
+	}
+	if id <= 0 || errors.Is(err, store.ErrNotFound) { // sem escolha (ou o escolhido sumiu): o padrão
+		x, err = st.DefaultSender(ctx, kind)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		ok, err := loadSealed(ctx, st, box, keyOf(kind), dst)
+		return DefaultName(kind), ok, err
+	}
+	if err != nil {
+		return "", false, err
+	}
+	plain, err := box.Open(x.Config)
+	if err != nil {
+		return x.Name, false, errors.New("não foi possível ler a configuração do remetente (chave de criptografia diferente?)")
+	}
+	return x.Name, true, json.Unmarshal([]byte(plain), dst)
+}
+
+// LoadMail lê o remetente de e-mail padrão (ok=false: não configurado). É o das mensagens do sistema (2FA).
+func LoadMail(ctx context.Context, st *store.Store, box *secrets.Box) (EmailConfig, bool, error) {
+	c, _, ok, err := LoadMailID(ctx, st, box, 0)
+	return c, ok, err
+}
+
+// LoadMailID lê um remetente de e-mail (0 = o padrão; um que não existe mais também cai no padrão) e o nome dele.
+func LoadMailID(ctx context.Context, st *store.Store, box *secrets.Box, id int64) (EmailConfig, string, bool, error) {
+	var c EmailConfig
+	name, ok, err := loadSender(ctx, st, box, SenderMail, id, &c)
+	return c, name, ok && c.Host != "" && c.From != "", err
+}
+
+// SaveMail grava o remetente de e-mail padrão (cria o primeiro, se não houver nenhum).
+func SaveMail(ctx context.Context, st *store.Store, box *secrets.Box, c EmailConfig) error {
+	c.To = nil
+	return saveDefault(ctx, st, box, SenderMail, c)
+}
+
+// LoadBot lê o bot do Telegram padrão (ok=false: não configurado).
+func LoadBot(ctx context.Context, st *store.Store, box *secrets.Box) (TelegramBot, bool, error) {
+	b, _, ok, err := LoadBotID(ctx, st, box, 0)
+	return b, ok, err
+}
+
+// LoadBotID lê um bot (0 = o padrão; um que não existe mais também cai no padrão) e o nome dele.
+func LoadBotID(ctx context.Context, st *store.Store, box *secrets.Box, id int64) (TelegramBot, string, bool, error) {
+	var b TelegramBot
+	name, ok, err := loadSender(ctx, st, box, SenderTelegram, id, &b)
+	return b, name, ok && b.Token != "", err
+}
+
+// SaveBot grava o bot padrão (cria o primeiro, se não houver nenhum).
+func SaveBot(ctx context.Context, st *store.Store, box *secrets.Box, b TelegramBot) error {
+	return saveDefault(ctx, st, box, SenderTelegram, b)
+}
+
+func saveDefault(ctx context.Context, st *store.Store, box *secrets.Box, kind string, v any) error {
 	raw, _ := json.Marshal(v)
 	sealed, err := box.Seal(string(raw))
 	if err != nil {
 		return err
 	}
-	return st.SetSetting(ctx, key, sealed)
+	switch x, err := st.DefaultSender(ctx, kind); {
+	case errors.Is(err, store.ErrNotFound):
+		if _, err := st.CreateSender(ctx, kind, DefaultName(kind), sealed); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		if err := st.UpdateSender(ctx, x.ID, x.Name, sealed); err != nil {
+			return err
+		}
+	}
+	return MirrorDefault(ctx, st, kind)
 }
 
-// LoadMail lê o remetente de e-mail (ok=false: não configurado).
-func LoadMail(ctx context.Context, st *store.Store, box *secrets.Box) (EmailConfig, bool, error) {
-	var c EmailConfig
-	ok, err := loadSealed(ctx, st, box, KeyMail, &c)
-	return c, ok && c.Host != "" && c.From != "", err
+// SaveSender cria (id 0) ou altera um remetente e mantém o espelho do padrão. Devolve o id.
+func SaveSender(ctx context.Context, st *store.Store, box *secrets.Box, kind string, id int64, name string, v any) (int64, error) {
+	raw, _ := json.Marshal(v)
+	sealed, err := box.Seal(string(raw))
+	if err != nil {
+		return 0, err
+	}
+	if id == 0 {
+		if id, err = st.CreateSender(ctx, kind, name, sealed); err != nil {
+			return 0, err
+		}
+	} else if err := st.UpdateSender(ctx, id, name, sealed); err != nil {
+		return 0, err
+	}
+	return id, MirrorDefault(ctx, st, kind)
 }
 
-func SaveMail(ctx context.Context, st *store.Store, box *secrets.Box, c EmailConfig) error {
-	c.To = nil
-	return saveSealed(ctx, st, box, KeyMail, c)
+// MirrorDefault copia o padrão do tipo para settings, no formato até a 0.0.82 (sem nenhum, apaga): quem voltar para uma
+// versão anterior continua com o SMTP e o bot funcionando.
+func MirrorDefault(ctx context.Context, st *store.Store, kind string) error {
+	x, err := st.DefaultSender(ctx, kind)
+	if errors.Is(err, store.ErrNotFound) {
+		return st.DeleteSetting(ctx, keyOf(kind))
+	}
+	if err != nil {
+		return err
+	}
+	return st.SetSetting(ctx, keyOf(kind), x.Config)
 }
 
-// LoadBot lê o bot do Telegram (ok=false: não configurado).
-func LoadBot(ctx context.Context, st *store.Store, box *secrets.Box) (TelegramBot, bool, error) {
-	var b TelegramBot
-	ok, err := loadSealed(ctx, st, box, KeyTelegram, &b)
-	return b, ok && b.Token != "", err
-}
-
-func SaveBot(ctx context.Context, st *store.Store, box *secrets.Box, b TelegramBot) error {
-	return saveSealed(ctx, st, box, KeyTelegram, b)
+// EnsureSenders roda na subida do Server (0.0.83): o SMTP e o bot de antes (em settings) viram os remetentes padrão.
+// Se uma versão anterior mudou o SMTP ou o bot depois disso (uma volta e um novo avanço de versão), o padrão é
+// atualizado a partir de settings. Devolve quantos remetentes criou ou atualizou.
+func EnsureSenders(ctx context.Context, st *store.Store, box *secrets.Box) (int, error) {
+	n := 0
+	for _, kind := range []string{SenderMail, SenderTelegram} {
+		m, err := st.GetSettings(ctx, keyOf(kind))
+		if err != nil {
+			return n, err
+		}
+		legacy := m[keyOf(kind)]
+		x, err := st.DefaultSender(ctx, kind)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			if legacy == "" {
+				continue
+			}
+			if _, err := st.CreateSender(ctx, kind, DefaultName(kind), legacy); err != nil {
+				return n, err
+			}
+			n++
+		case err != nil:
+			return n, err
+		case legacy == "":
+			if err := MirrorDefault(ctx, st, kind); err != nil {
+				return n, err
+			}
+		case legacy != x.Config:
+			a, errA := box.Open(legacy)
+			b, errB := box.Open(x.Config)
+			if errA == nil && (errB != nil || a != b) {
+				if err := st.UpdateSender(ctx, x.ID, x.Name, legacy); err != nil {
+					return n, err
+				}
+				n++
+			}
+		}
+	}
+	return n, nil
 }
 
 // MailReady diz se o sistema consegue mandar e-mail (o 2FA por e-mail só aparece assim).

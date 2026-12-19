@@ -21,6 +21,9 @@ const TypeContact = "contact"
 type Contact struct {
 	Emails   []string `json:"emails"`
 	Telegram []string `json:"telegram"`
+	// MailSender e TgSender: o remetente de e-mail e o bot que mandam para este destinatário (0 = o padrão; 0.0.83)
+	MailSender int64 `json:"mail_sender,omitempty"`
+	TgSender   int64 `json:"tg_sender,omitempty"`
 }
 
 // CheckChatID confere um ID de chat do Telegram (usuário, grupo ou @canal).
@@ -34,7 +37,7 @@ func CheckChatID(c string) (string, error) {
 
 // NormalizeContact confere e tira repetições; precisa de pelo menos um e-mail ou um ID do Telegram.
 func NormalizeContact(c Contact) (Contact, error) {
-	out := Contact{Emails: []string{}, Telegram: []string{}}
+	out := Contact{Emails: []string{}, Telegram: []string{}, MailSender: max(c.MailSender, 0), TgSender: max(c.TgSender, 0)}
 	seen := map[string]bool{}
 	for _, e := range c.Emails {
 		if strings.TrimSpace(e) == "" {
@@ -166,6 +169,9 @@ func ConvertToContacts(ctx context.Context, st *store.Store, box *secrets.Box) (
 		}
 		covered[r.ChatID] = true
 		n++
+	}
+	if len(bot.Recipients) == 0 { // nada a tirar do bot (e sem bot nenhum não se cria um vazio)
+		return n, nil
 	}
 	bot.Recipients = nil
 	return n, SaveBot(ctx, st, box, bot)

@@ -172,12 +172,18 @@ type fakeTG struct {
 	Docs     []string
 	Fail     map[string]string // chat -> descrição do erro (HTTP 403)
 	ParseErr bool              // recusa HTML com 400 "can't parse entities"
+	Tokens   map[string]bool   // outros bots aceitos (vários remetentes)
 }
 
 func newFakeTG(t *testing.T, token string) *fakeTG {
-	f := &fakeTG{Fail: map[string]string{}}
+	f := &fakeTG{Fail: map[string]string{}, Tokens: map[string]bool{token: true}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/bot"+token+"/") {
+		bot := strings.TrimPrefix(r.URL.Path, "/bot")
+		bot = bot[:max(strings.Index(bot, "/"), 0)]
+		f.mu.Lock()
+		known := f.Tokens[bot]
+		f.mu.Unlock()
+		if !known {
 			w.WriteHeader(404)
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "description": "Not Found"})
 			return
@@ -201,7 +207,7 @@ func newFakeTG(t *testing.T, token string) *fakeTG {
 				reply(400, false, "Bad Request: can't parse entities: Unsupported start tag")
 				return
 			}
-			m := map[string]string{"chat": chat, "text": r.Form.Get("text"), "mode": r.Form.Get("parse_mode")}
+			m := map[string]string{"chat": chat, "text": r.Form.Get("text"), "mode": r.Form.Get("parse_mode"), "bot": bot}
 			f.Messages = append(f.Messages, m)
 			reply(200, true, "")
 		case "sendDocument":

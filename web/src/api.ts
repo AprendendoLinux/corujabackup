@@ -140,6 +140,7 @@ export type Branding = { name: string; theme: string; mode?: ThemeMode; themes: 
 export type Channel = {
   id: number; name: string; type: 'contact' | 'email' | 'telegram'; enabled: boolean; created_at: string
   emails: string[]; telegram: string[]
+  mail_sender: number; tg_sender: number // remetente escolhido (0 = o padrão; 0.0.83)
   legacy?: { own_server?: string; own_bot?: boolean } // canal de antes dos remetentes, com SMTP ou bot próprios
 }
 export type Rule = {

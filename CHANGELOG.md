@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.83] - Vários remetentes: cada destinatário recebe pelo SMTP e pelo bot escolhidos
+- **Vários SMTP e vários bots:** em **Notificações › Remetentes**, dá para cadastrar mais de um servidor de e-mail (SMTP) e mais de um bot do Telegram, cada um com um nome (ex.: "SMTP do Cliente A"). Cada cartão tem **Editar**, o teste de envio, **Tornar padrão** e **Excluir**, e mostra para quais destinatários o remetente envia.
+- **Remetente por destinatário:** no cadastro do destinatário, **Enviar e-mail por** e **Enviar Telegram por** escolhem por qual remetente ele recebe. "Padrão (nome)" segue o padrão, mesmo que ele mude. O cartão do destinatário mostra o remetente de cada caminho, e **Testar os IDs do Telegram** usa o bot escolhido. Um bot novo só fala com quem já mandou uma mensagem (`/start`) a ele.
+- **Padrão:** um remetente de cada tipo é o padrão: ele manda para os destinatários sem escolha e envia os códigos do 2FA por e-mail. Se o remetente escolhido deixar de existir, o aviso vai pelo padrão, sem se perder.
+- **Proteções:** um remetente escolhido por algum destinatário não pode ser excluído (a mensagem diz quais o usam), e o padrão só sai depois de outro virar o padrão. Editar sem redigitar a senha ou o token mantém os deste remetente. Se a configuração gravada não puder ser lida (secret.key trocada), a edição pede a senha ou o token de novo, em vez de falhar.
+- **Atualização sem nada a fazer:** na subida, o SMTP e o bot atuais viram os padrões ("SMTP principal" e "Bot principal"), e todos os destinatários continuam recebendo como antes. O padrão continua gravado também no formato antigo: voltar para a 0.0.82 segue enviando.
+- API: `POST /api/notify/senders/{mail|telegram}/new`, `PUT` e `DELETE /api/notify/senders/{mail|telegram}/{id}` e `POST .../{id}/default`; os destinatários aceitam `mail_sender` e `tg_sender` (0 = o padrão). As rotas antigas continuam valendo, sobre o padrão.
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.82] - O dia do backup full só pode ser um dia em que o job roda
 - **Combinação sem sentido:** no editor do job, com a agenda "Dias da semana" de segunda a sexta, dava para escolher o domingo (ou o sábado) como dia do backup full. Como o job nunca roda nesse dia, o full não caía nele: vinha só pela regra de segurança dos 7 dias, num dia que dependia de quando o job começou. O aviso do Telegram também errava a previsão ("Próximo: incremental" sempre).
 - **Tela:** em "Dia do backup full", só os dias em que o job roda ficam disponíveis; os outros aparecem esmaecidos, com a dica "o job não roda neste dia". Ao mudar a agenda (ou ligar o incremental), um dia do full fora dela passa para o primeiro dia da semana em que o job roda, e a tela avisa a troca.

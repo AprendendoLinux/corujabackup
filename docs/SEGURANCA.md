@@ -107,7 +107,7 @@ Em **Usuários › OAuth / OpenID Connect**, o administrador liga o login pelo s
 
 ## Verificação em duas etapas por e-mail
 
-Além do aplicativo autenticador, cada usuário pode receber o código do 2FA **por e-mail** (Minha conta › Verificação em duas etapas). A opção só aparece quando o remetente de e-mail está configurado (Notificações › Remetentes).
+Além do aplicativo autenticador, cada usuário pode receber o código do 2FA **por e-mail** (Minha conta › Verificação em duas etapas). A opção só aparece quando há um remetente de e-mail configurado (Notificações › Remetentes); o código sai sempre pelo remetente **padrão**.
 
 - **Ativar:** o código vai ao e-mail informado, e digitar o código confirma que o endereço é da pessoa. Para quem entra pelo AD, o e-mail é o do AD. São gerados códigos de recuperação, como no aplicativo.
 - **Login:** depois da senha, um código de 6 dígitos chega por e-mail. Ele vale **10 minutos**, serve **uma vez** e aceita no máximo 5 tentativas; um novo pedido (**Reenviar**, no máximo um por minuto) invalida o anterior. Só o hash do código fica no banco.

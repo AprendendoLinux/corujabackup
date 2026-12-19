@@ -29,12 +29,15 @@ var timeRE = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 var ruleEvents = map[string]bool{"run_failed": true, "run_warning": true, "run_ok": true, "daily_report": true, "agent_offline": true}
 
 type channelIn struct {
-	Name     string    `json:"name"`
-	Type     string    `json:"type"` // ignorado: todo destinatário pode ter e-mail e Telegram
-	Enabled  *bool     `json:"enabled"`
-	Emails   []string  `json:"emails"`
-	Telegram []string  `json:"telegram"`
-	Email    *struct { // formato até a 0.0.51 (lista de e-mails): ainda aceito
+	Name     string   `json:"name"`
+	Type     string   `json:"type"` // ignorado: todo destinatário pode ter e-mail e Telegram
+	Enabled  *bool    `json:"enabled"`
+	Emails   []string `json:"emails"`
+	Telegram []string `json:"telegram"`
+	// remetentes escolhidos (0.0.83): 0 = o padrão; nil = manter (na edição)
+	MailSender *int64    `json:"mail_sender"`
+	TgSender   *int64    `json:"tg_sender"`
+	Email      *struct { // formato até a 0.0.51 (lista de e-mails): ainda aceito
 		To []string `json:"to"`
 	} `json:"email"`
 }
@@ -44,6 +47,9 @@ type channelView struct {
 	Emails   []string       `json:"emails"`
 	Telegram []string       `json:"telegram"`
 	Legacy   map[string]any `json:"legacy,omitempty"` // canal de antes dos remetentes, com SMTP ou bot próprios
+	// MailSender e TgSender: o remetente escolhido (0 = o padrão)
+	MailSender int64 `json:"mail_sender"`
+	TgSender   int64 `json:"tg_sender"`
 }
 
 // channelView mostra para quem o destinatário manda. Canais antigos (com o próprio SMTP ou token) aparecem marcados.
@@ -58,6 +64,7 @@ func (s *Server) channelView(c store.Channel) channelView {
 		var ct notify.Contact
 		if json.Unmarshal([]byte(plain), &ct) == nil {
 			v.Emails, v.Telegram = append(v.Emails, ct.Emails...), append(v.Telegram, ct.Telegram...)
+			v.MailSender, v.TgSender = ct.MailSender, ct.TgSender
 		}
 	case "email":
 		var e notify.EmailConfig
@@ -88,11 +95,28 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, _ *ctxUser
 	writeJSON(w, 200, map[string]any{"channels": out})
 }
 
-// buildChannel valida e monta o destinatário (os remetentes ficam em Notificações › Remetentes).
-func (s *Server) buildChannel(in channelIn) (sealed, msg string) {
-	c := notify.Contact{Emails: in.Emails, Telegram: in.Telegram}
+// buildChannel valida e monta o destinatário (os remetentes ficam em Notificações › Remetentes). old: o destinatário
+// gravado, de onde vêm os remetentes não informados na edição.
+func (s *Server) buildChannel(ctx context.Context, in channelIn, old notify.Contact) (sealed, msg string) {
+	c := notify.Contact{Emails: in.Emails, Telegram: in.Telegram, MailSender: old.MailSender, TgSender: old.TgSender}
 	if in.Email != nil {
 		c.Emails = append(c.Emails, in.Email.To...)
+	}
+	for _, x := range []struct {
+		v    *int64
+		dst  *int64
+		kind string
+		what string
+	}{{in.MailSender, &c.MailSender, notify.SenderMail, "o remetente de e-mail"}, {in.TgSender, &c.TgSender, notify.SenderTelegram, "o bot do Telegram"}} {
+		if x.v == nil {
+			continue
+		}
+		if *x.v > 0 {
+			if sd, err := s.Store.GetSender(ctx, *x.v); err != nil || sd.Kind != x.kind {
+				return "", x.what + " escolhido não existe mais: escolha outro"
+			}
+		}
+		*x.dst = max(*x.v, 0)
 	}
 	c, err := notify.NormalizeContact(c)
 	if err != nil {
@@ -113,7 +137,7 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		writeErr(w, 400, "nome inválido: use 2 a 100 caracteres")
 		return
 	}
-	sealed, msg := s.buildChannel(in)
+	sealed, msg := s.buildChannel(r.Context(), in, notify.Contact{})
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
@@ -152,8 +176,15 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		}
 	}
 	sealed, typ := old.Config, old.Type
-	if in.Email != nil || in.Emails != nil || in.Telegram != nil {
-		sl, msg := s.buildChannel(in)
+	if in.Email != nil || in.Emails != nil || in.Telegram != nil || in.MailSender != nil || in.TgSender != nil {
+		cur := s.channelView(*old)
+		if in.Emails == nil && in.Email == nil {
+			in.Emails = cur.Emails
+		}
+		if in.Telegram == nil {
+			in.Telegram = cur.Telegram
+		}
+		sl, msg := s.buildChannel(r.Context(), in, notify.Contact{MailSender: cur.MailSender, TgSender: cur.TgSender})
 		if msg != "" {
 			writeErr(w, 400, msg)
 			return

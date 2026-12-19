@@ -412,3 +412,93 @@ func TestDoisFatoresPorEmail(t *testing.T) {
 		t.Fatalf("e-mail inválido: %d", code)
 	}
 }
+
+// 0.0.83: vários SMTP e vários bots, cada destinatário com o seu; quem está em uso não sai.
+func TestVariosRemetentesNaTela(t *testing.T) {
+	e := newEnv(t)
+	fm := &fakeMsg{}
+	e.api.Msg = fm
+	adm := setupAdmin(e)
+	ctx := context.Background()
+
+	adm.mustOK("PUT", "/api/notify/senders/mail", smtpOK) // o de antes (rota antiga) = o padrão
+	cli := map[string]any{"name": "SMTP do cliente", "host": "smtp.cliente.com", "port": 465, "security": "ssl", "auth": "login", "user": "avisos@cliente.com", "password": "senha-do-cliente", "from": "avisos@cliente.com"}
+	if code, _ := adm.do("POST", "/api/notify/senders/mail/new", map[string]any{"host": "smtp.cliente.com", "port": 465, "security": "ssl", "auth": "login", "user": "a@cliente.com", "password": "x", "from": "a@cliente.com"}); code != 400 {
+		t.Fatalf("sem nome: %d", code)
+	}
+	m2 := int(adm.mustOK("POST", "/api/notify/senders/mail/new", cli)["id"].(float64))
+	if code, _ := adm.do("POST", "/api/notify/senders/mail/new", cli); code != 409 {
+		t.Fatalf("nome repetido: %d", code)
+	}
+	b1 := int(adm.mustOK("POST", "/api/notify/senders/telegram/new", map[string]any{"name": "Bot da TI", "token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX"})["id"].(float64))
+	b2 := int(adm.mustOK("POST", "/api/notify/senders/telegram/new", map[string]any{"name": "Bot do cliente", "token": "654321:ZYXWVUTSRQPONMLKJIHGFEDCBA"})["id"].(float64))
+
+	// senha vazia na edição mantém a deste remetente (não a do padrão)
+	cli["password"] = ""
+	cli["from_name"] = "Avisos"
+	adm.mustOK("PUT", "/api/notify/senders/mail/"+itoa(m2), cli)
+	if c, name, ok, _ := notify.LoadMailID(ctx, e.api.Store, e.api.Box, int64(m2)); !ok || name != "SMTP do cliente" || c.Password != "senha-do-cliente" || c.FromName != "Avisos" {
+		t.Fatalf("senha mantida: %s %+v", name, c)
+	}
+	// teste de um remetente salvo, sem redigitar a senha
+	cli["test_to"], cli["id"] = "eu@x.com", m2
+	if r := adm.mustOK("POST", "/api/notify/senders/mail/test", cli); r["ok"] != true || fm.lastCfg.Password != "senha-do-cliente" {
+		t.Fatalf("teste com a senha salva: %v %+v", r, fm.lastCfg)
+	}
+	// teste de um bot salvo pelo id (o token não volta para a tela)
+	if r := adm.mustOK("POST", "/api/notify/senders/telegram/test", map[string]any{"id": b2, "chat_id": "333"}); r["ok"] != true {
+		t.Fatalf("teste do bot salvo: %v", r)
+	}
+
+	// destinatário com remetente escolhido; um que não existe é recusado
+	if code, _ := adm.do("POST", "/api/notifications/channels", map[string]any{"name": "Cliente", "emails": []string{"dono@cliente.com"}, "mail_sender": b1}); code != 400 {
+		t.Fatalf("um bot não serve de remetente de e-mail: %d", code)
+	}
+	cid := int(adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Cliente", "emails": []string{"dono@cliente.com"}, "telegram": []string{"333"}, "mail_sender": m2, "tg_sender": b2})["id"].(float64))
+	adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "Equipe de TI", "emails": []string{"ti@x.com"}})
+	adm.mustOK("PATCH", "/api/notifications/channels/"+itoa(cid), map[string]any{"enabled": false}) // ligar/desligar não mexe nos remetentes
+	adm.mustOK("PATCH", "/api/notifications/channels/"+itoa(cid), map[string]any{"name": "Cliente A", "emails": []string{"dono@cliente.com"}, "telegram": []string{"333"}})
+	var got map[string]any
+	for _, c := range adm.mustOK("GET", "/api/notifications/channels", nil)["channels"].([]any) {
+		if c.(map[string]any)["name"] == "Cliente A" {
+			got = c.(map[string]any)
+		}
+	}
+	if got["mail_sender"] != float64(m2) || got["tg_sender"] != float64(b2) {
+		t.Fatalf("os remetentes ficam no destinatário: %v", got)
+	}
+
+	// a lista mostra quem usa cada remetente, sem senha nem token
+	view := adm.mustOK("GET", "/api/notify/senders", nil)
+	raw := jsonString(view)
+	if strings.Contains(raw, "senha-do-cliente") || strings.Contains(raw, "ZYXWVUTSRQPONMLKJIHGFEDCBA") {
+		t.Fatalf("segredos na tela: %s", raw)
+	}
+	used := map[string]string{}
+	for _, k := range []string{"mail_senders", "telegram_senders"} {
+		for _, x := range view[k].([]any) {
+			x := x.(map[string]any)
+			used[x["name"].(string)] = jsonString(x["used_by"])
+		}
+	}
+	if used["SMTP principal"] != `["Equipe de TI"]` || used["SMTP do cliente"] != `["Cliente A"]` || used["Bot do cliente"] != `["Cliente A"]` || used["Bot da TI"] != `[]` {
+		t.Fatalf("usado por: %v", used)
+	}
+
+	// em uso não sai; o padrão só sai depois de outro virar o padrão
+	if code, body := adm.do("DELETE", "/api/notify/senders/mail/"+itoa(m2), nil); code != 409 || !strings.Contains(jsonString(body), "Cliente A") {
+		t.Fatalf("em uso: %d %v", code, body)
+	}
+	if code, _ := adm.do("DELETE", "/api/notify/senders/telegram/"+itoa(b1), nil); code != 409 {
+		t.Fatalf("o bot padrão não sai enquanto houver outro: %d", code)
+	}
+	adm.mustOK("POST", "/api/notify/senders/telegram/"+itoa(b2)+"/default", nil)
+	st, _ := e.api.Store.GetSettings(ctx, notify.KeyTelegram)
+	if b, ok, _ := notify.LoadBot(ctx, e.api.Store, e.api.Box); !ok || b.Token != "654321:ZYXWVUTSRQPONMLKJIHGFEDCBA" || st[notify.KeyTelegram] == "" {
+		t.Fatalf("novo padrão espelhado: %+v", b)
+	}
+	adm.mustOK("DELETE", "/api/notify/senders/telegram/"+itoa(b1), nil)
+	if code, _ := adm.do("DELETE", "/api/notify/senders/mail/999999", nil); code != 404 {
+		t.Fatalf("inexistente: %d", code)
+	}
+}

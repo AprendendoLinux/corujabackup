@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"mime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func (r *rig) managed(kind, event string, chans []int64, p store.RuleParams) int
 	return id
 }
 
-func TestEstrategiaACadaJob(t *testing.T) {
+func TestAvisoDoJobComAnexosETelegram(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	srv := newFakeSMTP(t, "starttls", "relay@x.com", "segredo-smtp")
@@ -47,7 +48,7 @@ func TestEstrategiaACadaJob(t *testing.T) {
 	r.svc.Telegram = Telegram{Base: tg.URL}
 	mail := r.emailChannel("mail", srv.Port())
 	tgc := r.tgChannel("telegram", "111")
-	r.managed("job", "run_any", []int64{mail}, store.RuleParams{Events: []string{"failed"}, AttachPDF: true, AttachLogs: true, Timezone: "America/Sao_Paulo"})
+	r.st.SetJobAlerts(ctx, r.jobID, store.JobAlerts{AttachPDF: true, AttachLogs: true, Recipients: []store.JobRecipient{{ChannelID: mail, Events: []string{"failed"}}, {ChannelID: tgc, Events: []string{"ok"}}}})
 
 	// falha: e-mail com o PDF da execução e o log completo
 	r.svc.OnRunFinished(ctx, r.run("f1", "failed", r.now.Add(-10*time.Minute), true, ""))
@@ -73,35 +74,25 @@ func TestEstrategiaACadaJob(t *testing.T) {
 	if h := parts["text/html"]; strings.Contains(h, "linha de erro f1") || !strings.Contains(h, "O que aconteceu") || !strings.Contains(h, "o destino recusou") || !strings.Contains(h, "Anexos.") {
 		t.Fatal("e-mail da falha: sem o que aconteceu, sem a nota dos anexos ou com log no corpo")
 	}
-	// sucesso não está nos eventos: nada
-	r.svc.OnRunFinished(ctx, r.run("o1", "ok", r.now.Add(-9*time.Minute), true, ""))
-	// etapa de um job com várias etapas: quem avisa é o principal
-	r.svc.OnRunFinished(ctx, r.run("s1", "failed", r.now.Add(-8*time.Minute), true, "grupo-1"))
-	r.svc.Tick(ctx)
-	if len(srv.Messages()) != 1 {
-		t.Fatalf("sucesso e etapa não avisam: %d", len(srv.Messages()))
-	}
-	// job desligado: não avisa nem a falha
-	r.st.SetJobNotify(ctx, r.jobID, store.JobNotify{Mode: "off"})
-	r.svc.OnRunFinished(ctx, r.run("f2", "failed", r.now.Add(-7*time.Minute), true, ""))
-	r.svc.Tick(ctx)
-	if len(srv.Messages()) != 1 {
-		t.Fatal("job com aviso desligado")
-	}
-	// job personalizado: só sucesso, só Telegram (mensagem curta, sem documento)
-	r.st.SetJobNotify(ctx, r.jobID, store.JobNotify{Mode: "custom", Events: []string{"ok"}, ChannelIDs: []int64{tgc}})
-	r.svc.OnRunFinished(ctx, r.run("f3", "failed", r.now.Add(-6*time.Minute), true, ""))
+	// sucesso: só o Telegram (mensagem curta, sem documento)
 	r.svc.OnRunFinished(ctx, r.run("o2", "ok", r.now.Add(-5*time.Minute), true, ""))
 	r.svc.Tick(ctx)
 	if len(srv.Messages()) != 1 || len(tg.Messages) != 1 || !strings.Contains(tg.Messages[0]["text"], "terminou com sucesso") || len(tg.Docs) != 0 {
-		t.Fatalf("personalizado: %d e-mails, telegram %v, docs %v", len(srv.Messages()), tg.Messages, tg.Docs)
+		t.Fatalf("sucesso: %d e-mails, telegram %v, docs %v", len(srv.Messages()), tg.Messages, tg.Docs)
 	}
-	// o padrão desligado não cala o job personalizado
-	r.st.DB.Exec("UPDATE notification_rules SET enabled=0 WHERE managed='job'")
-	r.svc.OnRunFinished(ctx, r.run("o3", "ok", r.now.Add(-4*time.Minute), true, ""))
+	// os anexos são do job: sem anexo, o e-mail vai sem eles
+	r.st.SetJobAlerts(ctx, r.jobID, store.JobAlerts{Recipients: []store.JobRecipient{{ChannelID: mail, Events: []string{"failed"}}}})
+	r.svc.OnRunFinished(ctx, r.run("f3", "failed", r.now.Add(-4*time.Minute), true, ""))
 	r.svc.Tick(ctx)
-	if len(tg.Messages) != 2 {
-		t.Fatalf("personalizado com o padrão desligado: %v", tg.Messages)
+	ms = srv.Messages()
+	if len(ms) != 2 {
+		t.Fatalf("segunda falha: %d", len(ms))
+	}
+	_, parts = parseMail(t, ms[1].Data)
+	for k := range parts {
+		if strings.HasPrefix(k, "application/pdf") || strings.HasPrefix(k, "text/plain:") {
+			t.Fatalf("sem anexos: %v", keys(parts))
+		}
 	}
 }
 
@@ -121,6 +112,7 @@ func TestResumoConsolidadoComVariosHorariosECiclo(t *testing.T) {
 	sp, _ := time.LoadLocation("America/Sao_Paulo")
 	day := func(d, h, m int) time.Time { return time.Date(2026, 11, d, h, m, 0, 0, sp) }
 	r.managed("summary", "daily_report", []int64{mail}, store.RuleParams{Times: []string{"07:00", "19:00"}, Timezone: "America/Sao_Paulo", AttachPDF: true, AttachLogs: true, WaitMin: 30})
+	r.st.AddAgentOwner(ctx, r.agent.ID, mail) // o resumo de cada um só traz as máquinas dele
 
 	r.run("antes", "ok", day(25, 18, 0), true, "")        // ciclo anterior (antes das 19:00 de ontem)
 	r.run("noite", "ok", day(25, 23, 0), true, "")        // neste ciclo
@@ -193,59 +185,142 @@ func TestResumoConsolidadoComVariosHorariosECiclo(t *testing.T) {
 	}
 }
 
-func TestResumoPorClienteSoComOsServidoresDele(t *testing.T) {
+// Um resumo, vários destinatários: cada um recebe o próprio, só com as máquinas de que é responsável; quem não é
+// responsável por nada não recebe.
+func TestResumoPersonalizadoPorResponsavel(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	srv := newFakeSMTP(t, "starttls", "relay@x.com", "segredo-smtp")
+	dono, roteador, nada := r.emailChannel("dono", srv.Port()), r.emailChannel("roteador", srv.Port()), r.emailChannel("nada", srv.Port())
+	sp, _ := time.LoadLocation("America/Sao_Paulo")
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 26, h, m, 0, 0, sp) }
+	// um roteador com backup individual, feito pelo mesmo agente
+	rj, err := r.st.CreateJob(ctx, &store.Job{Name: "Borda", AgentID: r.agent.ID, Kind: "mikrotik", Enabled: true, Cron: "0 1 * * *", Timezone: "America/Sao_Paulo", DestSubdir: "mk", Keep: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.st.AddAgentOwner(ctx, r.agent.ID, dono)
+	r.st.AddRouterOwner(ctx, rj, roteador)
+	p := store.RuleParams{Times: []string{"07:00"}, Timezone: "America/Sao_Paulo", Label: "Diário"}
+	if _, err := r.st.CreateRule(ctx, &store.Rule{Name: "Resumo", Event: "daily_report", Managed: "summary", Enabled: true, ChannelIDs: []int64{dono, roteador, nada}, Params: p}); err != nil {
+		t.Fatal(err)
+	}
+	r.run("noite", "ok", at(2, 0), true, "")
+	rep := store.Report{UID: "mk1", JobID: rj, AgentID: r.agent.ID, Trigger: "schedule", Started: true, StartedAt: at(1, 0), Final: true, Status: "failed", FinishedAt: at(1, 2), Error: "sem rota"}
+	if _, _, err := r.st.ApplyReportX(ctx, rep); err != nil {
+		t.Fatal(err)
+	}
+	r.now = at(7, 1).UTC()
+	r.svc.lastSched = time.Time{}
+	r.svc.Tick(ctx)
+	if got := r.queued("daily", "2026-11-26 07:00"); !same(got, ids(dono, roteador)) {
+		t.Fatalf("quem não é responsável por nada não recebe: %v", got)
+	}
+	ms := srv.Messages()
+	if len(ms) != 2 {
+		t.Fatalf("um resumo por responsável: %d", len(ms))
+	}
+	var htmls []string
+	for _, m := range ms {
+		_, parts := parseMail(t, m.Data)
+		htmls = append(htmls, parts["text/html"])
+	}
+	var hDono, hRot string
+	for _, h := range htmls {
+		if strings.Contains(h, "Borda") {
+			hRot = h
+		} else {
+			hDono = h
+		}
+	}
+	if !strings.Contains(hDono, "1 servidor") || !strings.Contains(hDono, "Todos os backups concluídos com sucesso") || strings.Contains(hDono, "Borda") {
+		t.Fatal("o resumo do responsável pelo agente traz o backup dele, sem o roteador individual")
+	}
+	if !strings.Contains(hRot, "1 roteador MikroTik") || strings.Contains(hRot, "Backup web") {
+		t.Fatal("o resumo do responsável pelo roteador traz só o roteador")
+	}
+}
+
+// Semanal e mensal: os dias, o ciclo e o e-mail somado por job.
+func TestResumoSemanalEMensal(t *testing.T) {
+	sp, _ := time.LoadLocation("America/Sao_Paulo")
+	d := func(y int, m time.Month, day, h int) time.Time { return time.Date(y, m, day, h, 0, 0, 0, sp) }
+	week := store.RuleParams{Freq: "weekly", Weekday: 1, Times: []string{"08:00"}}
+	// 30/11/2026 é segunda-feira
+	if s := summarySlots(week, d(2026, 11, 30, 9), sp); len(s) != 1 || !s[0].Equal(d(2026, 11, 30, 8)) {
+		t.Fatalf("semanal na segunda: %v", s)
+	}
+	if s := summarySlots(week, d(2026, 12, 2, 9), sp); len(s) != 0 {
+		t.Fatalf("semanal fora do dia: %v", s)
+	}
+	if c := cycleStart(week, d(2026, 11, 30, 8), sp); !c.Equal(d(2026, 11, 23, 8)) {
+		t.Fatalf("ciclo semanal: %v", c)
+	}
+	last := store.RuleParams{Freq: "monthly", MonthDay: 0, Times: []string{"18:00"}}
+	if s := summarySlots(last, d(2026, 2, 28, 19), sp); len(s) != 1 || !s[0].Equal(d(2026, 2, 28, 18)) {
+		t.Fatalf("último dia de fevereiro: %v", s)
+	}
+	if s := summarySlots(last, d(2026, 2, 27, 19), sp); len(s) != 0 {
+		t.Fatalf("antes do último dia: %v", s)
+	}
+	if c := cycleStart(last, d(2026, 3, 31, 18), sp); !c.Equal(d(2026, 2, 28, 18)) {
+		t.Fatalf("ciclo do último dia: %v", c)
+	}
+	dia5 := store.RuleParams{Freq: "monthly", MonthDay: 5, Times: []string{"07:00", "19:00"}}
+	if s := summarySlots(dia5, d(2026, 1, 5, 20), sp); len(s) != 1 || !s[0].Equal(d(2026, 1, 5, 7)) {
+		t.Fatalf("mensal: um horário só: %v", s)
+	}
+	if c := cycleStart(dia5, d(2026, 1, 5, 7), sp); !c.Equal(d(2025, 12, 5, 7)) {
+		t.Fatalf("ciclo mensal na virada do ano: %v", c)
+	}
+}
+
+// O e-mail do semanal soma as execuções por job e detalha só as que não deram certo.
+func TestResumoSemanalSomadoPorJob(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	srv := newFakeSMTP(t, "starttls", "relay@x.com", "segredo-smtp")
 	mail := r.emailChannel("mail", srv.Port())
+	r.st.AddAgentOwner(ctx, r.agent.ID, mail)
 	sp, _ := time.LoadLocation("America/Sao_Paulo")
-	at := func(h, m int) time.Time { return time.Date(2026, 11, 26, h, m, 0, 0, sp) }
-	base := store.RuleParams{Times: []string{"07:00"}, Timezone: "America/Sao_Paulo", AttachPDF: true, AttachLogs: true}
-	a, b := base, base
-	a.AgentIDs, a.Label = []int64{r.agent.ID}, "Cliente A"
-	b.AgentIDs, b.Label = []int64{r.agent.ID + 999}, "Cliente B"
-	if _, err := r.st.CreateRule(ctx, &store.Rule{Name: "Resumo A", Event: "daily_report", Managed: "summary", Enabled: true, ChannelIDs: []int64{mail}, Params: a}); err != nil {
-		t.Fatal(err)
+	at := func(day, h int) time.Time { return time.Date(2026, 11, day, h, 0, 0, 0, sp) }
+	// 30/11/2026, segunda-feira, 08:00: a semana de 23/11 a 30/11
+	r.managed("summary", "daily_report", []int64{mail}, store.RuleParams{Freq: "weekly", Weekday: 1, Times: []string{"08:00"}, Timezone: "America/Sao_Paulo", Label: "Semanal", AttachPDF: true})
+	for i, day := range []int{24, 25, 26, 27, 28} {
+		st := "ok"
+		if i == 2 {
+			st = "failed"
+		}
+		r.run("s"+strconv.Itoa(day), st, at(day, 1), true, "")
 	}
-	if _, err := r.st.CreateRule(ctx, &store.Rule{Name: "Resumo B", Event: "daily_report", Managed: "summary", Enabled: true, ChannelIDs: []int64{mail}, Params: b}); err != nil {
-		t.Fatal(err)
-	}
-	r.run("noite", "ok", at(2, 0), true, "")
-	r.now = at(7, 1).UTC()
+	r.run("antiga", "failed", at(20, 1), true, "") // fora da semana
+	r.now = at(30, 8).Add(3 * time.Minute).UTC()
 	r.svc.lastSched = time.Time{}
 	r.svc.Tick(ctx)
 	ms := srv.Messages()
-	if len(ms) != 2 {
-		t.Fatalf("um resumo por cliente: %d", len(ms))
+	if len(ms) != 1 {
+		t.Fatalf("semanal: %d", len(ms))
 	}
-	got := map[string]string{}
-	zips := map[string]bool{}
-	for _, m := range ms {
-		h, parts := parseMail(t, m.Data)
-		subj, _ := new(mime.WordDecoder).DecodeHeader(h.Header.Get("Subject"))
-		for k := range parts {
-			if strings.HasPrefix(k, "application/zip:") {
-				zips[subj] = true
-			}
-		}
-		got[subj] = parts["text/html"]
+	m, parts := parseMail(t, ms[0].Data)
+	subj, _ := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject"))
+	h := parts["text/html"]
+	if !strings.Contains(subj, "Resumo semanal dos backups") || !strings.Contains(subj, "Semanal") || !strings.Contains(subj, "23/11 a 30/11/2026") {
+		t.Fatalf("assunto do semanal: %q", subj)
 	}
-	var htmlA, htmlB, subjA string
-	for s, h := range got {
-		if strings.Contains(s, "Cliente A") {
-			htmlA, subjA = h, s
-		} else if strings.Contains(s, "Cliente B") {
-			htmlB = h
+	if !strings.Contains(h, "Por backup") || !strings.Contains(h, "O que não deu certo") || strings.Contains(h, "Panorama") || !strings.Contains(h, "Semana de") {
+		t.Fatal("o semanal traz uma linha por job e o detalhe só das falhas")
+	}
+	if !strings.Contains(h, "o destino recusou") || strings.Contains(h, "20/11") {
+		t.Fatal("só a falha da semana (a antiga fica de fora)")
+	}
+	var pdf string
+	for k, v := range parts {
+		if strings.HasPrefix(k, "application/pdf:") {
+			pdf = v
 		}
 	}
-	if htmlA == "" || htmlB == "" {
-		t.Fatalf("assuntos com o nome do resumo: %v", keys(got))
-	}
-	if !strings.Contains(htmlA, "1 servidor") || !strings.Contains(htmlA, "Todos os backups concluídos com sucesso") || !zips[subjA] {
-		t.Fatal("o resumo do cliente A traz o backup do servidor dele, com os logs")
-	}
-	if !strings.Contains(htmlB, "Nenhum backup rodou neste período") {
-		t.Fatal("o resumo do cliente B não traz os servidores dos outros")
+	if !strings.HasPrefix(pdf, "%PDF") {
+		t.Fatal("o PDF do semanal")
 	}
 }
 

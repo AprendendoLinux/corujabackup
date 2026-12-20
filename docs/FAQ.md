@@ -18,7 +18,7 @@
 
 **Perdi o `secret.key`.** Os dados cifrados (nuvens, senhas) ficam ilegíveis: reconecte as nuvens e recadastre senhas de canais/bancos. Faça backup do volume `/data`.
 
-**Como mudo o fuso dos horários?** Cada job tem o seu fuso, e o resumo consolidado também (em **Notificações › Estratégia**; padrão `America/Sao_Paulo`).
+**Como mudo o fuso dos horários?** Cada job tem o seu fuso, e o resumo consolidado também (em **Notificações › Resumos**; padrão `America/Sao_Paulo`).
 
 **Dá para mandar o mesmo backup para mais de um lugar?** Sim (0.0.47): no passo **Outras cópias** do editor do job, acrescente até 3 storages além do principal (outra nuvem, outro storage de rede, um bucket S3). O backup é gerado uma vez no agente e vai ao principal e a cada cópia, conferido em cada um e com a retenção de cada um. Vale no formato `.tar.gz` gerado no agente (o backup em pasta e a gravação direta vão só para o principal) e exige agente 0.0.47. Num job com várias etapas, cada cópia escolhe quais etapas leva (0.0.58).
 
@@ -42,9 +42,11 @@
 
 **O que acontece com os arquivos do agente quando excluo um job?** Os backups já feitos continuam onde estão, no agente e nos storages: o Coruja não apaga backups ao excluir um job. Já os arquivos internos do agente para aquele job (os catálogos usados na restauração e o retrato do incremental) são apagados sozinhos **7 dias** depois da exclusão (0.0.51). A espera protege contra engano: se o job voltar nesse prazo, nada se perde.
 
-**Dá para cada cliente receber só os avisos dos servidores dele?** Sim (0.0.52). Cadastre o cliente em **Notificações › Destinatários** (os e-mails e/ou os IDs do Telegram dele) e escolha-o no agente, em **Agentes**, no ícone do sino. Ele recebe os avisos dos jobs daquele agente (com o PDF da execução e o log, no e-mail) e o aviso de agente offline dele. Você continua recebendo tudo pelos destinatários da Estratégia. Para o cliente receber também **um único resumo** com todos os backups dos servidores dele (0.0.68), crie um resumo em **Notificações › Estratégia › + Novo resumo**, marque os servidores (e roteadores MikroTik) dele e escolha-o como destinatário.
+**Dá para cada cliente receber só os avisos dos servidores dele?** Sim. Cadastre o cliente em **Notificações › Destinatários** (os e-mails e/ou os IDs do Telegram dele) e (0.0.85) marque-o como **responsável** pelas máquinas dele: no sino de cada agente, em **Agentes**, ou de uma vez no destinatário, em **Responsável por**. Ele recebe o aviso de offline (e de que voltou) dessas máquinas, e o resumo que ele recebe traz só elas. Para os avisos de cada execução, marque-o nos jobs dessas máquinas (editor do job › Revisão; **Aplicar estes avisos a todos os jobs do agente** faz isso de uma vez).
 
-**Como um grupo recebe só o aviso de offline das máquinas pelas quais é responsável?** (0.0.84) Em **Agentes**, no sino de cada máquina, marque o destinatário do grupo e, nele, só **Offline** (ou também **Falhas**, **Avisos** e/ou **Sucessos** dos backups dela). Dá para fazer tudo de uma vez no destinatário, em **Responsável pelos agentes**. Não coloque o grupo em "Enviar para (todos os agentes)" no card **Agente offline** da Estratégia: ali ele receberia o offline de todas as máquinas.
+**Como escolho o que cada um recebe num resumo?** (0.0.85) Não precisa escolher servidores no resumo: cada destinatário recebe o próprio resumo, só com as máquinas de que é responsável. Um mesmo resumo "Diário" pode ir para a equipe de TI (responsável por todas as máquinas) e para cada cliente (responsável pelas dele). Quem não é responsável por nenhuma máquina não recebe, e o cartão do resumo avisa.
+
+**Recebo o sucesso duas vezes, no aviso do job e no resumo.** No cartão do resumo, o destinatário aparece com o aviso de sucesso em dobro e o botão **Deixar só falhas e avisos**: ele tira o aviso de sucesso a cada execução dos jobs das máquinas dele (o sucesso continua no resumo). Nada é desligado sozinho.
 
 **Onde cadastro quem recebe pelo Telegram?** Em **Notificações › Destinatários**, no mesmo cadastro do e-mail (0.0.52): um destinatário pode ter e-mails, IDs do Telegram ou os dois. Em **Remetentes** fica só o token do bot.
 

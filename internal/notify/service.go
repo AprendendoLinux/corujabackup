@@ -18,6 +18,7 @@ import (
 
 const (
 	DefaultTZ         = "America/Sao_Paulo"
+	keyBackSince      = "notify.back_since" // desde quando (unix) os avisos de offline pedem o "voltou" (0.0.85)
 	maxAttempts       = 5
 	dailyLateWindow   = 6 * time.Hour
 	defaultOfflineMin = 15
@@ -114,43 +115,32 @@ func (s *Service) OnRunFinished(ctx context.Context, runID int64) {
 		}
 	}
 	for _, r := range rules {
-		if r.Managed == "job" {
-			// estratégia: o ajuste do job (personalizado ou desligado) vale mesmo com o padrão desligado
-			jn, err := s.Store.GetJobNotify(ctx, run.JobID)
-			if err != nil {
-				continue
-			}
-			events := r.Params.Events // os eventos que valem para este job
-			switch jn.Mode {
-			case "off":
-				continue // "não avisar" vale para todos, inclusive os destinatários do agente
-			case "custom":
-				events = jn.Events
-				if hasStr(events, class) {
-					enqueue(r.ID, jn.ChannelIDs)
-				}
-			default:
-				if r.Enabled && hasStr(events, class) {
-					enqueue(r.ID, r.ChannelIDs)
-				}
-			}
-			// destinatários do agente (0.0.52): somam-se aos da estratégia ou do job, mesmo com o aviso a cada job da
-			// estratégia desligado (a mesma lista nos dois lugares recebe uma vez só). Desde a 0.0.84 cada um tem os
-			// próprios eventos; o que nunca foi editado segue os eventos que valem para o job.
-			if links, err := s.Store.AgentLinks(ctx, run.AgentID); err == nil {
-				for _, l := range links {
-					if l.Wants(class, events) {
-						enqueue(r.ID, []int64{l.ChannelID})
-					}
-				}
-			}
-			continue
-		}
-		if !r.Enabled || r.Event != ev || (len(r.JobIDs) > 0 && !contains(r.JobIDs, run.JobID)) {
+		// as regras gerenciadas não entram aqui: o aviso de cada job vem dos destinatários do próprio job (abaixo)
+		if r.Managed != "" || !r.Enabled || r.Event != ev || (len(r.JobIDs) > 0 && !contains(r.JobIDs, run.JobID)) {
 			continue
 		}
 		enqueue(r.ID, r.ChannelIDs)
 	}
+	// aviso de cada job (0.0.85): só quem está nos destinatários do job, cada um com os próprios eventos
+	al, err := s.Store.GetJobAlerts(ctx, run.JobID)
+	if err != nil {
+		return
+	}
+	var chans []int64
+	for _, rc := range al.Recipients {
+		if hasStr(rc.Events, class) {
+			chans = append(chans, rc.ChannelID)
+		}
+	}
+	if len(chans) == 0 {
+		return
+	}
+	jr, err := EnsureCarrier(ctx, s.Store, "job")
+	if err != nil {
+		s.Log.Warn("não foi possível enfileirar a notificação", "erro", err.Error())
+		return
+	}
+	enqueue(jr.ID, chans)
 }
 
 func (s *Service) locOf(name string) *time.Location {
@@ -183,6 +173,10 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 		}
 		switch r.Event {
 		case "daily_report":
+			if r.Managed == "summary" {
+				s.summaryChecks(ctx, r, now) // resumo de cada responsável (0.0.85)
+				continue
+			}
 			loc := s.locOf(r.Params.Timezone)
 			ln := now.In(loc)
 			for _, slot := range slots(r.Params, ln, loc) {
@@ -223,44 +217,137 @@ func (s *Service) scheduleChecks(ctx context.Context, now time.Time) {
 	}
 }
 
-// offlineChecks enfileira o aviso de agente offline da estratégia: para as listas da estratégia (se ligado) e para as
-// listas de destinatários de cada agente.
+// offlineChecks enfileira o aviso de agente offline para os responsáveis por ele (0.0.85: o prazo é fixo, 15 min) e o
+// aviso de que voltou para quem recebeu o de offline.
 func (s *Service) offlineChecks(ctx context.Context, r store.Rule, now time.Time, agents *[]store.Agent) {
 	links, err := s.Store.AllAgentLinks(ctx)
 	if err != nil {
 		return
 	}
-	perAgent := map[int64][]int64{} // só os vínculos que recebem o offline (0.0.84)
+	perAgent := map[int64][]int64{}
 	for _, l := range links {
-		if l.Wants("offline", nil) {
-			perAgent[l.AgentID] = append(perAgent[l.AgentID], l.ChannelID)
-		}
-	}
-	if len(perAgent) == 0 && (!r.Enabled || len(r.ChannelIDs) == 0) {
-		return
+		perAgent[l.AgentID] = append(perAgent[l.AgentID], l.ChannelID)
 	}
 	if *agents == nil {
 		*agents, _ = s.Store.ListAgents(ctx)
 	}
-	limit := r.Params.OfflineMin
-	if limit <= 0 {
-		limit = defaultOfflineMin
-	}
 	for _, a := range *agents {
 		// sem aviso (0.0.70): servidor desligado de propósito ou pausado (em manutenção)
-		if a.RevokedAt != nil || a.LastSeenAt == nil || !a.AlertsOffline() || now.Sub(*a.LastSeenAt) < time.Duration(limit)*time.Minute {
+		if a.RevokedAt != nil || a.LastSeenAt == nil || !a.AlertsOffline() || now.Sub(*a.LastSeenAt) < defaultOfflineMin*time.Minute {
 			continue
 		}
-		var chans []int64
-		if r.Enabled {
-			chans = append(chans, r.ChannelIDs...)
-		}
-		chans = append(chans, perAgent[a.ID]...)
 		ref := fmt.Sprintf("%d:%d", a.ID, a.LastSeenAt.Unix())
-		for _, cid := range chans {
+		for _, cid := range perAgent[a.ID] {
 			_, _ = s.Store.Enqueue(ctx, r.ID, cid, "offline", ref, now)
 		}
 	}
+	s.backChecks(ctx, r, now, *agents)
+}
+
+// backChecks enfileira o "agente voltou" (0.0.85) para quem recebeu o último aviso de offline de um agente que já voltou
+// a dar sinal. Olha só os avisos dos últimos 3 dias (e nenhum de antes da 0.0.85).
+func (s *Service) backChecks(ctx context.Context, r store.Rule, now time.Time, agents []store.Agent) {
+	since := now.Add(-72 * time.Hour)
+	if v, err := s.Store.GetSettings(ctx, keyBackSince); err == nil {
+		if n, err := strconv.ParseInt(v[keyBackSince], 10, 64); err == nil && time.Unix(n, 0).After(since) {
+			since = time.Unix(n, 0)
+		}
+	}
+	sent, err := s.Store.SentSince(ctx, r.ID, "offline", since)
+	if err != nil || len(sent) == 0 {
+		return
+	}
+	type last struct {
+		ref string
+		ts  int64
+	}
+	latest := map[[2]int64]last{} // (agente, destinatário) → o último aviso de offline
+	for _, x := range sent {
+		aid, ts, ok := parseAgentRef(x.Ref)
+		if !ok {
+			continue
+		}
+		k := [2]int64{aid, x.ChannelID}
+		if ts >= latest[k].ts {
+			latest[k] = last{x.Ref, ts}
+		}
+	}
+	byID := map[int64]store.Agent{}
+	for _, a := range agents {
+		byID[a.ID] = a
+	}
+	for k, l := range latest {
+		a, ok := byID[k[0]]
+		if !ok || a.RevokedAt != nil || a.LastSeenAt == nil || now.Sub(*a.LastSeenAt) > onlineWindow || a.LastSeenAt.Unix() <= l.ts {
+			continue
+		}
+		_, _ = s.Store.Enqueue(ctx, r.ID, k[1], "back", l.ref, now)
+	}
+}
+
+// parseAgentRef lê a referência "agente:último sinal" dos avisos de offline.
+func parseAgentRef(ref string) (int64, int64, bool) {
+	a, b, ok := strings.Cut(ref, ":")
+	if !ok {
+		return 0, 0, false
+	}
+	aid, err1 := strconv.ParseInt(a, 10, 64)
+	ts, err2 := strconv.ParseInt(b, 10, 64)
+	return aid, ts, err1 == nil && err2 == nil
+}
+
+// summaryChecks enfileira o resumo (diário, semanal ou mensal) para cada destinatário dele que seja responsável por
+// algum agente ou roteador: cada um recebe o próprio resumo, só com o que é dele.
+func (s *Service) summaryChecks(ctx context.Context, r store.Rule, now time.Time) {
+	if !r.Enabled || len(r.ChannelIDs) == 0 {
+		return
+	}
+	loc := s.locOf(r.Params.Timezone)
+	ln := now.In(loc)
+	var agentsOf, routersOf map[int64][]int64
+	for _, slot := range summarySlots(r.Params, ln, loc) {
+		if ln.Before(slot) || ln.Sub(slot) > dailyLateWindow {
+			continue
+		}
+		ref := slot.Format("2006-01-02")
+		if len(r.Params.Times) > 0 {
+			ref = slot.Format("2006-01-02 15:04")
+		}
+		if agentsOf == nil {
+			var err error
+			if agentsOf, routersOf, err = s.Store.Responsibilities(ctx); err != nil {
+				return
+			}
+		}
+		for _, cid := range r.ChannelIDs {
+			p := scopeFor(r.Params, agentsOf[cid], routersOf[cid])
+			if !p.Scoped() {
+				continue // não é responsável por nada: não recebe
+			}
+			// esperar os jobs do ciclo que ainda estão rodando (até o limite escolhido)
+			if w := time.Duration(r.Params.WaitMin) * time.Minute; w > 0 && ln.Sub(slot) < w {
+				if s.busyRuns(ctx, cycleStart(r.Params, slot, loc), slot, p) > 0 {
+					continue
+				}
+			}
+			_, _ = s.Store.Enqueue(ctx, r.ID, cid, "daily", ref, now)
+		}
+	}
+}
+
+// scopeFor é o resumo restrito ao que um destinatário é responsável (os agentes e os roteadores dele).
+func scopeFor(p store.RuleParams, agents, routers []int64) store.RuleParams {
+	p.AgentIDs, p.RouterJobIDs = append([]int64{}, agents...), append([]int64{}, routers...)
+	return p
+}
+
+// scopeOf é o scopeFor de um destinatário, lido do banco.
+func (s *Service) scopeOf(ctx context.Context, p store.RuleParams, channelID int64) (store.RuleParams, error) {
+	agentsOf, routersOf, err := s.Store.Responsibilities(ctx)
+	if err != nil {
+		return p, err
+	}
+	return scopeFor(p, agentsOf[channelID], routersOf[channelID]), nil
 }
 
 // slots devolve os horários do resumo no dia de "ln" (e no dia anterior, para o atraso que atravessa a meia-noite).
@@ -279,8 +366,53 @@ func slots(p store.RuleParams, ln time.Time, loc *time.Location) []time.Time {
 	return out
 }
 
-// cycleStart é o começo do ciclo que termina em "at": o horário de resumo anterior (24 h antes, com um horário só).
+// summarySlots são os horários do resumo em "ln" e no dia anterior, conforme a frequência: diário (todos os horários),
+// semanal (no dia da semana) ou mensal (no dia do mês ou no último dia), estes dois no primeiro horário.
+func summarySlots(p store.RuleParams, ln time.Time, loc *time.Location) []time.Time {
+	if p.Freq != "weekly" && p.Freq != "monthly" {
+		return slots(p, ln, loc)
+	}
+	t := p.Time
+	if len(p.Times) > 0 {
+		t = p.Times[0]
+	}
+	hh, mm := parseHM(t)
+	var out []time.Time
+	for _, d := range []time.Time{ln.AddDate(0, 0, -1), ln} {
+		if summaryDay(p, d) {
+			out = append(out, time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, loc))
+		}
+	}
+	return out
+}
+
+// summaryDay diz se o resumo semanal ou mensal sai no dia de "d".
+func summaryDay(p store.RuleParams, d time.Time) bool {
+	switch p.Freq {
+	case "weekly":
+		return int(d.Weekday()) == p.Weekday
+	case "monthly":
+		if p.MonthDay <= 0 {
+			return d.AddDate(0, 0, 1).Day() == 1 // último dia do mês
+		}
+		return d.Day() == p.MonthDay
+	}
+	return true
+}
+
+// cycleStart é o começo do ciclo que termina em "at": no diário, o horário de resumo anterior (24 h antes, com um
+// horário só); no semanal, 7 dias antes; no mensal, o envio do mês anterior.
 func cycleStart(p store.RuleParams, at time.Time, loc *time.Location) time.Time {
+	switch p.Freq {
+	case "weekly":
+		return at.AddDate(0, 0, -7)
+	case "monthly":
+		at = at.In(loc)
+		if p.MonthDay <= 0 {
+			return time.Date(at.Year(), at.Month(), 0, at.Hour(), at.Minute(), 0, 0, loc) // último dia do mês anterior
+		}
+		return time.Date(at.Year(), at.Month()-1, p.MonthDay, at.Hour(), at.Minute(), 0, 0, loc)
+	}
 	prev := at.Add(-24 * time.Hour)
 	for _, s := range slots(p, at, loc) {
 		if s.Before(at) && s.After(prev) {
@@ -375,7 +507,7 @@ func (s *Service) send(ctx context.Context, n store.Notification) (string, strin
 	if err != nil {
 		return "", "", false, errors.New("regra removida")
 	}
-	msg, err := s.compose(ctx, n.Kind, n.Ref, rule)
+	msg, err := s.compose(ctx, n.Kind, n.Ref, rule, *n.ChannelID)
 	if err != nil {
 		return "", "", true, err
 	}
@@ -386,7 +518,8 @@ func (s *Service) send(ctx context.Context, n store.Notification) (string, strin
 	return msg.subject, note, retry, err
 }
 
-func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rule) (*message, error) {
+// compose monta a mensagem de uma notificação. channelID é o destinatário (o resumo de cada um só traz o que é dele).
+func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rule, channelID int64) (*message, error) {
 	brand := LoadBrand(ctx, s.Store)
 	switch kind {
 	case "run":
@@ -403,21 +536,36 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		loc := s.locOf(rule.Params.Timezone)
 		row := s.runRow(ctx, *run, jk)
 		logs := s.runLogLines(ctx, *run, loc)
-		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, History: s.jobHistory(ctx, *run, jk), AttachPDF: rule.Params.AttachPDF, AttachLog: rule.Params.AttachLogs, Now: s.now()}
+		attachPDF, attachLogs := rule.Params.AttachPDF, rule.Params.AttachLogs
+		if rule.Managed == "job" { // os anexos são escolhidos em cada job (0.0.85)
+			if al, err := s.Store.GetJobAlerts(ctx, run.JobID); err == nil {
+				attachPDF, attachLogs = al.AttachPDF, al.AttachLogs
+			}
+		}
+		ev := report.RunEvent{Brand: brand, Loc: loc, Run: row, History: s.jobHistory(ctx, *run, jk), AttachPDF: attachPDF, AttachLog: attachLogs, Now: s.now()}
 		ev.Next, ev.NextKind = s.nextRun(ctx, job)
 		m := &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram(), images: ev.Images()}
 		stamp := fileStamp(run, loc)
-		if rule.Params.AttachPDF {
+		if attachPDF {
 			pdf, err := ev.PDF()
 			if err != nil {
 				return nil, fmt.Errorf("não foi possível gerar o PDF: %w", err)
 			}
 			m.atts = append(m.atts, Attachment{Name: "Relatório - " + fileName(run.JobName) + " - " + stamp + ".pdf", MIME: "application/pdf", Data: pdf})
 		}
-		if rule.Params.AttachLogs && len(logs) > 0 {
+		if attachLogs && len(logs) > 0 {
 			m.atts = append(m.atts, Attachment{Name: "Log - " + fileName(run.JobName) + " - " + stamp + ".log", MIME: "text/plain; charset=utf-8", Data: []byte(logHeader(*run, loc) + strings.Join(capLines(logs, maxLogBytes), "\n") + "\n")})
 		}
 		return m, nil
+	case "back":
+		id, ts, _ := parseAgentRef(ref)
+		a, err := s.Store.AgentByID(ctx, id)
+		if err != nil {
+			return nil, errors.New("agente não encontrado")
+		}
+		since := time.Unix(ts, 0)
+		ev := report.AgentEvent{Brand: brand, Loc: s.locOf(rule.Params.Timezone), Agent: report.AgentRow{Name: a.Name, LastSeen: a.LastSeenAt, Version: a.AgentVersion}, Back: true, Since: &since}
+		return &message{subject: ev.Subject(), text: ev.Text(), html: ev.HTML(), telegram: ev.Telegram()}, nil
 	case "offline":
 		idStr, _, _ := strings.Cut(ref, ":")
 		id, _ := strconv.ParseInt(idStr, 10, 64)
@@ -429,7 +577,7 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 			return &message{skip: "agente sem aviso de offline (desligado de propósito ou pausado)"}, nil
 		}
 		min := rule.Params.OfflineMin
-		if min <= 0 {
+		if min <= 0 || rule.Managed == "offline" { // o dos responsáveis é fixo (0.0.85)
 			min = defaultOfflineMin
 		}
 		ev := report.AgentEvent{Brand: brand, Loc: s.locOf(rule.Params.Timezone), Agent: report.AgentRow{Name: a.Name, LastSeen: a.LastSeenAt, Version: a.AgentVersion}, Minutes: min}
@@ -437,21 +585,36 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 	case "daily", "test", "manual":
 		loc := s.locOf(rule.Params.Timezone)
 		now := s.now()
+		p := rule.Params
 		from, to := now.Add(-24*time.Hour), now
+		if rule.Managed == "summary" {
+			// o resumo de cada destinatário só traz os agentes e os roteadores de que ele é responsável (0.0.85)
+			var err error
+			if p, err = s.scopeOf(ctx, p, channelID); err != nil {
+				return nil, err
+			}
+			if !p.Scoped() {
+				return &message{skip: "o destinatário não é responsável por nenhum agente ou roteador"}, nil
+			}
+			if p.Freq == "weekly" || p.Freq == "monthly" { // enviar agora: o período inteiro até agora
+				from = cycleStart(p, now, loc)
+			}
+		}
 		// resumo da estratégia: o ciclo vai do horário de resumo anterior até o deste envio
 		if at, err := time.ParseInLocation("2006-01-02 15:04", ref, loc); kind == "daily" && err == nil {
-			from, to = cycleStart(rule.Params, at, loc), at
+			from, to = cycleStart(p, at, loc), at
 		}
-		d, err := CollectScoped(ctx, s.Store, brand, now, from, to, loc, rule.Params)
+		d, err := CollectScoped(ctx, s.Store, brand, now, from, to, loc, p)
 		if err != nil {
 			return nil, err
 		}
 		d.Cycle = rule.Managed == "summary"
+		d.Freq = p.Freq
 		if kind == "daily" && rule.Params.OnlyProblems && d.Overall == "ok" {
 			return &message{skip: "tudo certo, relatório não enviado (só em caso de problemas)"}, nil
 		}
 		// as execuções do resumo, com as etapas e o detalhe de cada uma (bancos, pastas, roteador)
-		runs := s.scopedRuns(ctx, from, to, rule.Params)
+		runs := s.scopedRuns(ctx, from, to, p)
 		byID := map[int64]store.Run{}
 		for _, r := range runs {
 			byID[r.ID] = r
@@ -629,7 +792,7 @@ func (s *Service) SendTest(ctx context.Context, channelID int64) error {
 		return err
 	}
 	rule := &store.Rule{Event: "daily_report", Params: store.RuleParams{AttachPDF: true, Timezone: DefaultTZ}}
-	msg, err := s.compose(ctx, "test", "", rule)
+	msg, err := s.compose(ctx, "test", "", rule, 0)
 	if err != nil {
 		return err
 	}

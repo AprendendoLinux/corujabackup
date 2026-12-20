@@ -213,6 +213,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/agents/notify", s.authed(roleAdmin, s.listAgentNotify))
 	mux.HandleFunc("PUT /api/agents/{id}/notify", s.authed(roleAdmin, s.setAgentNotify))
 	mux.HandleFunc("PUT /api/notifications/channels/{id}/agents", s.authed(roleAdmin, s.putChannelAgents))
+	mux.HandleFunc("POST /api/notifications/channels/{id}/only-problems", s.authed(roleAdmin, s.onlyProblems))
+	mux.HandleFunc("PUT /api/jobs/{id}/owners", s.authed(roleAdmin, s.setRouterNotify))
 	mux.HandleFunc("PUT /api/agents/{id}/offline-alert", s.authed(roleAdmin, s.setAgentOfflineAlert))
 	mux.HandleFunc("POST /api/agents/{id}/pause", s.authed(roleAdmin, s.pauseAgent))
 	mux.HandleFunc("POST /api/agents/{id}/resume", s.authed(roleAdmin, s.resumeAgent))

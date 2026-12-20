@@ -10,9 +10,14 @@ import { ScheduleEditor, describeSched, runWeekdays } from '../Schedule'
 import Icon, { IconName } from '../Icon'
 import { MikrotikSection, mtCheck, mtInitial, mtPayload } from './MikrotikForm'
 import { EventPicker, ListPicker } from './Strategy'
+import { OwnersView, emptyOwners, isRouter, ownersOf } from './Owners'
 import { CLOUDY, CopiesEditor, CopyState, CopyStep, StorageFields, StoreLoc, accessOf, copiesCheck, copiesInitial, copiesPayload, copyLabel, liveCopies, locCheck } from './JobCopies'
 
-type JobNotify = { mode: 'default' | 'custom' | 'off'; events: string[]; channel_ids: number[] }
+/** O aviso de cada execução do job (0.0.85): quem recebe, cada um com os próprios eventos, e os anexos. */
+type Recipient = { channel_id: number; events: string[] }
+type JobAlerts = { recipients: Recipient[]; attach_pdf: boolean; attach_logs: boolean }
+type NotifyState = JobAlerts & { off: boolean; apply_agent: boolean }
+const NEW_EVENTS = ['failed', 'warning'] // o que um destinatário marcado recebe, até a pessoa mudar
 
 export default function Jobs({ me }: { me: User }) {
   const [jobs, setJobs] = useState<Job[]>([])
@@ -22,6 +27,17 @@ export default function Jobs({ me }: { me: User }) {
   const [info, setInfo] = useState('')
   const [edit, setEdit] = useState<Job | 'new' | null>(null)
   const canEdit = me.role !== 'viewer'
+  const isAdmin = me.role === 'admin'
+  // responsáveis pelos roteadores MikroTik com backup individual (0.0.85)
+  const [owners, setOwners] = useState<OwnersView>(emptyOwners)
+  const [lists, setLists] = useState<Channel[]>([])
+  const [ownersOf_, setOwnersOf] = useState<Job | null>(null)
+  const loadOwners = useCallback(() => {
+    if (!isAdmin) return
+    api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
+    api<OwnersView>('GET', '/api/agents/notify').then(setOwners).catch(() => {})
+  }, [isAdmin])
+  useEffect(() => { loadOwners() }, [loadOwners])
 
   // até o agente começar, o job recém-disparado não tem execução "em andamento": acompanha de perto por um tempo
   const [waitingUntil, setWaitingUntil] = useState(0)
@@ -89,6 +105,12 @@ export default function Jobs({ me }: { me: User }) {
                 <tr key={j.id} className="border-b border-border align-top last:border-0">
                   <td className="p-3">
                     <b>{j.name}</b> {!j.enabled && <Badge tone="off">Pausado</Badge>}
+                    {isAdmin && isRouter(j) && (() => {
+                      const own = ownersOf(owners.routers, j.id, lists)
+                      return own.length > 0
+                        ? <span className="ml-1 text-xs text-muted" title="Responsáveis por este roteador: têm ele nos resumos">🔔 {own.map((c) => c.name).join(', ')}</span>
+                        : <button type="button" className="ml-1 text-xs text-accent hover:underline" title="Este roteador não entra no resumo de ninguém" onClick={() => setOwnersOf(j)}>🔕 sem responsável</button>
+                    })()}
                     <div className="text-xs text-muted">{j.agent_name} {j.agent_online ? <span className="text-ok">● online</span> : <span>○ offline</span>} · {j.kind === 'group' ? `${stepsOf(j.id).length} etapa(s): ${stepsOf(j.id).map((x) => x.step_label).join(' · ')}` : j.kind === 'database' ? `🗄 ${ENGINE_LABEL[j.db?.engine ?? ''] ?? 'Banco'}${j.db?.mode === 'docker' ? ` · ${j.db?.container}` : ` · ${j.db?.host}`}` : j.kind === 'mikrotik' ? `MikroTik · ${j.mikrotik?.host ?? ''}` : `${j.paths.length} origem(ns)`}{j.backup_mode === 'incremental' && ` · full ${fullDay(j.full_weekday ?? 0)} + incrementais`}{j.format === 'dir' && ' · pasta com arquivos abertos'} · {j.cloud_account_id ? <span title={j.cloud_folder}>☁ {clouds.find((c) => c.id === j.cloud_account_id)?.name ?? 'nuvem'}{j.dest_share ? ` › ${j.dest_share}` : ''}</span> : 'só local'}{!!j.copies?.length && <span title={j.copies.map((c) => copyLabel(c, clouds)).join(' · ')}> + {j.copies.length} cópia{j.copies.length > 1 ? 's' : ''}</span>}</div>
                   </td>
                   <td className="p-3 text-muted">{describeSched(j.cron)}<div className="text-xs">{j.timezone}</div></td>
@@ -99,6 +121,7 @@ export default function Jobs({ me }: { me: User }) {
                     <Actions>
                       {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group') ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
                       <IconButton icon="historico" label="Histórico" href={`#/historico?job=${j.id}`} />
+                      {isAdmin && isRouter(j) && <IconButton icon="notificacoes" label="Responsáveis por este roteador" onClick={() => setOwnersOf(j)} />}
                       {canEdit && (<>
                         <IconButton icon="editar" label="Editar" onClick={() => setEdit(j)} />
                         <IconButton icon={j.enabled ? 'pausar' : 'ativar'} label={j.enabled ? 'Pausar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/jobs/${j.id}`, { enabled: !j.enabled }))} />
@@ -114,8 +137,9 @@ export default function Jobs({ me }: { me: User }) {
       </Card>
 
       {edit && <Modal wide title={edit === 'new' ? 'Novo job' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}>
-        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} isAdmin={me.role === 'admin'} onDone={() => { setEdit(null); load() }} />
+        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} isAdmin={isAdmin} onDone={() => { setEdit(null); load() }} />
       </Modal>}
+      {ownersOf_ && <RouterOwners job={ownersOf_} lists={lists} view={owners} onClose={() => setOwnersOf(null)} onSaved={() => { setOwnersOf(null); loadOwners() }} />}
     </div>
   )
 }
@@ -186,16 +210,67 @@ function LiveRun({ run }: { run: NonNullable<Job['last_run']> }) {
   )
 }
 
+/** Responsáveis por um roteador MikroTik com backup individual: têm o roteador nos resumos deles. */
+function RouterOwners({ job, lists, view, onClose, onSaved }: { job: Job; lists: Channel[]; view: OwnersView; onClose: () => void; onSaved: () => void }) {
+  const [sel, setSel] = useState<number[]>(() => view.routers[String(job.id)] ?? [])
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { await api('PUT', `/api/jobs/${job.id}/owners`, { channel_ids: sel }); onSaved() } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Responsáveis pelo roteador ${job.name}`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Os responsáveis por este roteador o têm nos <b>resumos</b> que recebem (Notificações › Resumos). O backup dele é feito pelo agente <b>{job.agent_name}</b>; o aviso de cada execução é escolhido no próprio job (Editar › Revisão).</p>
+        <ErrorBox message={err} />
+        <ListPicker channels={lists} value={sel} onChange={(v) => { setSel(v); setErr('') }} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save} disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Recipients: os destinatários do aviso de cada execução, cada um com o que recebe (falhas, avisos, sucessos). */
+function JobRecipients({ lists, value, onChange }: { lists: Channel[]; value: Recipient[]; onChange: (v: Recipient[]) => void }) {
+  if (lists.length === 0) return <p className="text-sm text-muted">Nenhum destinatário ainda: cadastre em <b>Notificações › Destinatários</b>.</p>
+  const of = (id: number) => value.find((r) => r.channel_id === id)
+  const toggle = (id: number) => onChange(of(id) ? value.filter((r) => r.channel_id !== id) : [...value, { channel_id: id, events: NEW_EVENTS }])
+  const setEv = (id: number, events: string[]) => onChange(value.map((r) => (r.channel_id === id ? { ...r, events } : r)))
+  return (
+    <div className="divide-y divide-border rounded-lg border border-border">
+      {lists.map((c) => {
+        const r = of(c.id)
+        return (
+          <div key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+            <label className="flex min-w-0 flex-1 items-center gap-2 text-sm" style={{ minWidth: '12rem' }}>
+              <input type="checkbox" checked={!!r} onChange={() => toggle(c.id)} />
+              <span className="min-w-0 truncate">{c.name}</span>
+              <span className="shrink-0 text-xs">{c.emails.length > 0 && '✉️'}{c.telegram.length > 0 && '✈️'}</span>
+              {!c.enabled && <span className="text-xs text-muted">(desativado)</span>}
+            </label>
+            {r && <EventPicker small value={r.events} onChange={(ev) => setEv(c.id, ev)} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { job: Job | null; steps: Job[]; agents: Agent[]; clouds: CloudAccount[]; isAdmin: boolean; onDone: () => void }) {
-  // aviso deste job (só administradores): seguir a estratégia, personalizar ou não avisar a cada execução
-  const [notify, setNotify] = useState<JobNotify>({ mode: 'default', events: ['failed'], channel_ids: [] })
+  // aviso de cada execução deste job (só administradores, 0.0.85): os destinatários e o que cada um recebe
+  const [notify, setNotify] = useState<NotifyState>({ recipients: [], attach_pdf: true, attach_logs: true, off: false, apply_agent: false })
   const [notifyLoaded, setNotifyLoaded] = useState<string>('')
   const [lists, setLists] = useState<Channel[]>([])
   useEffect(() => {
     if (!isAdmin) return
     api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
-    if (job) api<JobNotify>('GET', `/api/jobs/${job.id}/notify`).then((n) => { const v = { ...n, events: n.events.length ? n.events : ['failed'] }; setNotify(v); setNotifyLoaded(JSON.stringify(v)) }).catch(() => {})
-    else setNotifyLoaded(JSON.stringify({ mode: 'default', events: ['failed'], channel_ids: [] }))
+    const init = { recipients: [], attach_pdf: true, attach_logs: true, off: false, apply_agent: false }
+    if (job) api<JobAlerts>('GET', `/api/jobs/${job.id}/notify`).then((n) => { const v = { ...n, off: n.recipients.length === 0, apply_agent: false }; setNotify(v); setNotifyLoaded(JSON.stringify(v)) }).catch(() => {})
+    else setNotifyLoaded(JSON.stringify(init))
   }, [isAdmin, job])
   const [f, setF] = useState({
     name: job?.name ?? '', agent_id: job?.agent_id ?? agents[0]?.id ?? 0,
@@ -362,7 +437,9 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       let id = job?.id
       if (job) await api('PATCH', `/api/jobs/${job.id}`, body)
       else id = (await api<{ id: number }>('POST', '/api/jobs', body)).id
-      if (isAdmin && id && JSON.stringify(notify) !== notifyLoaded) await api('PUT', `/api/jobs/${id}/notify`, notify)
+      if (isAdmin && id && JSON.stringify(notify) !== notifyLoaded) {
+        await api('PUT', `/api/jobs/${id}/notify`, { recipients: notify.off ? [] : notify.recipients.filter((r) => r.events.length > 0), attach_pdf: notify.attach_pdf, attach_logs: notify.attach_logs, apply_agent: notify.apply_agent })
+      }
       onDone()
     }
     catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
@@ -620,19 +697,30 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         </dl>
         {isAdmin && (
           <fieldset className="space-y-3 rounded-xl border border-border p-4">
-            <legend className="px-1 text-sm font-medium">Avisos deste job</legend>
-            <div role="radiogroup" aria-label="Avisos deste job" className="grid gap-2 sm:grid-cols-3">
-              {([['default', 'Seguir a estratégia', 'Como definido em Notificações › Estratégia.'], ['custom', 'Personalizar', 'Eventos e destinatários só deste job.'], ['off', 'Não avisar', 'Sem aviso a cada execução (continua no resumo consolidado).']] as const).map(([k, t, d]) => (
-                <button key={k} type="button" role="radio" aria-checked={notify.mode === k} onClick={() => setNotify({ ...notify, mode: k })}
-                  className={`rounded-xl border px-3 py-2.5 text-left transition ${notify.mode === k ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
+            <legend className="px-1 text-sm font-medium">Avisos de cada execução</legend>
+            <div role="radiogroup" aria-label="Avisos de cada execução" className="grid gap-2 sm:grid-cols-2">
+              {([[false, 'Avisar', 'Os destinatários marcados abaixo, cada um com o que recebe.'], [true, 'Não avisar', 'Sem aviso a cada execução (o job continua nos resumos dos responsáveis).']] as const).map(([k, t, d]) => (
+                <button key={t} type="button" role="radio" aria-checked={notify.off === k} onClick={() => setNotify({ ...notify, off: k })}
+                  className={`rounded-xl border px-3 py-2.5 text-left transition ${notify.off === k ? 'border-primary bg-primary/5 ring-1 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
                   <b className="block text-sm">{t}</b><span className="mt-0.5 block text-xs text-muted">{d}</span>
                 </button>
               ))}
             </div>
-            {notify.mode === 'custom' && (<>
-              <div><span className="mb-1.5 block text-sm font-medium">Avisar quando terminar com</span><EventPicker value={notify.events} onChange={(events) => setNotify({ ...notify, events })} /></div>
-              <div><span className="mb-1.5 block text-sm font-medium">Enviar para</span><ListPicker channels={lists} value={notify.channel_ids} onChange={(channel_ids) => setNotify({ ...notify, channel_ids })} /></div>
+            {!notify.off && (<>
+              <JobRecipients lists={lists} value={notify.recipients} onChange={(recipients) => setNotify({ ...notify, recipients })} />
+              {notify.recipients.length === 0 && <p className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">Nenhum destinatário marcado: <b>ninguém será avisado</b> das execuções deste job.</p>}
+              {notify.recipients.some((r) => r.events.length === 0) && <p className="text-xs text-danger">Marque falhas, avisos e/ou sucessos para cada destinatário (sem nenhum, ele sai do job).</p>}
+              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                <label className="flex items-center gap-2"><input type="checkbox" checked={notify.attach_pdf} onChange={(e) => setNotify({ ...notify, attach_pdf: e.target.checked })} />Anexar o relatório em PDF</label>
+                <label className="flex items-center gap-2"><input type="checkbox" checked={notify.attach_logs} onChange={(e) => setNotify({ ...notify, attach_logs: e.target.checked })} />Anexar o log da execução</label>
+              </div>
             </>)}
+            {f.agent_id && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={notify.apply_agent} onChange={(e) => setNotify({ ...notify, apply_agent: e.target.checked })} />
+                <span>Aplicar estes avisos a <b>todos os jobs do agente {agentName}</b><span className="block text-xs text-muted">Os outros jobs dele passam a avisar exatamente como este, ao salvar.</span></span>
+              </label>
+            )}
           </fieldset>
         )}
       </>)}

@@ -156,9 +156,9 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 	if err != nil {
 		return nil, err
 	}
-	kindOf := map[int64]string{}
+	kindOf, coverOf := map[int64]string{}, map[int64]string{}
 	for _, j := range allJobs {
-		kindOf[j.ID] = j.Kind
+		kindOf[j.ID], coverOf[j.ID] = j.Kind, store.CoverKind(j)
 	}
 	var jobs []store.Job
 	hostOf := map[int64]bool{} // agentes que fazem algum backup coberto pelo resumo
@@ -173,7 +173,7 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 	}
 	var runs []store.Run
 	for _, r := range allRuns {
-		if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) { // a pulada não rodou: fora do resumo (0.0.79)
+		if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, coverOf[r.JobID]) { // a pulada não rodou: fora do resumo (0.0.79)
 			runs = append(runs, r)
 		}
 	}
@@ -186,8 +186,19 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 		}
 	}
 	var clouds []store.CloudAccount
-	if !p.Scoped() {
-		clouds, _ = st.ListClouds(ctx)
+	if all, err := st.ListClouds(ctx); err == nil {
+		// resumo de um responsável (0.0.85): só os storages em que os backups dele gravam
+		used := map[int64]bool{}
+		for _, j := range allJobs {
+			if j.CloudAccountID != nil && p.Covers(j.AgentID, j.ID, coverOf[j.ID]) {
+				used[*j.CloudAccountID] = true
+			}
+		}
+		for _, c := range all {
+			if !p.Scoped() || used[c.ID] {
+				clouds = append(clouds, c)
+			}
+		}
 	}
 
 	d := &report.Daily{Brand: brand, Loc: loc, Generated: now, From: from, To: to, Label: p.Label, Scoped: p.Scoped()}
@@ -282,14 +293,18 @@ func CollectScoped(ctx context.Context, st *store.Store, brand report.Brand, now
 	}
 	d.Attention = dedupe(d.Attention)
 	d.Overall = overall
-	if hist, err := st.RunsBetween(ctx, now.AddDate(0, 0, -HistoryDays), now); err == nil {
+	days := HistoryDays // o resumo semanal e o mensal mostram o período inteiro (até 35 dias)
+	if span := int(to.Sub(from).Hours()/24) + 1; span > days {
+		days = min(span, 35)
+	}
+	if hist, err := st.RunsBetween(ctx, now.AddDate(0, 0, -days), now); err == nil {
 		rows := make([]report.RunRow, 0, len(hist))
 		for _, r := range hist {
-			if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, kindOf[r.JobID]) {
+			if r.Status != "skipped" && p.Covers(r.AgentID, r.JobID, coverOf[r.JobID]) {
 				rows = append(rows, rowFrom(r, kindOf[r.JobID]))
 			}
 		}
-		d.History = report.History(rows, now, HistoryDays, loc)
+		d.History = report.History(rows, now, days, loc)
 	}
 	return d, nil
 }

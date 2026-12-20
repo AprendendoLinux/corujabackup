@@ -391,6 +391,13 @@ func (e AgentEvent) Telegram() string {
 	if loc == nil {
 		loc = timeUTC
 	}
+	if e.Back {
+		s := fmt.Sprintf("<b>🟢 Agente voltou</b>\n<b>%s</b> voltou a dar sinal\nSem sinal desde: %s", h(e.Agent.Name), h(fmtTime(e.Since, loc)))
+		if d := e.Downtime(); d != "" {
+			s += "\nTempo fora: " + h(d)
+		}
+		return s
+	}
 	return fmt.Sprintf("<b>🔴 Agente offline</b>\n<b>%s</b> sem sinal há mais de %d min\nVisto por último: %s", h(e.Agent.Name), e.Minutes, h(fmtTime(e.Agent.LastSeen, loc)))
 }
 
@@ -398,6 +405,13 @@ func (e AgentEvent) Text() string {
 	loc := e.Loc
 	if loc == nil {
 		loc = timeUTC
+	}
+	if e.Back {
+		s := fmt.Sprintf("%s\n\nO agente %s voltou a dar sinal.\nSem sinal desde: %s\nVoltou em: %s\n", e.Subject(), e.Agent.Name, fmtTime(e.Since, loc), fmtTime(e.Agent.LastSeen, loc))
+		if d := e.Downtime(); d != "" {
+			s += "Tempo fora: " + d + "\n"
+		}
+		return s + fmt.Sprintf("\n%s - Versão %s\n", e.Name, e.Version)
 	}
 	return fmt.Sprintf("%s\n\nO agente %s não dá sinal há mais de %d minutos.\nVisto por último: %s\n\n%s - Versão %s\n", e.Subject(), e.Agent.Name, e.Minutes, fmtTime(e.Agent.LastSeen, loc), e.Name, e.Version)
 }

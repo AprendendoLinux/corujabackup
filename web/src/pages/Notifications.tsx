@@ -1,12 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { Agent, Channel, NotifLog, api, ApiError, fmtDate } from '../api'
-import { LinkRows, LinksView, emptyChoice, eventsText, linksToSave, resolve } from './AgentLinks'
+import { Agent, Channel, Job, NotifLog, api, ApiError, fmtDate } from '../api'
+import { OwnedPicker, OwnersView, emptyOwners, isRouter, ownedBy } from './Owners'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
 import { confirmar } from '../Dialogs'
 import Senders, { SenderItem, SendersView, senderLabel } from './Senders'
 import Strategy from './Strategy'
 
-type Tab = 'remetentes' | 'canais' | 'estrategia' | 'historico'
+type Tab = 'remetentes' | 'canais' | 'resumos' | 'historico'
 
 export default function Notifications() {
   const [tab, setTab] = useState<Tab>('remetentes')
@@ -14,7 +14,8 @@ export default function Notifications() {
   const [channels, setChannels] = useState<Channel[]>([])
   const [log, setLog] = useState<NotifLog[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
-  const [links, setLinks] = useState<LinksView>({ links: [], strategy_events: [] })
+  const [owners, setOwners] = useState<OwnersView>(emptyOwners)
+  const [routers, setRouters] = useState<Job[]>([])
   const [err, setErr] = useState('')
   const [info, setInfo] = useState('')
 
@@ -22,7 +23,8 @@ export default function Notifications() {
     api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setChannels(r.channels)).catch((x) => setErr((x as ApiError).message))
     api<{ notifications: NotifLog[] }>('GET', '/api/notifications/log?limit=100').then((r) => setLog(r.notifications)).catch(() => {})
     api<{ agents: Agent[] }>('GET', '/api/agents').then((r) => setAgents(r.agents)).catch(() => {})
-    api<LinksView>('GET', '/api/agents/notify').then(setLinks).catch(() => {})
+    api<OwnersView>('GET', '/api/agents/notify').then(setOwners).catch(() => {})
+    api<{ jobs: Job[] }>('GET', '/api/jobs').then((r) => setRouters((r.jobs ?? []).filter(isRouter).sort((a, b) => a.name.localeCompare(b.name)))).catch(() => {})
   }, [])
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t) }, [load])
   // os remetentes não entram na atualização automática: ela apagaria o que a pessoa está digitando nos formulários
@@ -36,21 +38,21 @@ export default function Notifications() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Notificações e relatórios</h1>
-        <p className="text-sm text-muted">Quem envia (remetentes), para quem (destinatários) e como avisar sobre os backups (estratégia): a cada job, resumo consolidado e agente offline.</p>
+        <p className="text-sm text-muted">Quem envia (remetentes), para quem (destinatários) e os resumos consolidados. O aviso de cada execução fica em cada job; o de agente offline, com os responsáveis por ele.</p>
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
-      <Tabs label="Seções de notificações" value={tab} onChange={setTab} items={[['remetentes', 'Remetentes'], ['canais', 'Destinatários'], ['estrategia', 'Estratégia'], ['historico', 'Histórico de envios']]} />
+      <Tabs label="Seções de notificações" value={tab} onChange={setTab} items={[['remetentes', 'Remetentes'], ['canais', 'Destinatários'], ['resumos', 'Resumos'], ['historico', 'Histórico de envios']]} />
       {tab === 'remetentes' && (senders ? <Senders view={senders} reload={loadSenders} /> : <p className="text-sm text-muted">Carregando…</p>)}
-      {tab === 'canais' && <Channels channels={channels} senders={senders} agents={agents} links={links} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
-      {tab === 'estrategia' && <Strategy channels={channels} />}
+      {tab === 'canais' && <Channels channels={channels} senders={senders} agents={agents} routers={routers} owners={owners} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
+      {tab === 'resumos' && <Strategy channels={channels} />}
       {tab === 'historico' && <History log={log} />}
       <p className="text-xs text-muted">O endereço usado no link “Ver o log completo” das mensagens fica em <a className="text-primary hover:underline" href="#/sistema">Sistema</a>.</p>
     </div>
   )
 }
 
-function Channels({ channels, senders, agents, links, act, reload, setErr, setInfo }: { channels: Channel[]; senders: SendersView | null; agents: Agent[]; links: LinksView; act: (f: () => Promise<unknown>, ok?: string) => void; reload: () => void; setErr: (s: string) => void; setInfo: (s: string) => void }) {
+function Channels({ channels, senders, agents, routers, owners, act, reload, setErr, setInfo }: { channels: Channel[]; senders: SendersView | null; agents: Agent[]; routers: Job[]; owners: OwnersView; act: (f: () => Promise<unknown>, ok?: string) => void; reload: () => void; setErr: (s: string) => void; setInfo: (s: string) => void }) {
   const [edit, setEdit] = useState<Channel | 'new' | null>(null)
   const [testing, setTesting] = useState(0)
   async function test(c: Channel) {
@@ -66,7 +68,7 @@ function Channels({ channels, senders, agents, links, act, reload, setErr, setIn
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm text-muted">Quem recebe os avisos: pessoas, equipes ou grupos, cada um com os <b>e-mails</b> e/ou os <b>IDs do Telegram</b> dele. Depois, escolha os destinatários na <b>Estratégia</b>, no job ou no agente. Quem envia (SMTP e bot) fica em <b>Remetentes</b>.</p>
+        <p className="max-w-2xl text-sm text-muted">Quem recebe os avisos: pessoas, equipes ou grupos, cada um com os <b>e-mails</b> e/ou os <b>IDs do Telegram</b> dele. Depois, escolha os destinatários em cada job (aviso de cada execução), nos resumos e como responsáveis pelas máquinas. Quem envia (SMTP e bot) fica em <b>Remetentes</b>.</p>
         <Button onClick={() => setEdit('new')}>+ Novo destinatário</Button>
       </div>
       {noSender && <div className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">Nenhum remetente configurado ainda: os destinatários só recebem depois que o e-mail (SMTP) e/ou o bot do Telegram forem configurados em <b>Remetentes</b>.</div>}
@@ -79,12 +81,10 @@ function Channels({ channels, senders, agents, links, act, reload, setErr, setIn
                 <div className="font-semibold">{c.name}</div>
                 {c.emails.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="E-mail" title="E-mail">✉️</span><span className="min-w-0 break-words">{c.emails.join(', ')}{via(senders?.mail_senders, c.mail_sender)}</span></div>}
                 {c.telegram.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Telegram" title="Telegram">✈️</span><span className="min-w-0 break-words leading-5"><span className="font-mono text-xs">{c.telegram.join(', ')}</span>{via(senders?.telegram_senders, c.tg_sender)}</span></div>}
-                {links.links.some((l) => l.channel_id === c.id) && (
-                  <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Agentes" title="Responsável pelos agentes">🔔</span><span className="min-w-0 break-words text-xs leading-5">{links.links.filter((l) => l.channel_id === c.id).map((l) => {
-                    const a = agents.find((x) => x.id === l.agent_id)
-                    return a && `${a.name} (${eventsText(resolve(l.events, links.strategy_events))})`
-                  }).filter(Boolean).join(' · ')}</span></div>
-                )}
+                {(() => {
+                  const names = [...agents.filter((a) => ownedBy(owners.agents, c.id).includes(a.id)).map((a) => a.name), ...routers.filter((j) => ownedBy(owners.routers, c.id).includes(j.id)).map((j) => j.name)]
+                  return names.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Responsável por" title="Responsável por">🔔</span><span className="min-w-0 break-words text-xs leading-5">{names.join(' · ')}</span></div>
+                })()}
                 {c.legacy && <div className="text-xs text-accent">Usa um {c.legacy.own_server ? `servidor SMTP próprio (${c.legacy.own_server})` : 'bot próprio'}, de antes dos remetentes. Edite para passar a usar o remetente central.</div>}
                 {!c.legacy && ((c.emails.length > 0 && senders && senders.mail_senders.length === 0) || (c.telegram.length > 0 && senders && senders.telegram_senders.length === 0)) && (
                   <div className="text-xs text-accent">{c.emails.length > 0 && senders && senders.mail_senders.length === 0 ? 'O e-mail (SMTP) ainda não está configurado em Remetentes.' : 'O bot do Telegram ainda não está configurado em Remetentes.'}</div>
@@ -98,23 +98,21 @@ function Channels({ channels, senders, agents, links, act, reload, setErr, setIn
                 <IconButton icon="enviar" label="Enviar teste" disabled={testing === c.id} onClick={() => test(c)} />
                 <IconButton icon="editar" label="Editar" onClick={() => setEdit(c)} />
                 <IconButton icon="ligar" label={c.enabled ? 'Desativar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/notifications/channels/${c.id}`, { enabled: !c.enabled }))} />
-                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o destinatário "${c.name}"?`, message: 'A estratégia, os jobs e os agentes que o usam deixam de enviar para ele.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
+                <IconButton icon="excluir" tone="danger" label="Excluir" onClick={async () => await confirmar({ title: `Excluir o destinatário "${c.name}"?`, message: 'Os jobs, os resumos e as máquinas de que ele é responsável deixam de enviar para ele.', danger: true }) && act(() => api('DELETE', `/api/notifications/channels/${c.id}`))} />
               </Actions>
             </div>
           </Card>
         ))}
       </div>
-      {edit && <Modal title={edit === 'new' ? 'Novo destinatário' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}><ChannelForm ch={edit === 'new' ? null : edit} senders={senders} agents={agents} links={links} onDone={() => { setEdit(null); reload() }} /></Modal>}
+      {edit && <Modal title={edit === 'new' ? 'Novo destinatário' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}><ChannelForm ch={edit === 'new' ? null : edit} senders={senders} agents={agents} routers={routers} owners={owners} onDone={() => { setEdit(null); reload() }} /></Modal>}
     </div>
   )
 }
 
-function ChannelForm({ ch, senders, agents, links, onDone }: { ch: Channel | null; senders: SendersView | null; agents: Agent[]; links: LinksView; onDone: () => void }) {
-  // agentes de que o destinatário é responsável (0.0.84): o mesmo vínculo do sino em Agentes
-  const mine = links.links.filter((l) => ch && l.channel_id === ch.id)
-  const [initialAg] = useState(() => Object.fromEntries(mine.map((l) => [l.agent_id, resolve(l.events, links.strategy_events)])) as Record<number, string[]>)
-  const [legacyAg] = useState(() => new Set(mine.filter((l) => l.events === null).map((l) => l.agent_id)))
-  const [ags, setAgs] = useState<Record<number, string[]>>(initialAg)
+function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Channel | null; senders: SendersView | null; agents: Agent[]; routers: Job[]; owners: OwnersView; onDone: () => void }) {
+  // agentes e roteadores de que o destinatário é responsável (0.0.85): o mesmo do sino em Agentes e em Jobs
+  const [ags, setAgs] = useState<number[]>(() => (ch ? ownedBy(owners.agents, ch.id) : []))
+  const [rts, setRts] = useState<number[]>(() => (ch ? ownedBy(owners.routers, ch.id) : []))
   const [agTouched, setAgTouched] = useState(false)
   const [name, setName] = useState(ch?.name ?? '')
   const [emails, setEmails] = useState((ch?.emails ?? []).join('\n'))
@@ -130,14 +128,13 @@ function ChannelForm({ ch, senders, agents, links, onDone }: { ch: Channel | nul
   async function submit(e: FormEvent) {
     e.preventDefault(); setErr('')
     if (lines(emails).length === 0 && lines(tg).length === 0) { setErr('Informe pelo menos um e-mail ou um ID do Telegram.'); return }
-    if (emptyChoice(ags)) { setErr('Em "Responsável pelos agentes", marque pelo menos um aviso para cada agente escolhido.'); return }
     setBusy('save')
     const body = { name, emails: lines(emails), telegram: lines(tg), mail_sender: mailSender, tg_sender: tgSender }
     try {
       let id = ch?.id
       if (ch) await api('PATCH', `/api/notifications/channels/${ch.id}`, body)
       else id = (await api<{ id: number }>('POST', '/api/notifications/channels', body)).id
-      if (agTouched && id) await api('PUT', `/api/notifications/channels/${id}/agents`, { links: linksToSave(ags, initialAg, legacyAg).map((l) => ({ agent_id: l.id, events: l.events })) })
+      if (agTouched && id) await api('PUT', `/api/notifications/channels/${id}/agents`, { agent_ids: ags, router_job_ids: rts })
       onDone()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
@@ -173,8 +170,8 @@ function ChannelForm({ ch, senders, agents, links, onDone }: { ch: Channel | nul
           {!canTg && <span className="text-xs text-muted">Configure o bot em Remetentes para testar.</span>}
         </div>
       )}
-      <Field label="🔔 Responsável pelos agentes" hint="Opcional. Recebe os avisos destes agentes, além do que a Estratégia manda: marque, em cada um, se recebe o aviso de offline e as falhas, os avisos e/ou os sucessos dos jobs dele. É o mesmo que o sino do agente, em Agentes.">
-        <LinkRows rows={agents.filter((a) => !a.revoked_at).map((a) => ({ id: a.id, name: a.name, note: a.paused_at ? '(pausado)' : undefined }))} value={ags} onChange={(v) => { setAgs(v); setAgTouched(true) }} empty="Nenhum agente cadastrado ainda." />
+      <Field label="🔔 Responsável por" hint="As máquinas deste destinatário: ele recebe o aviso quando o agente fica offline e quando volta, e elas entram nos resumos dele. É o mesmo que o sino do agente, em Agentes (e o do roteador, em Jobs). O aviso de cada execução é escolhido em cada job.">
+        <OwnedPicker agents={agents} routers={routers} agentIDs={ags} routerIDs={rts} onAgents={(v) => { setAgs(v); setAgTouched(true) }} onRouters={(v) => { setRts(v); setAgTouched(true) }} />
       </Field>
       {tgRes && <div className={`rounded-lg border px-3 py-2 text-sm ${tgRes.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-danger/40 bg-danger/10 text-danger'}`}>{tgRes.text}</div>}
       <ErrorBox message={err} />

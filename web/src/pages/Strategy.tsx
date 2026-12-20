@@ -9,7 +9,7 @@ import { confirmar } from '../Dialogs'
 type Freq = 'daily' | 'weekly' | 'monthly'
 /** Um resumo consolidado: frequência, horário(s), destinatários e o que vai anexo. */
 type Summary = { id: number; name: string; enabled: boolean; freq: Freq; weekday: number; month_day: number; times: string[]; timezone: string; channel_ids: number[]; only_problems: boolean; attach_pdf: boolean; attach_logs: boolean; wait_minutes: number }
-type View = { summaries: Summary[]; agents: Record<string, number[]>; routers: Record<string, number[]>; ok_jobs: Record<string, number[]> }
+type View = { summaries: Summary[]; agents: Record<string, number[]>; routers: Record<string, number[]> }
 
 const newSummary = (): Summary => ({ id: 0, name: '', enabled: true, freq: 'daily', weekday: 1, month_day: 1, times: ['07:00'], timezone: 'America/Sao_Paulo', channel_ids: [], only_problems: false, attach_pdf: true, attach_logs: true, wait_minutes: 30 })
 
@@ -82,27 +82,20 @@ function coverText(view: View, cid: number): string {
   return [a ? plural(a, 'agente', 'agentes') : '', r ? plural(r, 'roteador', 'roteadores') : ''].filter(Boolean).join(' e ')
 }
 
-/** Recipients: os destinatários do resumo, com o que cada um recebe e os avisos (sem responsabilidade; sucesso em dobro). */
-function Recipients({ sm, view, channels, onlyProblems }: { sm: Summary; view: View; channels: Channel[]; onlyProblems: (c: Channel) => void }) {
+/** Recipients: os destinatários do resumo, com do que cada um é responsável (e o aviso de quem não recebe). */
+function Recipients({ sm, view, channels }: { sm: Summary; view: View; channels: Channel[] }) {
   const chosen = channels.filter((c) => sm.channel_ids.includes(c.id))
   if (chosen.length === 0) return null
   return (
     <ul className="mt-2 space-y-1.5 text-sm">
       {chosen.map((c) => {
         const cover = coverText(view, c.id)
-        const ok = (view.ok_jobs[String(c.id)] ?? []).length
         return (
           <li key={c.id} className="rounded-lg bg-bg px-3 py-2">
             <b>{c.name}</b>{' '}
             {cover
               ? <span className="text-muted">recebe o resumo de {cover} de que é responsável.</span>
               : <span className="text-danger">não é responsável por nenhum agente ou roteador: <b>não recebe</b> este resumo. Marque as máquinas dele no sino de cada agente, em <a className="underline" href="#/agentes">Agentes</a>, ou em “Responsável por” no destinatário.</span>}
-            {cover && ok > 0 && sm.enabled && (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-accent">
-                <span>Também recebe o aviso de <b>sucesso</b> de {plural(ok, 'job', 'jobs')} dessas máquinas, a cada execução: o mesmo sucesso chega duas vezes.</span>
-                <Button type="button" variant="ghost" onClick={() => onlyProblems(c)}>Deixar só falhas e avisos</Button>
-              </div>
-            )}
           </li>
         )
       })}
@@ -139,9 +132,9 @@ function cycleHint(sm: Summary): string {
     : 'O resumo traz o que rodou nas 24 horas anteriores ao horário.'
 }
 
-function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow, onlyProblems }: {
+function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow }: {
   sm: Summary; view: View; channels: Channel[]; tzs: string[]
-  onChange: (p: Partial<Summary>) => void; onRemove: () => void; onSendNow: () => void; onlyProblems: (c: Channel) => void
+  onChange: (p: Partial<Summary>) => void; onRemove: () => void; onSendNow: () => void
 }) {
   const setFreq = (f: Freq) => onChange({ freq: f, times: f === 'daily' ? sm.times : sm.times.slice(0, 1).concat(sm.times.length ? [] : ['07:00']) })
   return (
@@ -184,7 +177,7 @@ function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow, o
         </Row>
         <Row label="Enviar para">
           <ListPicker channels={channels} value={sm.channel_ids} onChange={(v) => onChange({ channel_ids: v })} />
-          <Recipients sm={sm} view={view} channels={channels} onlyProblems={onlyProblems} />
+          <Recipients sm={sm} view={view} channels={channels} />
         </Row>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Se algum backup ainda estiver rodando no horário, esperar até</span>
@@ -229,15 +222,6 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
     if (!(await confirmar({ title: `Enviar o resumo ${x.name} agora?`, message: `Cada destinatário recebe o resumo ${period}, só com as máquinas de que é responsável, com os anexos escolhidos.`, confirmLabel: 'Enviar agora' }))) return
     try { await api('POST', '/api/notify/strategy/send-now', { id: x.id }); setMsg(`Resumo ${x.name} enfileirado: chega em instantes (veja o Histórico de envios).`) } catch (e) { setErr((e as ApiError).message) }
   }
-  async function onlyProblems(c: Channel) {
-    if (!(await confirmar({ title: `Deixar ${c.name} só com falhas e avisos?`, message: 'Nos jobs das máquinas de que ele é responsável, sai o aviso de sucesso a cada execução (o sucesso continua vindo no resumo). As falhas e os avisos continuam chegando na hora. Dá para voltar no editor de cada job.', confirmLabel: 'Deixar só falhas e avisos' }))) return
-    try {
-      const r = await api<{ jobs: number }>('POST', `/api/notifications/channels/${c.id}/only-problems`)
-      const v = await api<View>('GET', '/api/notify/strategy')
-      setS((old) => old && { ...old, ok_jobs: v.ok_jobs })
-      setMsg(`${c.name}: o aviso de sucesso saiu de ${plural(r.jobs, 'job', 'jobs')}.`)
-    } catch (e) { setErr((e as ApiError).message) }
-  }
   async function remove(i: number) {
     const x = s!.summaries[i]
     if (x.id && !(await confirmar({ title: `Remover o resumo ${x.name || 'sem nome'}?`, message: 'Os destinatários dele deixam de receber este resumo quando você salvar.', confirmLabel: 'Remover' }))) return
@@ -261,7 +245,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
         <div className="mt-4 space-y-4">
           {s.summaries.length === 0 && <p className="text-sm text-muted">Nenhum resumo ainda. Use <b>+ Novo resumo</b> para criar o primeiro (por exemplo, um diário para a equipe de TI e um semanal para a diretoria).</p>}
           {s.summaries.map((x, i) => (
-            <SummaryCard key={x.id || `novo-${i}`} sm={x} view={s} channels={channels} tzs={tzs} onChange={(p) => sm(i, p)} onRemove={() => remove(i)} onSendNow={() => sendNow(x)} onlyProblems={onlyProblems} />
+            <SummaryCard key={x.id || `novo-${i}`} sm={x} view={s} channels={channels} tzs={tzs} onChange={(p) => sm(i, p)} onRemove={() => remove(i)} onSendNow={() => sendNow(x)} />
           ))}
           <a href="/api/reports/daily.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg">Ver o PDF das últimas 24 h (todas as máquinas)</a>
         </div>

@@ -40,13 +40,11 @@ type strategy struct {
 	Summaries []summaryIn `json:"summaries"`
 }
 
-// strategyView é a tela dos resumos: os resumos e, de cada destinatário, do que é responsável e em quantos dos jobs
-// dele recebe também o aviso de sucesso (para o aviso de mensagens em dobro).
+// strategyView é a tela dos resumos: os resumos e, de cada destinatário, do que é responsável.
 type strategyView struct {
 	Summaries []summaryIn        `json:"summaries"`
 	Agents    map[string][]int64 `json:"agents"`  // destinatário → agentes de que é responsável
 	Routers   map[string][]int64 `json:"routers"` // destinatário → roteadores (jobs MikroTik individuais)
-	OKJobs    map[string][]int64 `json:"ok_jobs"` // destinatário → jobs dele em que recebe o aviso de sucesso
 }
 
 // summaryRuleName é o nome (único) da regra de um resumo.
@@ -80,7 +78,7 @@ func (s *Server) loadStrategy(ctx context.Context) (strategy, error) {
 
 func (s *Server) strategyView(ctx context.Context) (strategyView, error) {
 	st, err := s.loadStrategy(ctx)
-	v := strategyView{Summaries: st.Summaries, Agents: map[string][]int64{}, Routers: map[string][]int64{}, OKJobs: map[string][]int64{}}
+	v := strategyView{Summaries: st.Summaries, Agents: map[string][]int64{}, Routers: map[string][]int64{}}
 	if err != nil {
 		return v, err
 	}
@@ -95,60 +93,7 @@ func (s *Server) strategyView(ctx context.Context) (strategyView, error) {
 	for c, ids := range routersOf {
 		v.Routers[key(c)] = ids
 	}
-	scope, err := s.ownedJobs(ctx)
-	if err != nil {
-		return v, err
-	}
-	recs, err := s.Store.AllJobRecipients(ctx)
-	if err != nil {
-		return v, err
-	}
-	for _, rc := range recs {
-		if hasEvent(rc.Events, "ok") && scope[rc.ChannelID][rc.JobID] {
-			v.OKJobs[key(rc.ChannelID)] = append(v.OKJobs[key(rc.ChannelID)], rc.JobID)
-		}
-	}
 	return v, nil
-}
-
-func hasEvent(ev []string, e string) bool {
-	for _, x := range ev {
-		if x == e {
-			return true
-		}
-	}
-	return false
-}
-
-// ownedJobs devolve, de cada destinatário, os jobs (principais) que entram no resumo dele: os dos agentes de que é
-// responsável (menos os MikroTik individuais) e os roteadores dele.
-func (s *Server) ownedJobs(ctx context.Context) (map[int64]map[int64]bool, error) {
-	agentsOf, routersOf, err := s.Store.Responsibilities(ctx)
-	if err != nil {
-		return nil, err
-	}
-	jobs, err := s.Store.ListJobs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[int64]map[int64]bool{}
-	for c := range agentsOf {
-		out[c] = map[int64]bool{}
-	}
-	for c := range routersOf {
-		if out[c] == nil {
-			out[c] = map[int64]bool{}
-		}
-	}
-	for c, set := range out {
-		p := store.RuleParams{AgentIDs: agentsOf[c], RouterJobIDs: routersOf[c]}
-		for _, j := range store.TopLevel(jobs) {
-			if p.Covers(j.AgentID, j.ID, store.CoverKind(j)) {
-				set[j.ID] = true
-			}
-		}
-	}
-	return out, nil
 }
 
 func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
@@ -401,52 +346,6 @@ func (s *Server) saveSummaries(ctx context.Context, in []summaryIn) (string, err
 		}
 	}
 	return "", nil
-}
-
-// onlyProblems tira o aviso de sucesso de um destinatário nos jobs que entram no resumo dele (o sucesso já vem no
-// resumo): "Deixar só falhas e avisos". Quem ficaria sem nenhum evento sai do job.
-func (s *Server) onlyProblems(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
-	id, ok := pathID(r)
-	if !ok {
-		writeErr(w, 400, "id inválido")
-		return
-	}
-	ctx := r.Context()
-	ch, err := s.Store.GetChannel(ctx, id)
-	if err != nil {
-		writeErr(w, 404, "destinatário não encontrado")
-		return
-	}
-	scope, err := s.ownedJobs(ctx)
-	if err != nil {
-		writeErr(w, 500, "erro interno")
-		return
-	}
-	n := 0
-	for jid := range scope[id] {
-		al, err := s.Store.GetJobAlerts(ctx, jid)
-		if err != nil {
-			writeErr(w, 500, "erro interno")
-			return
-		}
-		changed := false
-		for i, rc := range al.Recipients {
-			if rc.ChannelID == id && hasEvent(rc.Events, "ok") {
-				al.Recipients[i].Events = store.NormEvents(rc.Events, []string{"failed", "warning"})
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		if err := s.Store.SetJobAlerts(ctx, jid, al); err != nil {
-			writeErr(w, 500, "erro interno")
-			return
-		}
-		n++
-	}
-	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "notify.only_problems", fmt.Sprintf("%s: %d job(s)", ch.Name, n), s.clientIP(r))
-	writeJSON(w, 200, map[string]int{"jobs": n})
 }
 
 // ------------------------------------------------------------------ aviso de cada job

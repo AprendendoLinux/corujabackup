@@ -46,7 +46,7 @@
 
 **Como escolho o que cada um recebe num resumo?** (0.0.85) Não precisa escolher servidores no resumo: cada destinatário recebe o próprio resumo, só com as máquinas de que é responsável. Um mesmo resumo "Diário" pode ir para a equipe de TI (responsável por todas as máquinas) e para cada cliente (responsável pelas dele). Quem não é responsável por nenhuma máquina não recebe, e o cartão do resumo avisa.
 
-**Recebo o sucesso duas vezes, no aviso do job e no resumo.** No cartão do resumo, o destinatário aparece com o aviso de sucesso em dobro e o botão **Deixar só falhas e avisos**: ele tira o aviso de sucesso a cada execução dos jobs das máquinas dele (o sucesso continua no resumo). Nada é desligado sozinho.
+**Recebo o sucesso duas vezes, no aviso do job e no resumo.** O resumo é sempre completo: traz os sucessos, os avisos e as falhas das máquinas do destinatário. Para não receber o sucesso também a cada execução, desmarque **Sucessos** para ele nos avisos do job (editor do job › Revisão).
 
 **Onde cadastro quem recebe pelo Telegram?** Em **Notificações › Destinatários**, no mesmo cadastro do e-mail (0.0.52): um destinatário pode ter e-mails, IDs do Telegram ou os dois. Em **Remetentes** fica só o token do bot.
 

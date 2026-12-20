@@ -241,7 +241,7 @@ export default function Clouds({ me }: { me: User }) {
           <div role="tablist" aria-label="Filtrar storages" className="flex flex-wrap gap-1 rounded-xl border border-border bg-surface p-1">
             {FILTERS.map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} disabled={k !== 'todos' && counts[k] === 0}
-                className={`rounded-lg px-2.5 py-1 text-sm transition disabled:opacity-40 ${filter === k ? 'bg-primary text-white' : 'text-muted hover:bg-bg hover:text-text'}`}>
+                className={`rounded-lg px-2.5 py-1 text-sm transition disabled:opacity-40 ${filter === k ? 'bg-primary text-primary-contrast' : 'text-muted hover:bg-bg hover:text-text'}`}>
                 {l} <span className={filter === k ? 'opacity-80' : 'text-xs'}>{counts[k]}</span>
               </button>
             ))}

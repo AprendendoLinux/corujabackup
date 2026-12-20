@@ -7,8 +7,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
-// Notificações › Resumos (0.0.85): frequência, horários, destinatários; e, de cada destinatário, do que é responsável
-// e em quais jobs dele recebe também o sucesso ("Deixar só falhas e avisos").
+// Notificações › Resumos (0.0.85): frequência, horários, destinatários; e, de cada destinatário, do que é responsável.
 func TestResumosNaAPI(t *testing.T) {
 	e := newEnv(t)
 	fn := &fakeNotifier{}
@@ -85,24 +84,22 @@ func TestResumosNaAPI(t *testing.T) {
 		t.Fatalf("enviar o resumo agora: %v", fn.queued)
 	}
 
-	// responsável + sucesso no job: aparece em ok_jobs; "Deixar só falhas e avisos" tira o sucesso
+	// responsável pelo agente: aparece na tela dos resumos; o aviso de sucesso do job continua como está (o resumo é
+	// sempre completo e nada mexe nos avisos do job)
 	adm.mustOK("PUT", "/api/agents/"+itoa(int(a.ID))+"/notify", map[string]any{"channel_ids": []int{list}})
 	adm.mustOK("PUT", "/api/jobs/"+itoa(jid)+"/notify", map[string]any{"recipients": []any{map[string]any{"channel_id": list, "events": []string{"ok", "failed"}}}, "attach_pdf": true, "attach_logs": true})
 	v := adm.mustOK("GET", "/api/notify/strategy", nil)
-	if ok := v["ok_jobs"].(map[string]any)[itoa(list)].([]any); len(ok) != 1 || int(ok[0].(float64)) != jid {
-		t.Fatalf("sucesso em dobro: %v", v["ok_jobs"])
-	}
 	if ag := v["agents"].(map[string]any)[itoa(list)].([]any); len(ag) != 1 {
 		t.Fatalf("responsável pelo agente: %v", v["agents"])
 	}
-	if r := adm.mustOK("POST", "/api/notifications/channels/"+itoa(list)+"/only-problems", nil); r["jobs"].(float64) != 1 {
-		t.Fatalf("só falhas e avisos: %v", r)
+	if _, ok := v["ok_jobs"]; ok {
+		t.Fatal("sem o aviso de sucesso em dobro")
 	}
-	if al, _ := e.api.Store.GetJobAlerts(ctx, int64(jid)); len(al.Recipients) != 1 || len(al.Recipients[0].Events) != 1 || al.Recipients[0].Events[0] != "failed" {
-		t.Fatalf("sem o sucesso, com a falha: %+v", al)
+	if code, _ := adm.do("POST", "/api/notifications/channels/"+itoa(list)+"/only-problems", nil); code == 200 {
+		t.Fatal(`"Deixar só falhas e avisos" saiu`)
 	}
-	if v := adm.mustOK("GET", "/api/notify/strategy", nil); len(v["ok_jobs"].(map[string]any)) != 0 {
-		t.Fatalf("sem sucesso em dobro: %v", v["ok_jobs"])
+	if al, _ := e.api.Store.GetJobAlerts(ctx, int64(jid)); len(al.Recipients) != 1 || len(al.Recipients[0].Events) != 2 {
+		t.Fatalf("avisos do job intactos: %+v", al)
 	}
 	// tirar um resumo da lista apaga a regra dele
 	one := valid()
@@ -119,9 +116,6 @@ func TestResumosNaAPI(t *testing.T) {
 		if code, _ := op.do("GET", p, nil); code != 403 {
 			t.Errorf("operador em %s: %d", p, code)
 		}
-	}
-	if code, _ := op.do("POST", "/api/notifications/channels/"+itoa(list)+"/only-problems", nil); code != 403 {
-		t.Errorf("operador tirando o sucesso: %d", code)
 	}
 }
 

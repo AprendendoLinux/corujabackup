@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.86] - Resumo sempre completo e filtro legível no tema escuro
+- **Resumo sempre completo:** sai do cartão do resumo o aviso de "sucesso em dobro" e o botão **Deixar só falhas e avisos**. O resumo traz sempre tudo das máquinas do destinatário, e os avisos de cada job só mudam no próprio job. A rota `POST /api/notifications/channels/{id}/only-problems` e o campo `ok_jobs` saem da API.
+- **Filtro ilegível no tema escuro:** em **Storages**, o filtro escolhido (Todos, Nuvens, Rede...) usava texto sempre branco sobre a cor principal do tema; num tema em que essa cor é clara, o texto sumia. Agora usa a cor de contraste do tema, como os botões.
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.85] - Responsáveis por máquina, avisos no job e resumos por destinatário
 - **Cada um no seu lugar:** o aviso de cada execução fica só no job; o aviso de agente offline (e o novo aviso de que ele **voltou**) vai para os **responsáveis** pela máquina; e cada destinatário de um resumo recebe o próprio resumo, só com as máquinas de que é responsável. A aba **Estratégia** vira **Resumos**, sem os blocos "A cada job" e "Agente offline".
 - **Avisos no job:** no editor do job (Revisão), "Avisos de cada execução" lista os destinatários, cada um com **Falhas**, **Avisos** e/ou **Sucessos**, e os anexos (PDF e log). **Aplicar estes avisos a todos os jobs do agente** copia o ajuste para os outros jobs da máquina. Um job novo começa sem ninguém e a tela avisa "ninguém será avisado"; quem é marcado começa com falhas e avisos. **Não avisar** continua existindo.

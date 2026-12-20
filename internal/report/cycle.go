@@ -59,9 +59,9 @@ func FmtDuration(t time.Duration) string {
 func (d Daily) Title() string {
 	if d.Cycle {
 		if d.Label != "" {
-			return "Resumo dos backups · " + d.Label
+			return d.freqName() + " · " + d.Label
 		}
-		return "Resumo dos backups"
+		return d.freqName()
 	}
 	return "Relatório diário de backup"
 }

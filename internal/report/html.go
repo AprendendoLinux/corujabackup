@@ -130,6 +130,14 @@ func (e AgentEvent) HTML() string {
 	if loc == nil {
 		loc = timeUTC
 	}
+	if e.Back {
+		rows := kv(b, "Agente", "<b>"+esc(e.Agent.Name)+"</b>") + kv(b, "Sem sinal desde", esc(fmtTime(e.Since, loc))) + kv(b, "Voltou em", esc(fmtTime(e.Agent.LastSeen, loc)))
+		if d := e.Downtime(); d != "" {
+			rows += kv(b, "Tempo fora", esc(d))
+		}
+		body := fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="font-size:14px">%s</table><p style="color:%s">O agente voltou a dar sinal. Os backups agendados voltam a rodar normalmente; os que estavam marcados para o tempo em que ele ficou fora aparecem como perdidos no histórico.</p>`, rows, b.Muted)
+		return shellKind(b, e.Subject(), "Agente voltou", b.Ok, "ok", body, len(b.LogoPNG) > 0)
+	}
 	body := fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="font-size:14px">%s%s%s</table><p style="color:%s">O agente não dá sinal há mais de %d minutos. Se a máquina dele estiver desligada ou sem rede, os backups agendados não vão rodar.</p>`,
 		kv(b, "Agente", "<b>"+esc(e.Agent.Name)+"</b>"), kv(b, "Visto por último", esc(fmtTime(e.Agent.LastSeen, loc))), kv(b, "Versão do agente", esc(e.Agent.Version)), b.Muted, e.Minutes)
 	return shellKind(b, e.Subject(), "Agente offline", b.Danger, "offline", body, len(b.LogoPNG) > 0)

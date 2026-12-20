@@ -122,6 +122,8 @@ type Daily struct {
 	// Label: o nome do resumo (vazio = todos os servidores); Scoped: o resumo cobre só alguns servidores/roteadores
 	Label  string
 	Scoped bool
+	// Freq: daily | weekly | monthly (0.0.85). No semanal e no mensal o e-mail soma as execuções de cada job.
+	Freq string
 	// compact: resumo grande demais para o e-mail; os bancos sem ressalva aparecem só pelo nome
 	compact bool
 	// o que vai anexado (aparece no fim do e-mail)
@@ -163,6 +165,9 @@ type AgentEvent struct {
 	Loc     *time.Location
 	Agent   AgentRow
 	Minutes int
+	// Back: o agente voltou a dar sinal (0.0.85); Since é quando ele parou (o último sinal antes de cair)
+	Back  bool
+	Since *time.Time
 }
 
 var statusPT = map[string]string{"ok": "Sucesso", "warning": "Com avisos", "failed": "Falhou", "canceled": "Cancelado", "missed": "Perdido", "skipped": "Pulada", "running": "Executando", "queued": "Na fila"}
@@ -271,6 +276,20 @@ func (d Daily) overallColor() string {
 	return d.Ok
 }
 
+// Aggregated diz se o resumo soma as execuções por job (o semanal e o mensal).
+func (d Daily) Aggregated() bool { return d.Freq == "weekly" || d.Freq == "monthly" }
+
+// freqName é o nome do resumo pela frequência ("Resumo semanal dos backups").
+func (d Daily) freqName() string {
+	switch d.Freq {
+	case "weekly":
+		return "Resumo semanal dos backups"
+	case "monthly":
+		return "Resumo mensal dos backups"
+	}
+	return "Resumo dos backups"
+}
+
 func (d Daily) Subject() string {
 	icon := map[string]string{"ok": "🟢", "warn": "🟡", "fail": "🔴"}[d.Overall]
 	if d.Cycle {
@@ -278,7 +297,11 @@ func (d Daily) Subject() string {
 		if d.Label != "" {
 			lbl = d.Label + " · "
 		}
-		return fmt.Sprintf("%s Resumo dos backups · %s%s · %s", icon, lbl, d.To.In(d.loc()).Format("02/01/2006 15:04"), d.OverallLabel())
+		when := d.To.In(d.loc()).Format("02/01/2006 15:04")
+		if d.Aggregated() {
+			when = d.From.In(d.loc()).Format("02/01") + " a " + d.To.In(d.loc()).Format("02/01/2006")
+		}
+		return fmt.Sprintf("%s %s · %s%s · %s", icon, d.freqName(), lbl, when, d.OverallLabel())
 	}
 	return fmt.Sprintf("%s Relatório de backup · %s · %s", icon, d.Generated.In(d.loc()).Format("02/01/2006"), d.OverallLabel())
 }
@@ -296,7 +319,18 @@ func (e RunEvent) Subject() string {
 }
 
 func (e AgentEvent) Subject() string {
+	if e.Back {
+		return fmt.Sprintf("🟢 Agente voltou: %s", e.Agent.Name)
+	}
 	return fmt.Sprintf("🔴 Agente offline: %s", e.Agent.Name)
+}
+
+// Downtime é quanto tempo o agente ficou sem sinal (do último sinal antes de cair até voltar).
+func (e AgentEvent) Downtime() string {
+	if e.Since == nil || e.Agent.LastSeen == nil || !e.Agent.LastSeen.After(*e.Since) {
+		return ""
+	}
+	return FmtDuration(e.Agent.LastSeen.Sub(*e.Since))
 }
 
 func link(base, path string) string {

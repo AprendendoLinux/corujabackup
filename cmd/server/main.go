@@ -136,6 +136,12 @@ func main() {
 	} else if n > 0 {
 		log.Info("regras de notificação convertidas para a estratégia", "regras", n)
 	}
+	// 0.0.85: aviso de cada job só nos jobs; offline e resumos pelos responsáveis de cada agente e roteador
+	if j, o, err := notify.ConvertResponsaveis(ctx, st, time.Now()); err != nil {
+		log.Error("não foi possível passar os avisos para os jobs e os responsáveis", "erro", err.Error())
+	} else if j+o > 0 {
+		log.Info("avisos passados para os jobs e os responsáveis", "jobs", j, "responsáveis", o)
+	}
 	hub.Notify = notifier
 	dialer := agentsrv.NewDialer(st.DialTargets) // o Server conecta em cada agente cadastrado (host:porta)
 	hub.Dialer = dialer

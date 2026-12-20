@@ -122,7 +122,12 @@ func (d Daily) periodLine() string {
 	w := func(x time.Time) string {
 		return weekdayPT[x.Weekday()] + ", " + x.Format("02/01") + " às " + x.Format("15:04")
 	}
-	if d.Cycle {
+	switch {
+	case d.Freq == "weekly":
+		return "Semana de " + w(f) + " a " + w(t)
+	case d.Freq == "monthly":
+		return "Mês de " + w(f) + " a " + w(t)
+	case d.Cycle:
 		return "Ciclo de " + w(f) + " a " + w(t)
 	}
 	return "Últimas 24 horas: de " + w(f) + " a " + w(t)
@@ -269,6 +274,11 @@ func (d Daily) html() string {
 	sb.WriteString(guaranteesHTML(b, d.summaryGuarantees(), "Conferências feitas automaticamente em cada backup"))
 
 	runs := d.ordered()
+	if d.Aggregated() {
+		// semanal e mensal (0.0.85): uma linha por job, e o detalhe só das execuções que não deram certo
+		d.perJobHTML(&sb)
+		runs = nil
+	}
 	if len(runs) > 0 {
 		sb.WriteString(sectionTitle(b, "Panorama", "Um backup por linha, na ordem em que rodaram"))
 		sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px">`)
@@ -305,6 +315,104 @@ func (d Daily) html() string {
 		sb.WriteString(button(b, u, "Abrir no painel"))
 	}
 	return shellKind(b, d.Subject(), "", "", "", sb.String(), len(b.LogoPNG) > 0)
+}
+
+// JobTotal é a soma das execuções de um job no período (resumo semanal e mensal).
+type JobTotal struct {
+	Job, Agent, Kind            string
+	OK, Warning, Failed, Missed int
+	Bytes                       int64
+	Last                        RunRow
+}
+
+// Totals soma as execuções do período por job, na ordem do nome.
+func (d Daily) Totals() []JobTotal {
+	idx := map[string]int{}
+	var out []JobTotal
+	for _, r := range d.ordered() {
+		k := r.Job + "\x00" + r.Agent
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, JobTotal{Job: r.Job, Agent: r.Agent, Kind: r.Kind})
+		}
+		t := &out[i]
+		switch r.Status {
+		case "ok":
+			t.OK++
+		case "warning":
+			t.Warning++
+		case "failed":
+			t.Failed++
+		case "missed":
+			t.Missed++
+		}
+		if r.Status == "ok" || r.Status == "warning" {
+			t.Bytes += r.BytesOut
+		}
+		if r.Status != "running" && r.Status != "queued" {
+			t.Last = r
+		} else if t.Last.Status == "" {
+			t.Last = r
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Job) < strings.ToLower(out[j].Job) })
+	return out
+}
+
+// maxBadDetail é quantas execuções com problema o resumo semanal/mensal detalha no e-mail (as demais vão no PDF).
+const maxBadDetail = 12
+
+// perJobHTML é a tabela "Por backup" do resumo semanal e mensal, com o detalhe das execuções que não deram certo.
+func (d Daily) perJobHTML(sb *strings.Builder) {
+	b, loc := d.Brand, d.loc()
+	tots := d.Totals()
+	if len(tots) == 0 {
+		return
+	}
+	sb.WriteString(sectionTitle(b, "Por backup", "Quantas vezes cada um rodou no período, quanto salvou e como foi a última"))
+	sb.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px">`)
+	sb.WriteString("<tr>" + th(b, "Backup") + th(b, "Sucessos") + th(b, "Problemas") + strings.Replace(th(b, "Salvo"), "<th ", `<th class="cb-sm-hide" `, 1) + th(b, "Última") + "</tr>")
+	for _, t := range tots {
+		r := RunRow{Kind: t.Kind, Agent: t.Agent}
+		name := fmt.Sprintf(`<div style="font-weight:700;color:%s">%s</div><div style="font-size:11.5px;color:%s">%s</div>`, b.Text, esc(t.Job), b.Muted, esc(subjectOf(r)))
+		ok := fmt.Sprintf("%d", t.OK+t.Warning)
+		if t.Warning > 0 {
+			ok += fmt.Sprintf(` <span style="font-size:11.5px;color:%s">(%d com avisos)</span>`, b.Muted, t.Warning)
+		}
+		bad := "0"
+		if n := t.Failed + t.Missed; n > 0 {
+			bad = fmt.Sprintf(`<b style="color:%s">%d</b>`, statusInk("failed"), n)
+		}
+		last := statusChip(t.Last.Status)
+		if at := runTime(t.Last); at != nil {
+			last = fmt.Sprintf(`<div>%s</div><div style="font-size:11.5px;color:%s;margin-top:3px;white-space:nowrap">%s</div>`, last, b.Muted, at.In(loc).Format("02/01 15:04"))
+		}
+		sb.WriteString("<tr>" + td(b, name) + td(b, ok) + td(b, bad) + strings.Replace(td(b, `<span style="white-space:nowrap">`+esc(FmtBytes(t.Bytes))+`</span>`), "<td ", `<td class="cb-sm-hide" `, 1) + td(b, last) + "</tr>")
+	}
+	sb.WriteString(`</table>`)
+	var badRuns []RunRow
+	for _, r := range d.ordered() {
+		if r.Status == "failed" || r.Status == "missed" || r.Status == "warning" {
+			badRuns = append(badRuns, r)
+		}
+	}
+	if len(badRuns) == 0 {
+		return
+	}
+	sb.WriteString(sectionTitle(b, "O que não deu certo", "Cada execução com falha ou com avisos, com o motivo"))
+	extra := 0
+	if len(badRuns) > maxBadDetail {
+		extra = len(badRuns) - maxBadDetail
+		badRuns = badRuns[len(badRuns)-maxBadDetail:] // as mais recentes
+	}
+	for _, r := range badRuns {
+		d.runSectionHTML(sb, r)
+	}
+	if extra > 0 {
+		fmt.Fprintf(sb, `<p style="margin:14px 2px 0;font-size:12px;color:%s">E mais %d execuç%s com problema, mais antigas: estão no PDF anexo e no Histórico do painel.</p>`, b.Muted, extra, map[bool]string{true: "ão", false: "ões"}[extra == 1])
+	}
 }
 
 // runSectionHTML é a parte de um backup no resumo: o cabeçalho com o resultado, as conferências e o detalhe.

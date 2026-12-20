@@ -213,7 +213,7 @@ func (s *Service) scopedRuns(ctx context.Context, from, to time.Time, p store.Ru
 	kind := map[int64]string{}
 	if jobs, err := s.Store.ListJobs(ctx); err == nil {
 		for _, j := range jobs {
-			kind[j.ID] = j.Kind
+			kind[j.ID] = store.CoverKind(j)
 		}
 	}
 	var out []store.Run

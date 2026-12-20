@@ -94,12 +94,26 @@ type RuleParams struct {
 	AgentIDs     []int64 `json:"agent_ids,omitempty"`
 	RouterJobIDs []int64 `json:"router_job_ids,omitempty"`
 	Label        string  `json:"label,omitempty"` // o nome do resumo, como aparece no e-mail
+	// frequência do resumo (0.0.85): daily (Times, todo dia), weekly (Weekday 0=domingo, no primeiro horário de Times) ou
+	// monthly (MonthDay 1 a 28; 0 = último dia do mês). O semanal cobre os 7 dias anteriores; o mensal, o mês anterior.
+	Freq     string `json:"freq,omitempty"`
+	Weekday  int    `json:"weekday,omitempty"`
+	MonthDay int    `json:"month_day,omitempty"`
 }
 
 // Scoped diz se o resumo cobre só alguns servidores/roteadores.
 func (p RuleParams) Scoped() bool { return len(p.AgentIDs) > 0 || len(p.RouterJobIDs) > 0 }
 
-// Covers diz se o resumo cobre um job (pelo agente dele, ou o próprio job, se for de MikroTik).
+// CoverKind é o tipo do job para Covers: o roteador MikroTik numa etapa de um job segue o agente (0.0.85); só o
+// roteador com backup individual é escolhido um a um.
+func CoverKind(j Job) string {
+	if j.ParentID != nil && j.Kind == "mikrotik" {
+		return "step"
+	}
+	return j.Kind
+}
+
+// Covers diz se o resumo cobre um job (pelo agente dele, ou o próprio job, se for de MikroTik individual; use CoverKind).
 func (p RuleParams) Covers(agentID, jobID int64, kind string) bool {
 	if !p.Scoped() {
 		return true

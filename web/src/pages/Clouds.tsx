@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, Team, User, api, ApiError, fmtBytes, fmtDate } from '../api'
+import { newStorage } from './Teams'
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import { CLOUD_ICON } from '../icons'
@@ -140,7 +141,7 @@ async function popupLogin(body: Record<string, unknown>, broker: string) {
         received = true
         clearInterval(timer)
         if (ev.data.error) return end(() => reject(new Error(ev.data.error === 'access_denied' ? 'Você não autorizou o acesso.' : `O provedor recusou: ${ev.data.error}`)))
-        api('POST', '/api/clouds/oauth/finish', { state: r.state, code: ev.data.code }).then(() => end(resolve), (x) => end(() => reject(x)))
+        api('POST', '/api/clouds/oauth/finish', { state: r.state, code: ev.data.code, team_id: newStorage.team }).then(() => end(resolve), (x) => end(() => reject(x)))
       }
       window.addEventListener('message', onMsg)
       const timer = window.setInterval(() => { if (pop.closed) setTimeout(() => { if (!received) end(() => reject(new Error('A janela foi fechada antes de terminar.'))) }, 1500) }, 500)
@@ -161,7 +162,17 @@ export default function Clouds({ me }: { me: User }) {
 
   // equipes (0.0.87): o administrador vê de quais equipes é cada storage (team_ids vem só para ele)
   const [teams, setTeams] = useState<Team[]>([])
-  useEffect(() => { if (isAdmin) api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [isAdmin])
+  useEffect(() => { api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [])
+  // equipes (0.0.88): o operador também cadastra storages; o novo nasce numa equipe (escolhida antes do assistente)
+  const canEdit = me.role !== 'viewer'
+  const restricted = !isAdmin && me.all_teams === false
+  const [pickTeam, setPickTeam] = useState(false)
+  const [teamOf, setTeamOf] = useState<CloudAccount | null>(null)
+  const startNew = () => {
+    if (teams.length === 0 || (restricted && teams.length === 1)) { newStorage.team = restricted ? teams[0]?.id ?? 0 : 0; setWizard({}); return }
+    newStorage.team = 0
+    setPickTeam(true)
+  }
   const teamNames = (ids?: number[]) => teams.filter((t) => (ids ?? []).includes(t.id)).map((t) => t.name)
   const load = useCallback(() => {
     api<{ accounts: CloudAccount[]; defaults?: Defs }>('GET', '/api/clouds').then((r) => { setAccounts(r.accounts); setDefs(r.defaults ?? {}); setErr('') }).catch((x) => setErr((x as ApiError).message))
@@ -211,9 +222,10 @@ export default function Clouds({ me }: { me: User }) {
     return (
       <Actions>
         {me.role !== 'viewer' && a.status !== 'pending' && !NET_TYPES.includes(a.type) && <IconButton icon="testar" label={`Testar a conexão de ${a.name}`} onClick={() => test(a)} />}
-        {isAdmin && a.type === 'local' && <IconButton icon="testar" label={`Testar ${a.name}`} onClick={() => setTesting({ account: a })} />}
-        {isAdmin && !NET_TYPES.includes(a.type) && <IconButton icon="reautorizar" label={`Reautorizar ${a.name}`} onClick={() => reauth(a)} />}
-        {isAdmin && <IconButton icon="excluir" tone="danger" label={`Excluir ${a.name}`} onClick={async () => await confirmar({ title: `Excluir o storage "${a.name}"?`, message: a.jobs > 0 ? `${a.jobs} job(s) usam este storage e vão precisar de outro. Os arquivos já enviados não são apagados.` : 'Os arquivos já enviados não são apagados.', danger: true }) && act(() => api('DELETE', `/api/clouds/${a.id}`))} />}
+        {canEdit && a.type === 'local' && <IconButton icon="testar" label={`Testar ${a.name}`} onClick={() => setTesting({ account: a })} />}
+        {canEdit && !NET_TYPES.includes(a.type) && <IconButton icon="reautorizar" label={`Reautorizar ${a.name}`} onClick={() => reauth(a)} />}
+        {isAdmin && teams.length > 0 && <IconButton icon="usuarios" label={`Equipe de ${a.name}`} onClick={() => setTeamOf(a)} />}
+        {canEdit && <IconButton icon="excluir" tone="danger" label={`Excluir ${a.name}`} onClick={async () => await confirmar({ title: `Excluir o storage "${a.name}"?`, message: a.jobs > 0 ? `${a.jobs} job(s) usam este storage e vão precisar de outro. Os arquivos já enviados não são apagados.` : 'Os arquivos já enviados não são apagados.', danger: true }) && act(() => api('DELETE', `/api/clouds/${a.id}`))} />}
       </Actions>
     )
   }
@@ -225,7 +237,7 @@ export default function Clouds({ me }: { me: User }) {
           <h1 className="text-2xl font-semibold">Storages</h1>
           <p className="text-sm text-muted">Onde os backups são guardados. Nas nuvens, as credenciais ficam só no Server; nos storages de rede e no S3, quem acessa é o agente, com os acessos cadastrados aqui.</p>
         </div>
-        {isAdmin && <Button className="shrink-0" onClick={() => setWizard({})}>+ Novo storage</Button>}
+        {canEdit && <Button className="shrink-0" onClick={startNew}>+ Novo storage</Button>}
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
@@ -314,7 +326,7 @@ export default function Clouds({ me }: { me: User }) {
                                 <div className="min-w-0 flex-1 truncate" title={`${x.label} · ${x.summary} · ${x.jobs} job(s)`}>
                                   <span className="font-medium">{x.label}</span><span className="text-muted"> · {x.summary || '—'} · {x.jobs} job(s)</span>
                                 </div>
-                                {isAdmin && (
+                                {canEdit && (
                                   <Actions>
                                     <IconButton icon="testar" label={`Testar o acesso ${x.label}`} onClick={() => setTesting({ account: a, access: x })} />
                                     <IconButton icon="editar" label={`Editar o acesso ${x.label}`} onClick={() => setAccessEdit({ account: a, access: x })} />
@@ -323,7 +335,7 @@ export default function Clouds({ me }: { me: User }) {
                                 )}
                               </li>
                             ))}
-                            {isAdmin && <li className="px-3 py-1.5"><button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => setAccessEdit({ account: a })}>+ Novo acesso</button></li>}
+                            {canEdit && <li className="px-3 py-1.5"><button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => setAccessEdit({ account: a })}>+ Novo acesso</button></li>}
                           </ul>
                         </td>
                       </tr>
@@ -341,6 +353,10 @@ export default function Clouds({ me }: { me: User }) {
       {accessEdit && <Modal title={accessEdit.access ? `Editar o acesso "${accessEdit.access.label}"` : `Novo acesso em "${accessEdit.account.name}"`} onClose={() => setAccessEdit(null)}>
         <AccessForm account={accessEdit.account} access={accessEdit.access} onSaved={() => { setAccessEdit(null); setInfo('Acesso salvo.'); load() }} />
       </Modal>}
+      {pickTeam && <TeamChoice title="Equipe do storage novo" teams={teams} allowNone={!restricted} hint="Quem é da equipe vê e usa o storage. Um storage fica em uma equipe só."
+        confirm="Continuar" onClose={() => setPickTeam(false)} onPick={async (t) => { newStorage.team = t; setPickTeam(false); setWizard({}) }} />}
+      {teamOf && <TeamChoice title={`Equipe de ${teamOf.name}`} teams={teams} allowNone initial={teamOf.team_ids?.[0] ?? 0} hint="Quem é da equipe vê e usa o storage; nas outras equipes ele some. Um storage fica em uma equipe só."
+        confirm="Salvar" onClose={() => setTeamOf(null)} onPick={async (t) => { await api('PUT', `/api/clouds/${teamOf.id}/team`, { team_id: t }); setTeamOf(null); load() }} />}
       {wizard && <Modal wide={(!wizard.type && !wizard.device) || wizard.type === 's3'} title={wizard.device ? 'Autorizar o acesso' : wizard.type ? `Conectar ${PROV_BY_ID[wizard.type]?.label ?? 'storage'}` : 'Novo storage'} onClose={() => { setWizard(null); load() }}>
         {wizard.device && wizard.id
           ? <Authorize id={wizard.id} name={wizard.name ?? ''} device={wizard.device} onDone={() => { setWizard(null); setInfo('Conta conectada com sucesso.'); load() }} />
@@ -377,7 +393,7 @@ function NewAccount({ type, onBack, onCreated, onConnected, defs }: { type: stri
     e.preventDefault(); setErr(''); setBusy(true)
     try {
       if (web) { await viaPopup(); return }
-      const r = await api<{ id: number; device: DeviceInfo }>('POST', '/api/clouds', std ? { ...f, client_id: '', client_secret: '' } : f)
+      const r = await api<{ id: number; device: DeviceInfo }>('POST', '/api/clouds', { ...(std ? { ...f, client_id: '', client_secret: '' } : f), team_id: newStorage.team })
       onCreated(r.id, r.device, f.name)
     } catch (x) { setErr((x as Error).message) } finally { setBusy(false) }
   }
@@ -466,5 +482,37 @@ function Authorize({ id, name, device, onDone }: { id: number; name: string; dev
       <p className="text-muted">Esta janela confere sozinha a cada poucos segundos e fecha quando a autorização terminar. O código vale até {fmtDate(device.expires_at)}.</p>
       <ErrorBox message={err} />
     </div>
+  )
+}
+
+/** TeamChoice (0.0.88): escolher uma equipe (a do storage novo, ou a troca de equipe pelo administrador). */
+function TeamChoice({ title, teams, allowNone, initial = 0, hint, confirm, onClose, onPick }: {
+  title: string; teams: Team[]; allowNone: boolean; initial?: number; hint: string; confirm: string; onClose: () => void; onPick: (team: number) => Promise<void>
+}) {
+  const [team, setTeam] = useState(initial)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    if (!allowNone && !team) return setErr('Escolha a equipe.')
+    setBusy(true)
+    try { await onPick(team) } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+  }
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">{hint}</p>
+        <Field label="Equipe">
+          <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={team} onChange={(e) => { setTeam(+e.target.value); setErr('') }}>
+            <option value={0}>{allowNone ? 'Sem equipe' : 'Escolha…'}</option>
+            {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+        <ErrorBox message={err} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button onClick={go} disabled={busy}>{busy ? 'Salvando…' : confirm}</Button>
+        </div>
+      </div>
+    </Modal>
   )
 }

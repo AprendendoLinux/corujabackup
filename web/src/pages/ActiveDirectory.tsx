@@ -1,6 +1,7 @@
 // Usuários › Active Directory: conexão (com teste em etapas), permissões por perfil e navegação no diretório.
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { ROLE_LABEL, api, ApiError } from '../api'
+import { ROLE_LABEL, Team, api, ApiError } from '../api'
+import { MappingTeams } from './Teams'
 import { Badge, Button, Card, ErrorBox, Field, IconButton, Input, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 
@@ -8,7 +9,7 @@ type Role = 'admin' | 'operator' | 'viewer'
 type Cfg = { enabled: boolean; host: string; port: number; security: string; domain: string; base_dn: string; bind_user: string; has_password: boolean; skip_verify: boolean; configured: boolean }
 type Step = { name: string; ok: boolean; detail: string }
 type Entry = { guid: string; dn: string; name: string; kind: 'ou' | 'container' | 'group' | 'user'; detail?: string; disabled?: boolean }
-type Mapping = { id: number; guid: string; kind: 'group' | 'user'; name: string; dn: string; role: Role }
+type Mapping = { id: number; guid: string; kind: 'group' | 'user'; name: string; dn: string; role: Role; all_teams?: boolean; team_ids?: number[] }
 
 const ROLES: Role[] = ['admin', 'operator', 'viewer']
 const ROLE_HINT: Record<Role, string> = {
@@ -157,11 +158,13 @@ function KindIcon({ kind }: { kind: Entry['kind'] }) {
 
 function Permissions({ mappings, reload }: { mappings: Mapping[]; reload: () => void }) {
   const [err, setErr] = useState('')
+  const [teams, setTeams] = useState<Team[]>([])
+  useEffect(() => { api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [])
   async function act(fn: () => Promise<unknown>) { try { await fn(); setErr(''); reload() } catch (x) { setErr((x as ApiError).message) } }
   return (
     <Card>
       <h2 className="font-semibold">Permissões</h2>
-      <p className="mb-4 max-w-3xl text-sm text-muted">Grupos e usuários do AD que podem entrar, e com qual perfil. Quem estiver em mais de um recebe o maior perfil; grupos dentro de grupos também contam. Quem não estiver em nenhum não entra. Mudar uma permissão desconecta quem entrou pelo AD (o novo perfil vale no próximo login).</p>
+      <p className="mb-4 max-w-3xl text-sm text-muted">Grupos e usuários do AD que podem entrar, e com qual perfil. Quem estiver em mais de um recebe o maior perfil; grupos dentro de grupos também contam. Quem não estiver em nenhum não entra. Mudar uma permissão desconecta quem entrou pelo AD (o novo perfil vale no próximo login).{teams.length > 0 && <> Cada permissão também diz que <b>equipes</b> a pessoa vê (clique nas equipes, embaixo do nome); com mais de uma, as equipes somam.</>}</p>
       <ErrorBox message={err} />
       <div className="grid gap-4 lg:grid-cols-3">
         {ROLES.map((role) => {
@@ -179,6 +182,7 @@ function Permissions({ mappings, reload }: { mappings: Mapping[]; reload: () => 
                         <span className="min-w-0 flex-1"><span className="block break-words font-medium">{m.name}</span><span className="block truncate text-xs text-muted" title={m.dn}>{m.kind === 'group' ? 'Grupo' : 'Usuário'} · {m.dn}</span></span>
                       </div>
                       <div className="flex items-center justify-end gap-1">
+                      <span className="mr-auto min-w-0"><MappingTeams name={m.name} role={m.role} allTeams={m.all_teams} teamIds={m.team_ids} teams={teams} onSave={(all, ids) => api('PATCH', `/api/ad/mappings/${m.id}`, { all_teams: all, team_ids: ids }).then(reload)} /></span>
                       <select aria-label={`Perfil de ${m.name}`} className="rounded-md border border-border bg-surface px-1.5 py-1 text-xs" value={m.role} onChange={(e) => act(() => api('PATCH', `/api/ad/mappings/${m.id}`, { role: e.target.value }))}>
                         {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                       </select>

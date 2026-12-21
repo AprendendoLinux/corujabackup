@@ -2,7 +2,8 @@
 // modelos, teste de conexão, teste de login (mostra os grupos que o provedor manda) e permissões por grupo, usuário ou
 // domínio do e-mail.
 import { FormEvent, ReactNode, useCallback, useEffect, useState } from 'react'
-import { ROLE_LABEL, api, ApiError } from '../api'
+import { ROLE_LABEL, Team, api, ApiError } from '../api'
+import { MappingTeams } from './Teams'
 import { Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input } from '../ui'
 import { confirmar } from '../Dialogs'
 
@@ -12,7 +13,7 @@ type Mode = 'password' | 'redirect'
 export type FedProvider = { id: number; name: string; kind: Kind; enabled: boolean; issuer: string; client_id: string; has_secret: boolean; scopes: string; username_claim: string; groups_claim: string; domains: string[]; login: Mode; login_domain: string; mappings: number; users: number }
 type FedInfo = { base_url: string; callback: string; providers: FedProvider[] }
 type Step = { name: string; ok: boolean; detail?: string }
-type Mapping = { id: number; kind: 'group' | 'user' | 'domain'; value: string; role: Role }
+type Mapping = { id: number; kind: 'group' | 'user' | 'domain'; value: string; role: Role; all_teams?: boolean; team_ids?: number[] }
 type TestResult = { ok: boolean; error?: string; provider_id: number; subject?: string; username?: string; email?: string; email_verified?: boolean; name?: string; groups?: string[]; groups_claim?: string; groups_overage?: boolean; domain_ok?: boolean; role?: Role | ''; matched?: Mapping[]; claims?: Record<string, unknown> }
 
 const ROLES: Role[] = ['admin', 'operator', 'viewer']
@@ -356,20 +357,22 @@ function Permissions({ p, onChanged }: { p: FedProvider; onChanged: () => void }
   const [n, setN] = useState<{ kind: Mapping['kind']; value: string; role: Role }>({ kind: p.groups_claim ? 'group' : 'domain', value: '', role: 'viewer' })
   const load = useCallback(() => { api<{ mappings: Mapping[] }>('GET', `/api/fed/providers/${p.id}/mappings`).then((r) => setMs(r.mappings)).catch((x) => setErr((x as ApiError).message)) }, [p.id])
   useEffect(load, [load, p.mappings])
+  const [teams, setTeams] = useState<Team[]>([])
+  useEffect(() => { api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [])
   async function act(fn: () => Promise<unknown>) { setErr(''); try { await fn(); load(); onChanged() } catch (x) { setErr((x as ApiError).message) } }
   const placeholder = { group: p.kind === 'entra' ? 'ID do grupo (ex.: 3f2a…)' : p.kind === 'keycloak' ? '/TI' : 'Nome do grupo', user: 'login ou e-mail', domain: 'empresa.com.br' }[n.kind]
   return (
     <div className="space-y-3 border-t border-border pt-4">
       <div>
         <h3 className="font-medium">Permissões</h3>
-        <p className="text-sm text-muted">Quem pode entrar por este provedor, e com qual perfil. Vale o maior perfil entre as permissões que batem; quem não bater em nenhuma não entra. Usuário e domínio só valem com o e-mail confirmado pelo provedor. Mudar uma permissão desconecta quem entrou por ele.</p>
+        <p className="text-sm text-muted">Quem pode entrar por este provedor, e com qual perfil. Vale o maior perfil entre as permissões que batem; quem não bater em nenhuma não entra. Usuário e domínio só valem com o e-mail confirmado pelo provedor. Mudar uma permissão desconecta quem entrou por ele.{teams.length > 0 && <> Cada permissão também diz que <b>equipes</b> a pessoa vê (clique nas equipes, embaixo do nome); com mais de uma, as equipes somam.</>}</p>
       </div>
       {ms.length === 0 ? <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-sm text-muted">Ninguém ainda. Adicione abaixo, ou use <b>Testar login</b> e dê acesso direto aos grupos que aparecerem.</p> : (
         <ul className="divide-y divide-border rounded-lg border border-border">
           {ms.map((m) => (
             <li key={m.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
               <Badge tone="off">{MAP_KIND[m.kind]}</Badge>
-              <span className="min-w-0 flex-1 break-all font-mono">{m.value}</span>
+              <span className="min-w-0 flex-1"><span className="block break-all font-mono">{m.value}</span><MappingTeams name={m.value} role={m.role} allTeams={m.all_teams} teamIds={m.team_ids} teams={teams} onSave={(all, ids) => api('PATCH', `/api/fed/providers/${p.id}/mappings/${m.id}`, { all_teams: all, team_ids: ids }).then(() => { load(); onChanged() })} /></span>
               <select aria-label={`Perfil de ${m.value}`} className="rounded-lg border border-border bg-surface px-2 py-1 text-sm" value={m.role} onChange={(e) => act(() => api('PATCH', `/api/fed/providers/${p.id}/mappings/${m.id}`, { role: e.target.value }))}>
                 {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </select>

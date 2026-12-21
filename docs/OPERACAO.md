@@ -184,7 +184,9 @@ Para quem só vê as suas equipes:
 
 Mover um agente de equipe (botão de equipe em **Agentes**) leva junto os jobs e o histórico dele. Excluir uma equipe deixa os agentes dela sem equipe, e eles passam a ser vistos só por quem vê todas. Nenhum backup é apagado.
 
-Grupos do Active Directory e do login da empresa dando as equipes chegam na 0.0.88. Até lá, com equipes criadas, quem entra pela primeira vez por eles começa **sem nenhuma equipe** (não vê nada, e a tela avisa): escolha as equipes da pessoa na lista de Usuários depois do primeiro login.
+**Pelos grupos (0.0.88):** quem entra pelo Active Directory ou pelo login da empresa recebe as equipes pelas **permissões**, como o perfil. Em **Usuários › Active Directory** (ou no provedor de OAuth / OpenID Connect), clique nas equipes embaixo de cada permissão e escolha **Todas as equipes** ou as equipes daquele grupo. Quem casar com mais de uma permissão vê a soma das equipes delas. Vale no próximo login. As permissões que já existiam ficam em **Todas as equipes** até você mudar.
+
+**O operador cadastra storages (0.0.88):** em **Storages**, o operador também usa **+ Novo storage**, e o storage nasce na equipe dele. Quem é de várias equipes escolhe uma antes; o administrador escolhe qualquer uma ou nenhuma, e muda depois pelo botão de equipe. O operador cadastra e muda os acessos, testa, reautoriza e exclui só os storages da própria equipe.
 
 ## Monitoramento
 - **Métricas Prometheus**: em **Segurança**, gere o token e use o trecho de `prometheus.yml` mostrado. Principais séries:

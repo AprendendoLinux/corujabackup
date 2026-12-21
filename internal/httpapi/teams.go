@@ -217,6 +217,10 @@ func (s *Server) setUserTeams(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 404, "usuário não encontrado")
 		return
 	}
+	if u.Source != "" && u.Source != "local" { // 0.0.88: vêm das permissões, a cada login, como o perfil
+		writeErr(w, 409, "as equipes deste usuário vêm das permissões do "+map[string]string{"ad": "Active Directory", "oidc": "login da empresa"}[u.Source]+": mude-as lá")
+		return
+	}
 	names, _ := s.Store.TeamNames(r.Context())
 	var list []string
 	for _, t := range in.TeamIDs {
@@ -279,6 +283,11 @@ func (s *Server) setAgentTeam(w http.ResponseWriter, r *http.Request, cu *ctxUse
 // tokenTeam decide a equipe do agente novo: quem não enxerga todas as equipes precisa escolher uma das dele (com uma
 // só, ela vale); o administrador escolhe qualquer uma ou nenhuma.
 func (s *Server) tokenTeam(ctx context.Context, cu *ctxUser, asked int64) (int64, string) {
+	return s.newItemTeam(ctx, cu, asked, "do agente")
+}
+
+// newItemTeam decide a equipe de um item novo (agente ou storage, 0.0.88): as mesmas regras de tokenTeam.
+func (s *Server) newItemTeam(ctx context.Context, cu *ctxUser, asked int64, what string) (int64, string) {
 	if asked != 0 {
 		names, _ := s.Store.TeamNames(ctx)
 		if _, ok := names[asked]; !ok || !cu.Scope.Team(asked) {
@@ -296,7 +305,49 @@ func (s *Server) tokenTeam(ctx context.Context, cu *ctxUser, asked int64) (int64
 	case 1:
 		return ids[0], ""
 	}
-	return 0, "escolha a equipe do agente"
+	return 0, "escolha a equipe " + what
+}
+
+// setCloudTeam muda a equipe de um storage (só o administrador; 0 = nenhuma). Um storage fica em uma equipe só.
+func (s *Server) setCloudTeam(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	id, ok := pathID(r)
+	var in struct {
+		TeamID int64 `json:"team_id"`
+	}
+	if !ok || !decode(w, r, &in) {
+		if !ok {
+			writeErr(w, 400, "id inválido")
+		}
+		return
+	}
+	names, _ := s.Store.TeamNames(r.Context())
+	if _, ok := names[in.TeamID]; in.TeamID != 0 && !ok {
+		writeErr(w, 400, "equipe inválida")
+		return
+	}
+	a, err := s.Store.GetCloud(r.Context(), id)
+	if err != nil {
+		writeErr(w, 404, "storage não encontrado")
+		return
+	}
+	if err := s.Store.SetCloudTeam(r.Context(), id, in.TeamID); err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	what := "sem equipe"
+	if in.TeamID > 0 {
+		what = names[in.TeamID]
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "cloud.team", a.Name+": "+what, s.clientIP(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// placeNewCloud põe o storage recém-criado na equipe decidida antes (newItemTeam); sem equipe (0), não faz nada.
+func (s *Server) placeNewCloud(ctx context.Context, id, team int64) error {
+	if team == 0 {
+		return nil
+	}
+	return s.Store.SetCloudTeam(ctx, id, team)
 }
 
 // jobRefsOK confere se o agente e os storages de um job (e das cópias e etapas) estão no escopo. Num job que já existe,
@@ -359,4 +410,55 @@ func (s *Server) jobScopeMsg(ctx context.Context, sc store.Scope, in jobIn, old 
 		}
 	}
 	return jobRefsOK(sc, agent, clouds, before)
+}
+
+// ---------------------------------------------------------------- equipes pelas permissões (0.0.88)
+
+// mapTeamsIn é o que uma permissão do AD ou do login federado dá de equipes: todas (all_teams) ou só team_ids.
+// AllTeams nulo = não muda (numa permissão nova, fica "todas", como até a 0.0.87).
+type mapTeamsIn struct {
+	AllTeams *bool   `json:"all_teams"`
+	TeamIDs  []int64 `json:"team_ids"`
+}
+
+func (m mapTeamsIn) describe() string {
+	switch {
+	case m.AllTeams == nil:
+		return ""
+	case *m.AllTeams:
+		return " (todas as equipes)"
+	default:
+		return " (" + strconv.Itoa(len(m.TeamIDs)) + " equipe(s))"
+	}
+}
+
+// checkMapTeams confere que as equipes existem.
+func (s *Server) checkMapTeams(ctx context.Context, m *mapTeamsIn) string {
+	if m.AllTeams == nil || *m.AllTeams {
+		m.TeamIDs = nil
+		return ""
+	}
+	names, err := s.Store.TeamNames(ctx)
+	if err != nil {
+		return "erro interno"
+	}
+	for _, t := range m.TeamIDs {
+		if _, ok := names[t]; !ok {
+			return "equipe não encontrada"
+		}
+	}
+	return ""
+}
+
+// applyLoginTeams põe nas equipes de um usuário do AD ou do login federado o que as permissões que casaram dão.
+func (s *Server) applyLoginTeams(ctx context.Context, u *store.User, all []bool, teams [][]int64) error {
+	a, ids := store.TeamsOfMatched(all, teams)
+	if u.Role == "admin" {
+		a, ids = true, nil
+	}
+	if err := s.Store.SetUserTeams(ctx, u.ID, a, ids); err != nil {
+		return err
+	}
+	u.AllTeams = a
+	return nil
 }

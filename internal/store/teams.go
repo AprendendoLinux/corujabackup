@@ -254,11 +254,12 @@ func (s *Store) SaveTeam(ctx context.Context, t *Team) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM user_teams WHERE team_id=?", t.ID); err != nil {
+	// só os usuários locais: os do AD e do login federado entram nas equipes pelas permissões, a cada login (0.0.88)
+	if _, err := tx.ExecContext(ctx, "DELETE ut FROM user_teams ut JOIN users u ON u.id=ut.user_id WHERE ut.team_id=? AND u.source='local'", t.ID); err != nil {
 		return err
 	}
 	for _, id := range t.MemberIDs {
-		if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO user_teams (user_id, team_id) VALUES (?,?)", id, t.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO user_teams (user_id, team_id) SELECT id, ? FROM users WHERE id=? AND source='local'", t.ID, id); err != nil {
 			return err
 		}
 	}
@@ -387,5 +388,107 @@ func (s *Store) CloudTeams(ctx context.Context) (map[int64][]int64, error) {
 // DeleteTokenByHash apaga um token ainda não usado.
 func (s *Store) DeleteTokenByHash(ctx context.Context, tokenHash string) error {
 	_, err := s.DB.ExecContext(ctx, "DELETE FROM enrollment_tokens WHERE token_hash=? AND used_at IS NULL", tokenHash)
+	return err
+}
+
+// ---------------------------------------------------------------- equipes pelas permissões (0.0.88)
+
+// mappingTeams lê as equipes de cada permissão (ad_mapping_teams ou fed_mapping_teams).
+func (s *Store) mappingTeams(ctx context.Context, table string) (map[int64][]int64, error) {
+	if table != "ad_mapping_teams" && table != "fed_mapping_teams" {
+		return nil, errors.New("tabela inválida")
+	}
+	rows, err := s.DB.QueryContext(ctx, "SELECT mapping_id, team_id FROM "+table+" ORDER BY team_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]int64{}
+	for rows.Next() {
+		var m, t int64
+		if err := rows.Scan(&m, &t); err != nil {
+			return nil, err
+		}
+		out[m] = append(out[m], t)
+	}
+	return out, rows.Err()
+}
+
+// setMappingTeams grava o que uma permissão enxerga: todas as equipes ou só as escolhidas.
+func (s *Store) setMappingTeams(ctx context.Context, mapTable, teamTable string, id int64, all bool, teams []int64) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE "+mapTable+" SET all_teams=? WHERE id=?", all, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var x int
+		if errors.Is(tx.QueryRowContext(ctx, "SELECT 1 FROM "+mapTable+" WHERE id=?", id).Scan(&x), sql.ErrNoRows) {
+			return ErrNotFound
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+teamTable+" WHERE mapping_id=?", id); err != nil {
+		return err
+	}
+	if !all {
+		for _, t := range teams {
+			if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO "+teamTable+" (mapping_id, team_id) VALUES (?,?)", id, t); err != nil {
+				if isFK(err) {
+					return ErrNotFound
+				}
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// SetADMappingTeams grava as equipes de uma permissão do AD.
+func (s *Store) SetADMappingTeams(ctx context.Context, id int64, all bool, teams []int64) error {
+	return s.setMappingTeams(ctx, "ad_role_mappings", "ad_mapping_teams", id, all, teams)
+}
+
+// SetFedMappingTeams grava as equipes de uma permissão do login federado (do provedor providerID).
+func (s *Store) SetFedMappingTeams(ctx context.Context, providerID, id int64, all bool, teams []int64) error {
+	var x int
+	if errors.Is(s.DB.QueryRowContext(ctx, "SELECT 1 FROM fed_role_mappings WHERE id=? AND provider_id=?", id, providerID).Scan(&x), sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return s.setMappingTeams(ctx, "fed_role_mappings", "fed_mapping_teams", id, all, teams)
+}
+
+// TeamsOfMatched soma o que as permissões que casaram no login dão: todas as equipes, se alguma der todas; senão, a
+// união das equipes delas.
+func TeamsOfMatched(all []bool, teams [][]int64) (bool, []int64) {
+	seen := map[int64]bool{}
+	out := []int64{}
+	for i, a := range all {
+		if a {
+			return true, nil
+		}
+		for _, t := range teams[i] {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return false, out
+}
+
+// SetCloudTeam põe um storage numa equipe (0 = nenhuma); um storage fica em uma equipe só.
+func (s *Store) SetCloudTeam(ctx context.Context, cloudID, teamID int64) error {
+	if teamID == 0 {
+		_, err := s.DB.ExecContext(ctx, "DELETE FROM team_storages WHERE cloud_account_id=?", cloudID)
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, "REPLACE INTO team_storages (team_id, cloud_account_id) VALUES (?,?)", teamID, cloudID)
+	if isFK(err) {
+		return ErrNotFound
+	}
 	return err
 }

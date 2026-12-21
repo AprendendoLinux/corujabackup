@@ -3,6 +3,7 @@ import { Agent, api, ApiError, CloudAccount, DestAccess, fmtBytes } from '../api
 import { Button, ErrorBox, Field, Input } from '../ui'
 import { LocalDirField } from '../LocalDir'
 import { FolderIcon } from '../Picker'
+import { newStorage } from './Teams'
 
 // Storage de rede (0.0.39) = o EQUIPAMENTO (NAS, servidor): tipo, endereço e porta. As credenciais ficam nos ACESSOS (um
 // equipamento pode ter vários, um por usuário/permissão) e o compartilhamento e a pasta são escolhidos em cada job.
@@ -248,7 +249,7 @@ export default function NetDestination({ type, onSaved }: { type: string; onSave
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy('save')
     try {
-      await api('POST', '/api/destinations', isLocal ? { name, config: equip() } : { name, config: { ...equip(), host_key: tested?.host_key ?? '' }, label: acc.label, access: { ...accessPayload(type, acc), ...(type === 'sftp' ? { folder } : {}) } })
+      await api('POST', '/api/destinations', { team_id: newStorage.team, ...(isLocal ? { name, config: equip() } : { name, config: { ...equip(), host_key: tested?.host_key ?? '' }, label: acc.label, access: { ...accessPayload(type, acc), ...(type === 'sftp' ? { folder } : {}) } }) })
       onSaved()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }

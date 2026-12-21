@@ -56,7 +56,7 @@
 - [x] **Vários remetentes (0.0.83):** vários SMTP e vários bots do Telegram, com o remetente escolhido em cada destinatário.
 - [x] **Responsáveis e resumos por destinatário (0.0.84 a 0.0.86):** o aviso de cada execução fica no job; cada máquina (agente ou roteador MikroTik individual) tem os seus responsáveis, avisados do offline e da volta; resumos diários, semanais ou mensais, cada destinatário com o próprio, só com as máquinas dele, sempre completos.
 - [x] **Equipes (0.0.87):** cada equipe tem os próprios agentes, storages, jobs e pessoas, sem nada compartilhado; o administrador vê tudo e o operador ou leitor de uma equipe só a dela, com 404 fora dela em qualquer rota; agente novo nasce na equipe.
-- [ ] **Equipes pelos grupos (0.0.88):** grupos do Active Directory e do login da empresa dão o perfil e as equipes; operadores cadastram storages na própria equipe.
+- [x] **Equipes pelos grupos (0.0.88):** as permissões do Active Directory e do login da empresa dão o perfil e as equipes; operadores cadastram storages na própria equipe.
 - [ ] **Fase 12 – Piloto (em andamento):** em produção num ambiente real desde 7/12/2026 (servidores Linux, bancos MySQL/MariaDB, roteadores MikroTik, storages NFS e SFTP), em paralelo ao backup existente. Telegram e AD FS (login, grupos, nome e e-mail pelo token) já validados em produção; falta validar Entra ID e Google com contas reais.
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

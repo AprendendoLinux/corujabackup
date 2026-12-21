@@ -346,6 +346,7 @@ func (s *Server) addFedMapping(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
 		Role  string `json:"role"`
+		mapTeamsIn
 	}
 	if !decode(w, r, &in) {
 		return
@@ -354,12 +355,19 @@ func (s *Server) addFedMapping(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		writeErr(w, 400, "perfil inválido")
 		return
 	}
+	if msg := s.checkMapTeams(r.Context(), &in.mapTeamsIn); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
 	v, bad := normMapping(in.Kind, in.Value)
 	if bad != "" {
 		writeErr(w, 400, bad)
 		return
 	}
 	mid, err := s.Store.UpsertFedMapping(r.Context(), store.FedMapping{ProviderID: id, Kind: in.Kind, Value: v, Role: in.Role})
+	if err == nil && in.AllTeams != nil {
+		err = s.Store.SetFedMappingTeams(r.Context(), id, mid, *in.AllTeams, in.TeamIDs)
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "provedor não encontrado")
 		return
@@ -369,7 +377,7 @@ func (s *Server) addFedMapping(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		return
 	}
 	s.fedChanged(r.Context(), id, cu)
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", in.Kind+" "+v+" → "+in.Role, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", in.Kind+" "+v+" → "+in.Role+in.describe(), s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true, "id": mid})
 }
 
@@ -381,16 +389,28 @@ func (s *Server) patchFedMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	var in struct {
-		Role string `json:"role"`
+		Role string `json:"role"` // vazio = não muda (0.0.88: dá para mudar só as equipes)
+		mapTeamsIn
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if !validRole(in.Role) {
+	if (in.Role == "" && in.AllTeams == nil) || (in.Role != "" && !validRole(in.Role)) {
 		writeErr(w, 400, "perfil inválido")
 		return
 	}
-	if err := s.Store.SetFedMappingRole(r.Context(), id, mid, in.Role); errors.Is(err, store.ErrNotFound) {
+	if msg := s.checkMapTeams(r.Context(), &in.mapTeamsIn); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	err = nil
+	if in.Role != "" {
+		err = s.Store.SetFedMappingRole(r.Context(), id, mid, in.Role)
+	}
+	if err == nil && in.AllTeams != nil {
+		err = s.Store.SetFedMappingTeams(r.Context(), id, mid, *in.AllTeams, in.TeamIDs)
+	}
+	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "permissão não encontrada")
 		return
 	} else if err != nil {
@@ -398,7 +418,7 @@ func (s *Server) patchFedMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	s.fedChanged(r.Context(), id, cu)
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", strconv.FormatInt(mid, 10)+" → "+in.Role, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "fed.mapping_set", strconv.FormatInt(mid, 10)+" → "+in.Role+in.describe(), s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -887,7 +907,7 @@ func (s *Server) fedAdmit(r *http.Request, p federation.Provider, id *federation
 	if err != nil {
 		return nil, 500, "erro interno; tente de novo"
 	}
-	role, _ := fedRole(ms, id)
+	role, matched := fedRole(ms, id)
 	if role == "" {
 		s.Store.Audit(r.Context(), 0, who, "login.denied", "OIDC "+p.Name+": sem permissão no Coruja", ip)
 		return nil, 403, "sua conta (" + who + ") não tem acesso ao Coruja Backup; peça a um administrador"
@@ -931,6 +951,14 @@ func (s *Server) fedAdmit(r *http.Request, p federation.Provider, id *federation
 	if u.Disabled {
 		s.Store.Audit(r.Context(), u.ID, u.Username, "login.failed", "OIDC "+p.Name+": usuário desativado no Coruja", ip)
 		return nil, 401, "seu usuário está desativado no Coruja Backup; fale com um administrador"
+	}
+	// equipes (0.0.88): as das permissões que casaram, como o perfil
+	all, teams := make([]bool, len(matched)), make([][]int64, len(matched))
+	for i, m := range matched {
+		all[i], teams[i] = m.AllTeams, m.TeamIDs
+	}
+	if err := s.applyLoginTeams(r.Context(), u, all, teams); err != nil {
+		return nil, 500, "erro interno; tente de novo"
 	}
 	return u, 200, ""
 }

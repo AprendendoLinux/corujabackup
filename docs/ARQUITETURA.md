@@ -178,6 +178,12 @@
   - `GET /api/teams`;
   - de administrador: `POST /api/teams`, `PUT/DELETE /api/teams/{id}`, `PUT /api/users/{id}/teams` e `PUT /api/agents/{id}/team`.
 
+## Equipes pelos grupos (0.0.88)
+
+- **Migração 036:** `all_teams` (padrão 1) em `ad_role_mappings` e `fed_role_mappings`, e as tabelas `ad_mapping_teams` e `fed_mapping_teams (mapping_id, team_id)`, com cascata.
+- **Login:** `adRole` e `fedRole` devolvem as permissões que casaram; `applyLoginTeams` grava `users.all_teams` e `user_teams` com `store.TeamsOfMatched` (todas, se alguma der todas; senão a união). O administrador fica sempre com todas. `SaveTeam` só mexe nos membros locais.
+- **Storages pelo operador:** `newItemTeam` decide a equipe do storage novo (as regras do token de matrícula) antes de criar, e `placeNewCloud` grava em `team_storages`. `composeTest` e `beginCloudWeb` conferem o id do corpo com o escopo.
+
 ## Login federado (0.0.44)
 - Pacote `internal/federation`, **só biblioteca padrão**: descoberta (`/.well-known/openid-configuration`), fluxo de código com PKCE S256, troca do código (client_secret_post, e basic quando o provedor pede) e conferência do ID token (RS/PS/ES, nunca `none` nem HMAC; emissor, público/azp, validade com 2 min de tolerância, `nonce`). Chaves em cache, relidas ao aparecer um `kid` novo (no máximo a cada 30 s).
 - O `state` (com `nonce` e verificador PKCE) fica em memória por 10 minutos, é de uso único e fica preso ao navegador por um cookie `SameSite=Lax` só do caminho `/auth/oidc`. O resultado do "testar login" também fica em memória, de uso único, e só o administrador que o iniciou o lê.

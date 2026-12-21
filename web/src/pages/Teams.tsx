@@ -26,7 +26,7 @@ export default function Teams() {
   const names = (ids: number[], from: { id: number; name: string }[]) => from.filter((x) => ids.includes(x.id)).map((x) => x.name)
   const remove = async (t: Team) => await confirmar({
     title: `Excluir a equipe ${t.name}?`, danger: true,
-    message: 'Os agentes dela ficam sem equipe (só quem enxerga todas as equipes os vê) e as pessoas dela deixam de ver o que era da equipe. Nada é apagado dos backups.',
+    message: 'Os agentes dela ficam sem equipe (só quem enxerga todas as equipes os vê) e as pessoas dela deixam de ver o que era da equipe. Os remetentes, os destinatários e os resumos da equipe são excluídos. Nada é apagado dos backups.',
   }) && api('DELETE', `/api/teams/${t.id}`).then(load).catch((x) => setErr((x as ApiError).message))
   const loose = agents.filter((a) => !a.team_id)
   const looseClouds = clouds.filter((c) => !teams.some((t) => t.cloud_ids.includes(c.id)))
@@ -102,7 +102,8 @@ function TeamForm({ team, teams, agents, clouds, users, jobs, onClose, onSaved }
             ? <IdChecks items={agents.map((a) => ({ id: a.id, name: a.name, note: teamOf(a) ? `(hoje em ${teamOf(a)!.name})` : undefined }))} value={agentIDs} onChange={setAgentIDs} />
             : <p className="text-sm text-muted">Nenhum agente cadastrado.</p>}</div>
         </Field>
-        {moved.length > 0 && <p className="text-xs text-accent">Ao salvar, {moved.map((a) => a.name).join(', ')} {moved.length > 1 ? 'saem das equipes em que estão' : 'sai da equipe em que está'}: um agente fica em uma equipe só.</p>}
+        {moved.length > 0 && <p className="text-xs text-accent">Ao salvar, {moved.map((a) => a.name).join(', ')} {moved.length > 1 ? 'saem das equipes em que estão' : 'sai da equipe em que está'}: um agente fica em uma equipe só. Os responsáveis e os destinatários dos avisos que são da equipe antiga saem dele e dos jobs dele.</p>}
+        {team && team.agent_ids.some((id) => !agentIDs.includes(id)) && <p className="text-xs text-accent">Ao salvar, os agentes desmarcados deixam a equipe e perdem os responsáveis e os destinatários dos avisos que são dela.</p>}
         <Field label="Storages" hint="Onde a equipe guarda os backups. Ela vê e usa só estes.">
           <div className="rounded-lg border border-border p-2">{clouds.length
             ? <IdChecks items={clouds.map((c) => ({ id: c.id, name: c.name, note: cloudTeam(c.id) ? `(hoje em ${cloudTeam(c.id)!.name})` : undefined }))} value={cloudIDs} onChange={setCloudIDs} />

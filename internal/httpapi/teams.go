@@ -24,6 +24,8 @@ const (
 	resRestore                    // {id} = restauração (vale o servidor de origem do backup)
 	resCloud                      // {id} = storage
 	resToken                      // {id} = token de matrícula pendente (vale a equipe do token)
+	resChannel                    // {id} = destinatário de notificações (vale a equipe dele; 0.0.90)
+	resSender                     // {id} = remetente (SMTP ou bot; vale a equipe dele; 0.0.90)
 )
 
 // guard deixa passar só o item do escopo do usuário. Quem enxerga tudo passa direto.
@@ -67,6 +69,12 @@ func (s *Server) visible(ctx context.Context, sc store.Scope, k resKind, id int6
 	case resToken:
 		t, err := s.Store.TokenTeam(ctx, id)
 		return err == nil && t > 0 && sc.Team(t)
+	case resChannel:
+		c, err := s.Store.GetChannel(ctx, id)
+		return err == nil && seesTeam(sc, c.TeamID)
+	case resSender:
+		x, err := s.Store.GetSender(ctx, id)
+		return err == nil && seesTeam(sc, x.TeamID)
 	}
 	return false
 }

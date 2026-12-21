@@ -109,7 +109,10 @@ func (s *Store) UpdateJob(ctx context.Context, j *Job) error {
 	if isDup(err) {
 		return ErrDuplicate
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.PruneNotifyLinks(ctx) // 0.0.90: o job que mudou de agente (e de equipe) perde os destinatários da outra equipe
 }
 
 func (s *Store) GetJob(ctx context.Context, id int64) (*Job, error) {

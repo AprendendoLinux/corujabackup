@@ -67,7 +67,7 @@ type botView struct {
 	HasToken   bool `json:"has_token"`
 }
 
-func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	ctx := r.Context()
 	m, mok, err := notify.LoadMail(ctx, s.Store, s.Box)
 	if err != nil {
@@ -89,13 +89,17 @@ func (s *Server) getSenders(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 			From: m.From, FromName: m.FromName, ReplyTo: m.ReplyTo, SkipVerify: m.SkipVerify}
 	}
 	n, _ := s.Store.CountEmailMFAUsers(ctx)
-	mails, bots, err := s.senderLists(ctx)
+	mails, bots, err := s.senderLists(ctx, cu.Scope)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": botView{Configured: bok, HasToken: b.Token != ""}, "email_2fa_users": n,
-		"mail_senders": mails, "telegram_senders": bots})
+	tv := botView{Configured: bok, HasToken: b.Token != ""}
+	if !cu.Scope.All { // 0.0.90: a equipe sabe só se o padrão do sistema existe, sem ver a configuração dele
+		mv, tv, n = mailView{Configured: mok}, botView{Configured: bok}, 0
+	}
+	writeJSON(w, 200, map[string]any{"mail": mv, "telegram": tv, "email_2fa_users": n,
+		"mail_senders": mails, "telegram_senders": bots, "system_default": map[string]bool{"mail": mok, "telegram": bok}})
 }
 
 // senderItem é um remetente na lista (0.0.83): o SMTP (sem a senha) ou o bot (sem o token), e quem o usa.
@@ -106,17 +110,21 @@ type senderItem struct {
 	UsedBy    []string  `json:"used_by"` // destinatários que mandam por ele (o padrão: os que não escolheram outro)
 	Mail      *mailView `json:"mail,omitempty"`
 	HasToken  bool      `json:"has_token,omitempty"`
+	TeamID    int64     `json:"team_id"` // 0.0.90: 0 = do sistema
 }
 
-// senderUse diz, para cada remetente, os destinatários que mandam por ele (por tipo; o id 0 vale o padrão).
-func (s *Server) senderUse(ctx context.Context) (map[string]map[int64][]string, error) {
+// senderUse diz, para cada remetente, os destinatários que mandam por ele (por tipo). Os sem escolha (id 0) ficam em
+// dflt, pela equipe do destinatário (0.0.90): mandam pelo padrão da equipe ou, sem ele, pelo do sistema. Só entram os
+// destinatários do escopo (sc).
+func (s *Server) senderUse(ctx context.Context, sc store.Scope) (use, dflt map[string]map[int64][]string, err error) {
 	chans, err := s.Store.ListChannels(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	use := map[string]map[int64][]string{notify.SenderMail: {}, notify.SenderTelegram: {}}
+	use = map[string]map[int64][]string{notify.SenderMail: {}, notify.SenderTelegram: {}}
+	dflt = map[string]map[int64][]string{notify.SenderMail: {}, notify.SenderTelegram: {}}
 	for _, ch := range chans {
-		if ch.Type != notify.TypeContact {
+		if ch.Type != notify.TypeContact || !seesTeam(sc, ch.TeamID) {
 			continue
 		}
 		plain, err := s.Box.Open(ch.Config)
@@ -127,30 +135,53 @@ func (s *Server) senderUse(ctx context.Context) (map[string]map[int64][]string, 
 		if json.Unmarshal([]byte(plain), &c) != nil {
 			continue
 		}
-		if len(c.Emails) > 0 {
-			use[notify.SenderMail][c.MailSender] = append(use[notify.SenderMail][c.MailSender], ch.Name)
-		}
-		if len(c.Telegram) > 0 {
-			use[notify.SenderTelegram][c.TgSender] = append(use[notify.SenderTelegram][c.TgSender], ch.Name)
+		for _, x := range []struct {
+			kind string
+			id   int64
+			has  bool
+		}{{notify.SenderMail, c.MailSender, len(c.Emails) > 0}, {notify.SenderTelegram, c.TgSender, len(c.Telegram) > 0}} {
+			switch {
+			case !x.has:
+			case x.id > 0:
+				use[x.kind][x.id] = append(use[x.kind][x.id], ch.Name)
+			default:
+				dflt[x.kind][ch.TeamID] = append(dflt[x.kind][ch.TeamID], ch.Name)
+			}
 		}
 	}
-	return use, nil
+	return use, dflt, nil
 }
 
-func (s *Server) senderLists(ctx context.Context) ([]senderItem, []senderItem, error) {
+func (s *Server) senderLists(ctx context.Context, sc store.Scope) ([]senderItem, []senderItem, error) {
 	all, err := s.Store.ListSenders(ctx, "")
 	if err != nil {
 		return nil, nil, err
 	}
-	use, err := s.senderUse(ctx)
+	use, dflt, err := s.senderUse(ctx, sc)
 	if err != nil {
 		return nil, nil, err
 	}
+	hasDefault := map[string]map[int64]bool{notify.SenderMail: {}, notify.SenderTelegram: {}} // equipes com padrão próprio
+	for _, x := range all {
+		if x.IsDefault {
+			hasDefault[x.Kind][x.TeamID] = true
+		}
+	}
 	mails, bots := []senderItem{}, []senderItem{}
 	for _, x := range all {
-		it := senderItem{ID: x.ID, Name: x.Name, IsDefault: x.IsDefault, UsedBy: append([]string{}, use[x.Kind][x.ID]...)}
+		if !seesTeam(sc, x.TeamID) {
+			continue
+		}
+		it := senderItem{ID: x.ID, Name: x.Name, IsDefault: x.IsDefault, TeamID: x.TeamID, UsedBy: append([]string{}, use[x.Kind][x.ID]...)}
 		if x.IsDefault {
-			it.UsedBy = append(it.UsedBy, use[x.Kind][0]...)
+			it.UsedBy = append(it.UsedBy, dflt[x.Kind][x.TeamID]...)
+			if x.TeamID == 0 { // o do sistema também é o das equipes sem padrão próprio
+				for t, names := range dflt[x.Kind] {
+					if t != 0 && !hasDefault[x.Kind][t] {
+						it.UsedBy = append(it.UsedBy, names...)
+					}
+				}
+			}
 		}
 		switch x.Kind {
 		case notify.SenderMail:
@@ -212,7 +243,8 @@ func (s *Server) updateMail(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 func (s *Server) putMail(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
 	var in struct {
 		notify.EmailConfig
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		TeamID int64  `json:"team_id"` // 0.0.90: a equipe do remetente novo
 	}
 	var id int64
 	if x != nil {
@@ -231,7 +263,12 @@ func (s *Server) putMail(w http.ResponseWriter, r *http.Request, cu *ctxUser, x 
 		writeErr(w, 400, "dê um nome ao remetente (2 a 100 caracteres)")
 		return
 	}
-	id, err := notify.SaveSender(r.Context(), s.Store, s.Box, notify.SenderMail, id, name, in.EmailConfig)
+	team, msg := s.senderTeam(r, cu, x, in.TeamID)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	id, err := notify.SaveSenderIn(r.Context(), s.Store, s.Box, team, notify.SenderMail, id, name, in.EmailConfig)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeErr(w, 409, "já existe um remetente de e-mail com esse nome")
 		return
@@ -257,7 +294,8 @@ func (s *Server) updateBotSender(w http.ResponseWriter, r *http.Request, cu *ctx
 func (s *Server) putBot(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
 	var in struct {
 		notify.TelegramBot
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		TeamID int64  `json:"team_id"` // 0.0.90: a equipe do bot novo
 	}
 	if !decode(w, r, &in) {
 		return
@@ -265,6 +303,11 @@ func (s *Server) putBot(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *
 	name, ok := senderName(in.Name)
 	if !ok {
 		writeErr(w, 400, "dê um nome ao bot (2 a 100 caracteres)")
+		return
+	}
+	team, msg := s.senderTeam(r, cu, x, in.TeamID)
+	if msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	b, err := notify.NormalizeBot(in.TelegramBot)
@@ -285,7 +328,7 @@ func (s *Server) putBot(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *
 		writeErr(w, 400, "informe o token do bot")
 		return
 	}
-	id, err = notify.SaveSender(r.Context(), s.Store, s.Box, notify.SenderTelegram, id, name, b)
+	id, err = notify.SaveSenderIn(r.Context(), s.Store, s.Box, team, notify.SenderTelegram, id, name, b)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeErr(w, 409, "já existe um bot com esse nome")
 		return
@@ -296,6 +339,28 @@ func (s *Server) putBot(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "notify.sender_telegram", name, s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
+}
+
+// senderTeam: a equipe do remetente (0.0.90). Na edição, a dele (não muda); no novo, a escolhida ou a única da pessoa.
+func (s *Server) senderTeam(r *http.Request, cu *ctxUser, x *store.Sender, asked int64) (int64, string) {
+	if x != nil {
+		return x.TeamID, ""
+	}
+	return s.newItemTeam(r.Context(), cu, asked, "do remetente")
+}
+
+// savedSenderOK: o teste pode reaproveitar a senha ou o token gravados do remetente id (0 = o padrão do sistema; -1 =
+// nenhum) só se a pessoa enxerga esse remetente (0.0.90). Sem isso, um operador apontaria o teste do SMTP do sistema
+// para um servidor dele e receberia a senha.
+func (s *Server) savedSenderOK(r *http.Request, cu *ctxUser, id int64) bool {
+	if id < 0 || cu.Scope.All {
+		return true
+	}
+	if id == 0 {
+		return false
+	}
+	x, err := s.Store.GetSender(r.Context(), id)
+	return err == nil && seesTeam(cu.Scope, x.TeamID)
 }
 
 // defaultMail e defaultBot tornam o remetente o padrão do tipo (o dos destinatários sem escolha e, no e-mail, o do 2FA).
@@ -337,7 +402,7 @@ func (s *Server) deleteBotID(w http.ResponseWriter, r *http.Request, cu *ctxUser
 
 func (s *Server) removeSender(w http.ResponseWriter, r *http.Request, cu *ctxUser, x *store.Sender) {
 	ctx := r.Context()
-	use, err := s.senderUse(ctx)
+	use, _, err := s.senderUse(ctx, store.Scope{All: true})
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -347,12 +412,18 @@ func (s *Server) removeSender(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		return
 	}
 	if x.IsDefault {
-		others, err := s.Store.ListSenders(ctx, x.Kind)
+		all, err := s.Store.ListSenders(ctx, x.Kind)
 		if err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
-		if len(others) > 1 {
+		others := 0 // os da mesma equipe (0.0.90)
+		for _, o := range all {
+			if o.TeamID == x.TeamID {
+				others++
+			}
+		}
+		if others > 1 {
 			writeErr(w, 409, "este é o remetente padrão: torne outro o padrão antes de excluí-lo")
 			return
 		}
@@ -420,7 +491,12 @@ func (s *Server) testMailSender(w http.ResponseWriter, r *http.Request, cu *ctxU
 		ID     int64  `json:"id"`   // remetente salvo de quem vem a senha (0 = o padrão; -1 = remetente novo)
 		Name   string `json:"name"` // ignorado (vem junto do formulário)
 	}
-	if !s.mailInputFor(w, r, &in, &in.EmailConfig, func() int64 { return in.ID }) {
+	if !s.mailInputFor(w, r, &in, &in.EmailConfig, func() int64 {
+		if !s.savedSenderOK(r, cu, in.ID) {
+			return -1 // remetente que a pessoa não vê: nada gravado é reaproveitado
+		}
+		return in.ID
+	}) {
 		return
 	}
 	to, err := notify.CheckAddress(in.TestTo)
@@ -515,13 +591,26 @@ func (s *Server) testBot(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 		ChatID string `json:"chat_id"`
 		ID     int64  `json:"id"`   // bot salvo de quem vem o token (0 = o padrão; -1 = bot novo)
 		Name   string `json:"name"` // ignorado (vem junto do formulário)
+		TeamID int64  `json:"team_id"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	token := strings.TrimSpace(in.Token)
-	if token == "" && in.ID >= 0 {
+	switch {
+	case token != "" || in.ID < 0:
+	case s.savedSenderOK(r, cu, in.ID):
 		saved, _, _, _ := notify.LoadBotID(r.Context(), s.Store, s.Box, in.ID)
+		token = saved.Token
+	case in.ID == 0:
+		// 0.0.90: o operador testa os IDs pelo bot que a equipe usa (o padrão dela ou, sem ele, o do sistema). O token
+		// só vai ao Telegram, nunca volta para a tela.
+		team, msg := s.newItemTeam(r.Context(), cu, in.TeamID, "do destinatário")
+		if msg != "" || team == 0 {
+			writeErr(w, 400, "escolha a equipe do destinatário")
+			return
+		}
+		saved, _, _, _ := notify.LoadBotIn(r.Context(), s.Store, s.Box, team, 0)
 		token = saved.Token
 	}
 	if token == "" {

@@ -186,6 +186,8 @@ Mover um agente de equipe (botão de equipe em **Agentes**) leva junto os jobs e
 
 **Pelos grupos (0.0.88):** quem entra pelo Active Directory ou pelo login da empresa recebe as equipes pelas **permissões**, como o perfil. Em **Usuários › Active Directory** (ou no provedor de OAuth / OpenID Connect), clique nas equipes embaixo de cada permissão e escolha **Todas as equipes** ou as equipes daquele grupo. Quem casar com mais de uma permissão vê a soma das equipes delas. Vale no próximo login. As permissões que já existiam ficam em **Todas as equipes** até você mudar.
 
+**Notificações por equipe (0.0.90):** o operador vê **Notificações** com os remetentes, destinatários e resumos da equipe dele, e cuida dos responsáveis (o sino em Agentes e em Jobs) e dos avisos de cada job. A equipe sem servidor SMTP ou bot próprio manda pelo padrão do sistema, sem ver a configuração dele. O administrador vê tudo, com a equipe de cada item, e escolhe a equipe (ou nenhuma, do sistema) ao cadastrar. O que existia antes fica no sistema. Um destinatário de equipe só serve às máquinas e aos jobs dela; ao mudar um agente de equipe, os responsáveis e os avisos da equipe antiga saem dele. Excluir a equipe exclui as notificações dela.
+
 **O operador cadastra storages (0.0.88):** em **Storages**, o operador também usa **+ Novo storage**, e o storage nasce na equipe dele. Quem é de várias equipes escolhe uma antes; o administrador escolhe qualquer uma ou nenhuma, e muda depois pelo botão de equipe. O operador cadastra e muda os acessos, testa, reautoriza e exclui só os storages da própria equipe.
 
 ## Monitoramento

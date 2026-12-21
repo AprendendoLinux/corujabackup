@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -15,11 +16,17 @@ type Channel struct {
 	Type      string    `json:"type"`
 	Enabled   bool      `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
-	Config    string    `json:"-"` // cifrado
+	Config    string    `json:"-"`       // cifrado
+	TeamID    int64     `json:"team_id"` // 0.0.90: 0 = do sistema (administrador)
 }
 
 func (s *Store) CreateChannel(ctx context.Context, name, typ, sealedConfig string, enabled bool) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_channels (name, type, config, enabled) VALUES (?,?,?,?)", name, typ, sealedConfig, enabled)
+	return s.CreateChannelIn(ctx, 0, name, typ, sealedConfig, enabled)
+}
+
+// CreateChannelIn cria o destinatário numa equipe (0 = do sistema).
+func (s *Store) CreateChannelIn(ctx context.Context, team int64, name, typ, sealedConfig string, enabled bool) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_channels (team_id, name, type, config, enabled) VALUES (?,?,?,?,?)", team, name, typ, sealedConfig, enabled)
 	if err != nil {
 		if isDup(err) {
 			return 0, ErrDuplicate
@@ -39,7 +46,7 @@ func (s *Store) UpdateChannel(ctx context.Context, id int64, name, sealedConfig 
 
 func scanChannel(r interface{ Scan(...any) error }) (*Channel, error) {
 	var c Channel
-	if err := r.Scan(&c.ID, &c.Name, &c.Type, &c.Config, &c.Enabled, &c.CreatedAt); err != nil {
+	if err := r.Scan(&c.ID, &c.Name, &c.Type, &c.Config, &c.Enabled, &c.CreatedAt, &c.TeamID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -48,7 +55,7 @@ func scanChannel(r interface{ Scan(...any) error }) (*Channel, error) {
 	return &c, nil
 }
 
-const chCols = "id, name, type, config, enabled, created_at"
+const chCols = "id, name, type, config, enabled, created_at, team_id"
 
 func (s *Store) GetChannel(ctx context.Context, id int64) (*Channel, error) {
 	return scanChannel(s.DB.QueryRowContext(ctx, "SELECT "+chCols+" FROM notification_channels WHERE id=?", id))
@@ -134,6 +141,7 @@ type Rule struct {
 	ChannelIDs []int64    `json:"channel_ids"`
 	Params     RuleParams `json:"params"`
 	CreatedAt  time.Time  `json:"created_at"`
+	TeamID     int64      `json:"team_id"` // 0.0.90: 0 = do sistema (administrador)
 }
 
 func ruleJSON(r *Rule) (jobs, chans, params string) {
@@ -151,7 +159,7 @@ func ruleJSON(r *Rule) (jobs, chans, params string) {
 
 func (s *Store) CreateRule(ctx context.Context, r *Rule) (int64, error) {
 	j, c, p := ruleJSON(r)
-	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_rules (name, event, enabled, job_ids, channel_ids, params, managed) VALUES (?,?,?,?,?,?,?)", r.Name, r.Event, r.Enabled, j, c, p, r.Managed)
+	res, err := s.DB.ExecContext(ctx, "INSERT INTO notification_rules (name, event, enabled, job_ids, channel_ids, params, managed, team_id) VALUES (?,?,?,?,?,?,?,?)", r.Name, r.Event, r.Enabled, j, c, p, r.Managed, r.TeamID)
 	if err != nil {
 		if isDup(err) {
 			return 0, ErrDuplicate
@@ -173,7 +181,7 @@ func (s *Store) UpdateRule(ctx context.Context, r *Rule) error {
 func scanRule(r interface{ Scan(...any) error }) (*Rule, error) {
 	var x Rule
 	var j, c, p string
-	if err := r.Scan(&x.ID, &x.Name, &x.Event, &x.Enabled, &j, &c, &p, &x.CreatedAt, &x.Managed); err != nil {
+	if err := r.Scan(&x.ID, &x.Name, &x.Event, &x.Enabled, &j, &c, &p, &x.CreatedAt, &x.Managed, &x.TeamID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -191,7 +199,7 @@ func scanRule(r interface{ Scan(...any) error }) (*Rule, error) {
 	return &x, nil
 }
 
-const ruleCols = "id, name, event, enabled, job_ids, channel_ids, params, created_at, managed"
+const ruleCols = "id, name, event, enabled, job_ids, channel_ids, params, created_at, managed, team_id"
 
 func (s *Store) GetRule(ctx context.Context, id int64) (*Rule, error) {
 	return scanRule(s.DB.QueryRowContext(ctx, "SELECT "+ruleCols+" FROM notification_rules WHERE id=?", id))
@@ -283,6 +291,19 @@ func (s *Store) queryNotifs(ctx context.Context, tail string, args ...any) ([]No
 
 func (s *Store) ListNotifications(ctx context.Context, limit int) ([]Notification, error) {
 	return s.queryNotifs(ctx, "ORDER BY n.id DESC LIMIT ?", limit)
+}
+
+// ListNotificationsOf é o histórico de envios dos destinatários destas equipes (0.0.90; o que não tem destinatário, ou
+// é de um destinatário do sistema, fica só para quem vê tudo).
+func (s *Store) ListNotificationsOf(ctx context.Context, teams []int64, limit int) ([]Notification, error) {
+	if len(teams) == 0 {
+		return []Notification{}, nil
+	}
+	q, args := "WHERE c.team_id IN (?"+strings.Repeat(",?", len(teams)-1)+") ORDER BY n.id DESC LIMIT ?", []any{}
+	for _, t := range teams {
+		args = append(args, t)
+	}
+	return s.queryNotifs(ctx, q, append(args, limit)...)
 }
 
 func (s *Store) MarkSent(ctx context.Context, id int64, subject string) error {

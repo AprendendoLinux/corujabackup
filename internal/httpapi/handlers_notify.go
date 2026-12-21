@@ -38,6 +38,7 @@ type channelIn struct {
 	// remetentes escolhidos (0.0.83): 0 = o padrão; nil = manter (na edição)
 	MailSender *int64    `json:"mail_sender"`
 	TgSender   *int64    `json:"tg_sender"`
+	TeamID     int64     `json:"team_id"` // 0.0.90: a equipe do destinatário novo (0 = a única da pessoa, ou do sistema)
 	Email      *struct { // formato até a 0.0.51 (lista de e-mails): ainda aceito
 		To []string `json:"to"`
 	} `json:"email"`
@@ -83,7 +84,7 @@ func (s *Server) channelView(c store.Channel) channelView {
 	return v
 }
 
-func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	cs, err := s.Store.ListChannels(r.Context())
 	if err != nil {
 		writeErr(w, 500, "erro interno")
@@ -91,14 +92,17 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, _ *ctxUser
 	}
 	out := make([]channelView, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, s.channelView(c))
+		if seesTeam(cu.Scope, c.TeamID) {
+			out = append(out, s.channelView(c))
+		}
 	}
 	writeJSON(w, 200, map[string]any{"channels": out})
 }
 
 // buildChannel valida e monta o destinatário (os remetentes ficam em Notificações › Remetentes). old: o destinatário
 // gravado, de onde vêm os remetentes não informados na edição.
-func (s *Server) buildChannel(ctx context.Context, in channelIn, old notify.Contact) (sealed, msg string) {
+// team: a equipe do destinatário (os remetentes escolhidos são dela ou, para quem vê tudo, do sistema).
+func (s *Server) buildChannel(ctx context.Context, sc store.Scope, team int64, in channelIn, old notify.Contact) (sealed, msg string) {
 	c := notify.Contact{Emails: in.Emails, Telegram: in.Telegram, MailSender: old.MailSender, TgSender: old.TgSender}
 	if in.Email != nil {
 		c.Emails = append(c.Emails, in.Email.To...)
@@ -113,7 +117,7 @@ func (s *Server) buildChannel(ctx context.Context, in channelIn, old notify.Cont
 			continue
 		}
 		if *x.v > 0 {
-			if sd, err := s.Store.GetSender(ctx, *x.v); err != nil || sd.Kind != x.kind {
+			if sd, err := s.Store.GetSender(ctx, *x.v); err != nil || sd.Kind != x.kind || !seesTeam(sc, sd.TeamID) || (sd.TeamID != 0 && sd.TeamID != team) {
 				return "", x.what + " escolhido não existe mais: escolha outro"
 			}
 		}
@@ -138,13 +142,18 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		writeErr(w, 400, "nome inválido: use 2 a 100 caracteres")
 		return
 	}
-	sealed, msg := s.buildChannel(r.Context(), in, notify.Contact{})
+	team, msg := s.newItemTeam(r.Context(), cu, in.TeamID, "do destinatário")
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	sealed, msg := s.buildChannel(r.Context(), cu.Scope, team, in, notify.Contact{})
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
 	enabled := in.Enabled == nil || *in.Enabled
-	id, err := s.Store.CreateChannel(r.Context(), in.Name, notify.TypeContact, sealed, enabled)
+	id, err := s.Store.CreateChannelIn(r.Context(), team, in.Name, notify.TypeContact, sealed, enabled)
 	if errors.Is(err, store.ErrDuplicate) {
 		writeErr(w, 409, "já existe um destinatário com esse nome")
 		return
@@ -185,7 +194,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, cu *ctxUs
 		if in.Telegram == nil {
 			in.Telegram = cur.Telegram
 		}
-		sl, msg := s.buildChannel(r.Context(), in, notify.Contact{MailSender: cur.MailSender, TgSender: cur.TgSender})
+		sl, msg := s.buildChannel(r.Context(), cu.Scope, old.TeamID, in, notify.Contact{MailSender: cur.MailSender, TgSender: cur.TgSender})
 		if msg != "" {
 			writeErr(w, 400, msg)
 			return
@@ -409,12 +418,18 @@ func (s *Server) sendRuleNow(w http.ResponseWriter, r *http.Request, cu *ctxUser
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 
-func (s *Server) notifyLog(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) notifyLog(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if n <= 0 || n > 500 {
 		n = 100
 	}
-	ns, err := s.Store.ListNotifications(r.Context(), n)
+	var ns []store.Notification
+	var err error
+	if cu.Scope.All {
+		ns, err = s.Store.ListNotifications(r.Context(), n)
+	} else { // 0.0.90: só os envios dos destinatários das equipes da pessoa
+		ns, err = s.Store.ListNotificationsOf(r.Context(), cu.Scope.TeamIDs(), n)
+	}
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return

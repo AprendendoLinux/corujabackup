@@ -109,12 +109,12 @@ func TestResumosNaAPI(t *testing.T) {
 		t.Fatalf("resumo removido: %+v", rs)
 	}
 
-	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-est", "password": pw, "role": "operator"})
+	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-est", "password": pw, "role": "viewer"} /* 0.0.90: o operador cuida das notificações da equipe; o leitor, não */)
 	op := e.client()
 	op.mustOK("POST", "/api/login", map[string]string{"username": "oper-est", "password": pw})
 	for _, p := range []string{"/api/notify/strategy", "/api/jobs/" + itoa(jid) + "/notify"} {
 		if code, _ := op.do("GET", p, nil); code != 403 {
-			t.Errorf("operador em %s: %d", p, code)
+			t.Errorf("leitor em %s: %d", p, code)
 		}
 	}
 }

@@ -79,6 +79,8 @@
 
 **Dá para as equipes virem dos grupos do AD?** Sim (0.0.88). Em cada permissão do Active Directory, ou do login da empresa, escolha, clicando nas equipes embaixo da permissão, as equipes daquele grupo. A cada login, a pessoa recebe a soma das equipes das permissões dela, como o perfil.
 
+**Cada equipe pode ter os próprios avisos e remetentes?** Pode (0.0.90). Em **Notificações**, o operador cadastra os remetentes (SMTP e bot), os destinatários e os resumos da equipe dele, e ninguém de outra equipe os vê. Sem remetente próprio, a equipe manda pelo padrão do sistema, sem ver a senha nem o token. O administrador vê os de todas.
+
 **O operador pode cadastrar storages?** Pode (0.0.88). O storage nasce na equipe dele, e só a equipe o vê e usa.
 
 **Um storage pode ser de mais de uma equipe?** Não. Cada equipe tem os próprios agentes, storages e jobs, sem nada compartilhado: pôr um storage numa equipe o tira da outra.

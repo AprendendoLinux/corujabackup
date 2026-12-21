@@ -184,6 +184,13 @@
 - **Login:** `adRole` e `fedRole` devolvem as permissões que casaram; `applyLoginTeams` grava `users.all_teams` e `user_teams` com `store.TeamsOfMatched` (todas, se alguma der todas; senão a união). O administrador fica sempre com todas. `SaveTeam` só mexe nos membros locais.
 - **Storages pelo operador:** `newItemTeam` decide a equipe do storage novo (as regras do token de matrícula) antes de criar, e `placeNewCloud` grava em `team_storages`. `composeTest` e `beginCloudWeb` conferem o id do corpo com o escopo.
 
+## Notificações por equipe (0.0.90)
+
+- **Migração 038:** `team_id` (0 = do sistema) em `notification_channels`, `notify_senders` e `notification_rules`; os nomes únicos passam a ser por equipe. Sem chave estrangeira: `DeleteTeam` apaga os itens da equipe.
+- **Envio:** `notify.loadSender` resolve o remetente pela equipe do destinatário: o escolhido (da equipe ou do sistema), senão `TeamDefaultSender(equipe)`, senão o padrão do sistema. `DefaultSender` só olha `team_id=0`.
+- **Vínculos:** `store.PruneNotifyLinks` apaga de `agent_notify`, `router_notify` e `job_recipients` os destinatários de equipe que não são da equipe do agente; roda em `SaveTeam`, `SetAgentTeam`, `UpdateJob` e `DeleteTeam`.
+- **API:** `checkChannels` recebe o escopo e um filtro de equipe; `hiddenChannels` preserva os vínculos que o operador não vê; `newItemTeam` decide a equipe do item novo; `savedSenderOK` limita o reaproveitamento de segredos nos testes.
+
 ## Login federado (0.0.44)
 - Pacote `internal/federation`, **só biblioteca padrão**: descoberta (`/.well-known/openid-configuration`), fluxo de código com PKCE S256, troca do código (client_secret_post, e basic quando o provedor pede) e conferência do ID token (RS/PS/ES, nunca `none` nem HMAC; emissor, público/azp, validade com 2 min de tolerância, `nonce`). Chaves em cache, relidas ao aparecer um `kid` novo (no máximo a cada 30 s).
 - O `state` (com `nonce` e verificador PKCE) fica em memória por 10 minutos, é de uso único e fica preso ao navegador por um cookie `SameSite=Lax` só do caminho `/auth/oidc`. O resultado do "testar login" também fica em memória, de uso único, e só o administrador que o iniciou o lê.

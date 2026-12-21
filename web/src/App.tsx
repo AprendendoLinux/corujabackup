@@ -39,7 +39,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     { to: 'restaurar', label: 'Restaurar', icon: 'restaurar', operator: true },
   ] },
   { title: 'Administração', items: [
-    { to: 'usuarios', label: 'Usuários', icon: 'usuarios', admin: true }, { to: 'notificacoes', label: 'Notificações', icon: 'notificacoes', admin: true },
+    { to: 'usuarios', label: 'Usuários', icon: 'usuarios', admin: true }, { to: 'notificacoes', label: 'Notificações', icon: 'notificacoes', operator: true },
     { to: 'seguranca', label: 'Segurança', icon: 'seguranca', admin: true }, { to: 'auditoria', label: 'Auditoria', icon: 'auditoria', admin: true },
     { to: 'aparencia', label: 'Aparência', icon: 'aparencia', admin: true }, { to: 'sistema', label: 'Sistema', icon: 'sistema', admin: true },
   ] },
@@ -51,7 +51,7 @@ export default function App() {
   const [brand, setBrand] = useState<Branding>({ name: 'Coruja Backup', theme: 'coruja', themes: [], has_logo: false })
   const [phase, setPhase] = useState<Phase>('loading')
   const [me, setMe] = useState<Me | null>(null)
-  const [version, setVersion] = useState('0.0.89')
+  const [version, setVersion] = useState('0.0.90')
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const route = useRoute()
@@ -202,7 +202,7 @@ export default function App() {
               : page === 'historico' ? <Runs me={me.user} jobFilter={Number(new URLSearchParams(route.split('?')[1] ?? '').get('job') ?? 0)} restoreParam={Number(new URLSearchParams(route.split('?')[1] ?? '').get('restauracao') ?? 0)} />
               : page === 'usuarios' && isAdmin ? <Users me={me.user} />
               : page === 'auditoria' && isAdmin ? <Audit />
-              : page === 'notificacoes' && isAdmin ? <Notifications />
+              : page === 'notificacoes' && me.user.role !== 'viewer' ? <Notifications me={me.user} />
               : page === 'seguranca' && isAdmin ? <Security />
               : page === 'aparencia' && isAdmin ? <Appearance />
               : page === 'sistema' && isAdmin ? <System />

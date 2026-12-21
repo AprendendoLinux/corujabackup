@@ -35,6 +35,14 @@ O administrador e quem tem **Todas as equipes** não têm escopo. A restauraçã
 
 Desde a 0.0.88, os usuários do AD e do login da empresa recebem as equipes das permissões a cada login, como o perfil, e não podem ser mudados à mão. O operador cadastra storages, que nascem na equipe dele; as rotas de acessos, reautorização e exclusão passam pelo guarda de equipe, e o teste e a reautorização de um storage salvo conferem o id do corpo contra o escopo.
 
+### Notificações por equipe (0.0.90)
+
+Os remetentes, destinatários e resumos têm `team_id` (0 = do sistema, só o administrador vê). As rotas de notificação aceitam operadores e passam pelo guarda de equipe (`resChannel`, `resSender`, `resAgent`, `resJob`); as listas e o histórico de envios são filtrados pelo escopo.
+
+- **Segredos do sistema:** o operador não recebe a configuração do remetente padrão do sistema (servidor, usuário, se há senha, token), só se ele existe. O teste de um remetente só reaproveita a senha ou o token gravados de um remetente visível; com o id 0 (o padrão do sistema), o operador é recusado no e-mail, porque escolhe o servidor do teste e receberia a senha. No Telegram, o teste dos IDs pode usar o bot da equipe ou o do sistema: o token só vai ao Telegram.
+- **Envio:** o remetente escolhido num destinatário só vale se for da mesma equipe (ou do sistema); senão, vale o padrão da equipe e, sem ele, o do sistema. O padrão do sistema nunca é o de uma equipe, e é o único que manda os códigos do 2FA por e-mail.
+- **Vínculos:** um destinatário de equipe só pode ser responsável por agentes e roteadores dela e só recebe avisos dos jobs dela; um resumo de equipe só vai para destinatários dela. Mudar o agente de equipe (ou o job de agente) apaga os vínculos que deixaram de caber (`PruneNotifyLinks`). Quando o operador grava os responsáveis ou os avisos, os destinatários que ele não vê continuam.
+
 ## O que **não** está coberto (leia)
 - **Quem controla o Server controla os agentes:** ele define o que será salvo e para onde. Por isso as **listas de permissão do agente** existem: use-as.
 - **`docker.sock` = controle total do Docker do host.** Desde a 0.0.33 o socket é **obrigatório** no agente em contêiner (ele não sobe sem o socket); no pacote `.deb`/`.rpm` (0.0.36) é opcional, e o agente só usa o Docker se ele estiver instalado na máquina. Proteja a máquina do agente como a do próprio Docker e restrinja `CORUJA_ALLOWED_CONTAINERS` aos contêineres de banco.

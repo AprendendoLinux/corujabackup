@@ -232,12 +232,17 @@ func (s *Server) addADMapping(w http.ResponseWriter, r *http.Request, cu *ctxUse
 	var in struct {
 		GUID string `json:"guid"`
 		Role string `json:"role"`
+		mapTeamsIn
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if !validRole(in.Role) {
 		writeErr(w, 400, "perfil inválido")
+		return
+	}
+	if msg := s.checkMapTeams(r.Context(), &in.mapTeamsIn); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	c, _, ok := s.adConn(w, r)
@@ -251,12 +256,15 @@ func (s *Server) addADMapping(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		return
 	}
 	id, err := s.Store.UpsertADMapping(r.Context(), store.ADMapping{GUID: e.GUID, Kind: e.Kind, Name: e.Name, DN: e.DN, Role: in.Role})
+	if err == nil && in.AllTeams != nil {
+		err = s.Store.SetADMappingTeams(r.Context(), id, *in.AllTeams, in.TeamIDs)
+	}
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
 	s.adChanged(r.Context(), cu) // o perfil de quem já entrou pode mudar: entra de novo
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", e.Kind+" "+e.Name+" → "+in.Role, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", e.Kind+" "+e.Name+" → "+in.Role+in.describe(), s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"id": id})
 }
 
@@ -267,16 +275,28 @@ func (s *Server) updateADMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	var in struct {
-		Role string `json:"role"`
+		Role string `json:"role"` // vazio = não muda (0.0.88: dá para mudar só as equipes)
+		mapTeamsIn
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if !validRole(in.Role) {
+	if (in.Role == "" && in.AllTeams == nil) || (in.Role != "" && !validRole(in.Role)) {
 		writeErr(w, 400, "perfil inválido")
 		return
 	}
-	if err := s.Store.SetADMappingRole(r.Context(), id, in.Role); err != nil {
+	if msg := s.checkMapTeams(r.Context(), &in.mapTeamsIn); msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	err := error(nil)
+	if in.Role != "" {
+		err = s.Store.SetADMappingRole(r.Context(), id, in.Role)
+	}
+	if err == nil && in.AllTeams != nil {
+		err = s.Store.SetADMappingTeams(r.Context(), id, *in.AllTeams, in.TeamIDs)
+	}
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, 404, "permissão não encontrada")
 			return
@@ -285,7 +305,7 @@ func (s *Server) updateADMapping(w http.ResponseWriter, r *http.Request, cu *ctx
 		return
 	}
 	s.adChanged(r.Context(), cu)
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", "permissão "+itoa64(id)+" → "+in.Role, s.clientIP(r))
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "ad.mapping", "permissão "+itoa64(id)+" → "+in.Role+in.describe(), s.clientIP(r))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -405,7 +425,7 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	role, _ := adRole(mappings, id)
+	role, matched := adRole(mappings, id)
 	if role == "" {
 		s.Store.Audit(r.Context(), 0, id.Login, "login.denied", "AD: sem permissão no Coruja", ip)
 		writeErr(w, 403, "seu usuário do AD não tem acesso ao Coruja Backup; peça a um administrador")
@@ -427,6 +447,15 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 	}
 	if u.Disabled {
 		failed("usuário desativado no Coruja", loginFailMsg, 401)
+		return
+	}
+	// equipes (0.0.88): as das permissões que casaram, como o perfil
+	all, teams := make([]bool, len(matched)), make([][]int64, len(matched))
+	for i, m := range matched {
+		all[i], teams[i] = m.AllTeams, m.TeamIDs
+	}
+	if err := s.applyLoginTeams(r.Context(), u, all, teams); err != nil {
+		writeErr(w, 500, "erro interno")
 		return
 	}
 	if u.TOTPEnabled {

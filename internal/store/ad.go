@@ -16,10 +16,13 @@ type ADMapping struct {
 	DN        string    `json:"dn"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
+	// equipes (0.0.88): todas (AllTeams) ou só TeamIDs
+	AllTeams bool    `json:"all_teams"`
+	TeamIDs  []int64 `json:"team_ids"`
 }
 
 func (s *Store) ListADMappings(ctx context.Context) ([]ADMapping, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, object_guid, kind, name, dn, role, created_at FROM ad_role_mappings ORDER BY FIELD(role,'admin','operator','viewer'), kind, name")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, object_guid, kind, name, dn, role, created_at, all_teams FROM ad_role_mappings ORDER BY FIELD(role,'admin','operator','viewer'), kind, name")
 	if err != nil {
 		return nil, err
 	}
@@ -27,12 +30,19 @@ func (s *Store) ListADMappings(ctx context.Context) ([]ADMapping, error) {
 	out := []ADMapping{}
 	for rows.Next() {
 		var m ADMapping
-		if err := rows.Scan(&m.ID, &m.GUID, &m.Kind, &m.Name, &m.DN, &m.Role, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.GUID, &m.Kind, &m.Name, &m.DN, &m.Role, &m.CreatedAt, &m.AllTeams); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	teams, err := s.mappingTeams(ctx, "ad_mapping_teams")
+	for i := range out {
+		out[i].TeamIDs = append([]int64{}, teams[out[i].ID]...)
+	}
+	return out, err
 }
 
 // UpsertADMapping grava (ou troca o perfil de) a permissão do objeto.

@@ -105,8 +105,14 @@ func (s *Server) createCloud(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		Tenant       string `json:"tenant"`
 		DriveID      string `json:"drive_id"`
 		HardDelete   *bool  `json:"hard_delete"`
+		TeamID       int64  `json:"team_id"` // 0.0.88: a equipe do storage novo
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	team, msg := s.newItemTeam(r.Context(), cu, in.TeamID, "do storage")
+	if msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -130,6 +136,10 @@ func (s *Server) createCloud(w http.ResponseWriter, r *http.Request, cu *ctxUser
 	}
 	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := s.placeNewCloud(r.Context(), id, team); err != nil {
+		writeErr(w, 500, "erro interno")
 		return
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "cloud.created", in.Name+" ("+in.Type+")", s.clientIP(r))
@@ -232,6 +242,10 @@ func (s *Server) beginCloudWeb(w http.ResponseWriter, r *http.Request, cu *ctxUs
 	}
 	var u, state string
 	var err error
+	if in.AccountID > 0 && !cu.Scope.Cloud(in.AccountID) { // 0.0.88: reautorizar só um storage da equipe
+		writeErr(w, 404, "storage não encontrado")
+		return
+	}
 	if in.AccountID > 0 {
 		u, state, err = s.Clouds.BeginWebReauth(r.Context(), in.AccountID, in.Origin)
 	} else {
@@ -260,16 +274,28 @@ func (s *Server) finishCloudWeb(w http.ResponseWriter, r *http.Request, cu *ctxU
 		return
 	}
 	var in struct {
-		State string `json:"state"`
-		Code  string `json:"code"`
+		State  string `json:"state"`
+		Code   string `json:"code"`
+		TeamID int64  `json:"team_id"` // 0.0.88: a equipe do storage novo (numa reautorização, não muda nada)
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	team, msg := s.newItemTeam(r.Context(), cu, in.TeamID, "do storage")
+	if msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	id, err := s.Clouds.FinishWeb(r.Context(), in.State, in.Code)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if !cu.Scope.Cloud(id) { // conta nova (ainda sem equipe) ou reautorização de uma visível
+		if err := s.placeNewCloud(r.Context(), id, team); err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "cloud.connected", itoa64(id), s.clientIP(r))
 	writeJSON(w, 201, map[string]any{"id": id})

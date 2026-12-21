@@ -75,6 +75,10 @@
 
 **Dá para um grupo de pessoas ver só os seus servidores?** Sim, com as **equipes** (0.0.87). Em **Usuários › Equipes**, junte os agentes, os storages e as pessoas. Depois, na coluna **Equipes** da lista de usuários, troque **Todas as equipes** por **Só as equipes marcadas**. Essas pessoas passam a ver e gerenciar só os agentes, jobs, histórico, restaurações e storages da equipe. O administrador continua vendo tudo.
 
+**Dá para as equipes virem dos grupos do AD?** Sim (0.0.88). Em cada permissão do Active Directory, ou do login da empresa, escolha, clicando nas equipes embaixo da permissão, as equipes daquele grupo. A cada login, a pessoa recebe a soma das equipes das permissões dela, como o perfil.
+
+**O operador pode cadastrar storages?** Pode (0.0.88). O storage nasce na equipe dele, e só a equipe o vê e usa.
+
 **Um storage pode ser de mais de uma equipe?** Não. Cada equipe tem os próprios agentes, storages e jobs, sem nada compartilhado: pôr um storage numa equipe o tira da outra.
 
 **E as cópias em outros storages, valem para todas as etapas?** Você decide (0.0.58): em cada cópia, **Etapas copiadas** fica em **Todas** (inclusive as etapas criadas depois) ou só nas que você marcar. Etapas sem storage, em pasta ou com a gravação direta não podem ter cópia e aparecem desabilitadas, com o motivo.

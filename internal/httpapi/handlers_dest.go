@@ -35,6 +35,9 @@ type destTestIn struct {
 // composeTest monta a configuração completa de um teste (veja destTestIn).
 func (s *Server) composeTest(r *http.Request, in destTestIn) (*netdest.Config, int, string) {
 	loc := netdest.Location{Share: in.Share, Base: in.Base}
+	if in.ID > 0 && !store.ScopeFrom(r.Context()).Cloud(in.ID) { // 0.0.88: storage salvo de outra equipe
+		return nil, 404, "storage não encontrado"
+	}
 	if in.ID > 0 {
 		if s.Clouds == nil {
 			return nil, 503, "indisponível"
@@ -206,9 +209,15 @@ func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *c
 	var in struct {
 		Name   string         `json:"name"`
 		Config netdest.Config `json:"config"`
+		TeamID int64          `json:"team_id"` // 0.0.88: a equipe do storage novo
 		accessIn
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	team, msg := s.newItemTeam(r.Context(), cu, in.TeamID, "do storage")
+	if msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -237,6 +246,10 @@ func (s *Server) createDestination(w http.ResponseWriter, r *http.Request, cu *c
 	}
 	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := s.placeNewCloud(r.Context(), id, team); err != nil {
+		writeErr(w, 500, "erro interno")
 		return
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "destination.created", in.Name+" ("+in.Config.Type+")", s.clientIP(r))

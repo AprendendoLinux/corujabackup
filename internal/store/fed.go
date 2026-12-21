@@ -98,10 +98,13 @@ type FedMapping struct {
 	Value      string    `json:"value"`
 	Role       string    `json:"role"`
 	CreatedAt  time.Time `json:"created_at"`
+	// equipes (0.0.88): todas (AllTeams) ou só TeamIDs
+	AllTeams bool    `json:"all_teams"`
+	TeamIDs  []int64 `json:"team_ids"`
 }
 
 func (s *Store) ListFedMappings(ctx context.Context, providerID int64) ([]FedMapping, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, provider_id, kind, value, role, created_at FROM fed_role_mappings
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, provider_id, kind, value, role, created_at, all_teams FROM fed_role_mappings
   WHERE provider_id=? ORDER BY FIELD(role,'admin','operator','viewer'), kind, value`, providerID)
 	if err != nil {
 		return nil, err
@@ -110,12 +113,19 @@ func (s *Store) ListFedMappings(ctx context.Context, providerID int64) ([]FedMap
 	out := []FedMapping{}
 	for rows.Next() {
 		var m FedMapping
-		if err := rows.Scan(&m.ID, &m.ProviderID, &m.Kind, &m.Value, &m.Role, &m.CreatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.ProviderID, &m.Kind, &m.Value, &m.Role, &m.CreatedAt, &m.AllTeams); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	teams, err := s.mappingTeams(ctx, "fed_mapping_teams")
+	for i := range out {
+		out[i].TeamIDs = append([]int64{}, teams[out[i].ID]...)
+	}
+	return out, err
 }
 
 // UpsertFedMapping grava a permissão (ou troca o perfil de uma que já existe).

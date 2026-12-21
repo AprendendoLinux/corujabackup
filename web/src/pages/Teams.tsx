@@ -83,7 +83,8 @@ function TeamForm({ team, teams, agents, clouds, users, jobs, onClose, onSaved }
   jobs.filter((j) => agentIDs.includes(j.agent_id)).forEach((j) => { if (j.cloud_account_id) used.add(j.cloud_account_id); (j.copies ?? []).forEach((c) => used.add(c.cloud_account_id)) })
   const missing = clouds.filter((c) => used.has(c.id) && !cloudIDs.includes(c.id))
   const movedClouds = clouds.filter((c) => cloudIDs.includes(c.id) && cloudTeam(c.id))
-  const people = users.filter((u) => u.role !== 'admin')
+  const people = users.filter((u) => u.role !== 'admin' && (u.source ?? 'local') === 'local')
+  const external = users.filter((u) => u.role !== 'admin' && (u.source === 'ad' || u.source === 'oidc') && team?.member_ids.includes(u.id))
   const save = async () => {
     if (name.trim().length < 2) return setErr('Dê um nome à equipe (pelo menos 2 caracteres).')
     setBusy(true)
@@ -109,11 +110,12 @@ function TeamForm({ team, teams, agents, clouds, users, jobs, onClose, onSaved }
         </Field>
         {movedClouds.length > 0 && <p className="text-xs text-accent">Ao salvar, {movedClouds.map((c) => c.name).join(', ')} {movedClouds.length > 1 ? 'saem das equipes em que estão' : 'sai da equipe em que está'}: um storage fica em uma equipe só.</p>}
         {missing.length > 0 && <p className="text-xs text-accent">Os jobs dos agentes marcados gravam também em {missing.map((c) => c.name).join(', ')}, que não {missing.length > 1 ? 'estão' : 'está'} na equipe: a equipe não {missing.length > 1 ? 'os' : 'o'} verá. Marque {missing.length > 1 ? 'esses storages' : 'esse storage'} ou mude o storage desses jobs.</p>}
-        <Field label="Pessoas" hint="O perfil (operador ou somente leitura) continua o de cada um. Administradores veem tudo e não entram aqui.">
+        <Field label="Pessoas" hint="Usuários locais. O perfil (operador ou somente leitura) continua o de cada um. Administradores veem tudo e não entram aqui. Quem entra pelo Active Directory ou pelo login da empresa recebe as equipes pelas permissões (grupos) de lá.">
           <div className="rounded-lg border border-border p-2">{people.length
             ? <IdChecks items={people.map((u) => ({ id: u.id, name: userName(u), note: u.all_teams !== false ? '(vê todas)' : undefined }))} value={memberIDs} onChange={setMemberIDs} />
             : <p className="text-sm text-muted">Nenhum operador ou usuário somente leitura.</p>}</div>
         </Field>
+        {external.length > 0 && <p className="text-xs text-muted">Também nesta equipe, pelas permissões do AD ou do login da empresa: {external.map((u) => userName(u)).join(', ')}.</p>}
         {seesAll.length > 0 && <p className="text-xs text-accent">{seesAll.map((u) => userName(u)).join(', ')} {seesAll.length > 1 ? 'ainda veem' : 'ainda vê'} todas as equipes. Para limitar à equipe, mude o acesso em Usuários (coluna Equipes).</p>}
         <ErrorBox message={err} />
         <div className="flex justify-end gap-2">
@@ -131,6 +133,8 @@ export function UserTeamsCell({ user, teams, onChange }: { user: User; teams: Te
   if (user.role === 'admin') return <span className="text-muted">Todas (administrador)</span>
   const mine = teams.filter((t) => t.member_ids.includes(user.id))
   const label = user.all_teams !== false ? 'Todas as equipes' : mine.length ? mine.map((t) => t.name).join(', ') : 'Nenhuma'
+  if (user.source === 'ad' || user.source === 'oidc') // 0.0.88: vêm das permissões, a cada login, como o perfil
+    return <span title={user.source === 'ad' ? 'Definidas pelas permissões do Active Directory' : 'Definidas pelas permissões do provedor (OAuth / OpenID Connect)'}>{user.all_teams === false && mine.length === 0 ? <Badge tone="warn">Nenhuma</Badge> : label}</span>
   return (
     <>
       <button type="button" className="text-left hover:text-accent hover:underline" onClick={() => setOpen(true)} title="Mudar o que este usuário enxerga">
@@ -174,3 +178,58 @@ function UserTeamsForm({ user, teams, mine, onClose, onSaved }: { user: User; te
     </Modal>
   )
 }
+
+/** MappingTeams (0.0.88): as equipes que uma permissão do AD ou do login da empresa dá, com o botão para mudar. Quem
+ *  entra pela permissão passa a ver as equipes dela no próximo login (somando as das outras permissões que casarem). */
+export function MappingTeams({ name, role, allTeams, teamIds, teams, onSave }: {
+  name: string; role: string; allTeams?: boolean; teamIds?: number[]; teams: Team[]; onSave: (all: boolean, ids: number[]) => Promise<unknown>
+}) {
+  const [open, setOpen] = useState(false)
+  if (teams.length === 0) return null
+  if (role === 'admin') return <span className="text-xs text-muted" title="Administradores veem todas as equipes"><Icon name="usuarios" size={13} className="mr-1 inline align-[-2px]" />todas</span>
+  const all = allTeams !== false
+  const mine = teams.filter((t) => (teamIds ?? []).includes(t.id))
+  const label = all ? 'todas as equipes' : mine.length ? mine.map((t) => t.name).join(', ') : 'nenhuma equipe'
+  return (
+    <>
+      <button type="button" className={`max-w-full truncate text-left text-xs hover:text-accent hover:underline ${!all && !mine.length ? 'text-accent' : 'text-muted'}`} title="Equipes que esta permissão dá (clique para mudar)" onClick={() => setOpen(true)}><Icon name="usuarios" size={13} className="mr-1 inline align-[-2px]" />{label}</button>
+      {open && <MappingTeamsForm name={name} all={all} ids={mine.map((t) => t.id)} teams={teams} onClose={() => setOpen(false)} onSave={async (a, ids) => { await onSave(a, ids); setOpen(false) }} />}
+    </>
+  )
+}
+
+function MappingTeamsForm({ name, all: all0, ids, teams, onClose, onSave }: { name: string; all: boolean; ids: number[]; teams: Team[]; onClose: () => void; onSave: (all: boolean, ids: number[]) => Promise<void> }) {
+  const [all, setAll] = useState(all0)
+  const [sel, setSel] = useState<number[]>(ids)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { await onSave(all, all ? [] : sel) } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Equipes de ${name}`} onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">Quem entra por esta permissão vê estas equipes. Se a pessoa casar com mais de uma permissão, as equipes somam (como o perfil, que fica o maior). Vale no próximo login.</p>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-sm">
+          <input type="radio" className="mt-0.5" checked={all} onChange={() => setAll(true)} />
+          <span><b>Todas as equipes</b><span className="block text-xs text-muted">Vê todos os agentes, jobs e storages.</span></span>
+        </label>
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-sm">
+          <input type="radio" className="mt-0.5" checked={!all} onChange={() => setAll(false)} />
+          <span><b>Só as equipes marcadas</b><span className="block text-xs text-muted">Sem nenhuma marcada, entra mas não vê nada (a não ser por outra permissão).</span></span>
+        </label>
+        {!all && <div className="rounded-lg border border-border p-2"><IdChecks items={teams.map((t) => ({ id: t.id, name: t.name }))} value={sel} onChange={setSel} /></div>}
+        <ErrorBox message={err} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save} disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** newStorage (0.0.88): a equipe escolhida para o storage que está sendo cadastrado agora (0 = nenhuma / a única). A tela
+ *  de Storages escolhe antes de abrir o assistente, e as chamadas de criação levam team_id daqui. */
+export const newStorage = { team: 0 }

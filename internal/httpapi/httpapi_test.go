@@ -778,15 +778,20 @@ func TestNuvemPermissoesSegredosEJobs(t *testing.T) {
 	if s := jsonString(l); strings.Contains(s, "segredo-cifrado") || strings.Contains(s, "config") || strings.Contains(s, "tokens") {
 		t.Fatalf("segredos não podem sair pela API: %s", s)
 	}
-	// operador não cria/exclui contas, mas pode testar
+	// leitor não cria nem exclui contas; o operador pode (0.0.88: na equipe dele) e pode testar
 	adm.mustOK("POST", "/api/users", map[string]string{"username": "operador1", "password": pw, "role": "operator"})
-	op := e.client()
+	adm.mustOK("POST", "/api/users", map[string]string{"username": "leitor1", "password": pw, "role": "viewer"})
+	op, rd := e.client(), e.client()
 	op.mustOK("POST", "/api/login", map[string]string{"username": "operador1", "password": pw})
-	if code, _ := op.do("POST", "/api/clouds", map[string]any{"name": "x1", "type": "onedrive", "client_id": "a"}); code != 403 {
-		t.Fatalf("operador não cria conta: %d", code)
+	rd.mustOK("POST", "/api/login", map[string]string{"username": "leitor1", "password": pw})
+	if code, _ := rd.do("POST", "/api/clouds", map[string]any{"name": "x1", "type": "onedrive", "client_id": "a"}); code != 403 {
+		t.Fatalf("leitor não cria conta: %d", code)
 	}
-	if code, _ := op.do("DELETE", "/api/clouds/"+itoa(int(cid)), nil); code != 403 {
-		t.Fatalf("operador não exclui conta: %d", code)
+	if code, _ := rd.do("DELETE", "/api/clouds/"+itoa(int(cid)), nil); code != 403 {
+		t.Fatalf("leitor não exclui conta: %d", code)
+	}
+	if code, _ := op.do("POST", "/api/clouds", map[string]any{"name": "x1", "type": "onedrive", "client_id": "a"}); code == 403 {
+		t.Fatalf("operador cria conta (0.0.88): %d", code)
 	}
 	if code, _ := op.do("POST", "/api/clouds/"+itoa(int(cid))+"/test", nil); code != 200 {
 		t.Fatalf("operador pode testar: %d", code)

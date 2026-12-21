@@ -33,6 +33,8 @@ O teste `TestEquipesNenhumaRotaVazaOutraEquipe` lê as rotas do código. Ele fal
 
 O administrador e quem tem **Todas as equipes** não têm escopo. A restauração em outro agente continua só para administradores.
 
+Desde a 0.0.88, os usuários do AD e do login da empresa recebem as equipes das permissões a cada login, como o perfil, e não podem ser mudados à mão. O operador cadastra storages, que nascem na equipe dele; as rotas de acessos, reautorização e exclusão passam pelo guarda de equipe, e o teste e a reautorização de um storage salvo conferem o id do corpo contra o escopo.
+
 ## O que **não** está coberto (leia)
 - **Quem controla o Server controla os agentes:** ele define o que será salvo e para onde. Por isso as **listas de permissão do agente** existem: use-as.
 - **`docker.sock` = controle total do Docker do host.** Desde a 0.0.33 o socket é **obrigatório** no agente em contêiner (ele não sobe sem o socket); no pacote `.deb`/`.rpm` (0.0.36) é opcional, e o agente só usa o Docker se ele estiver instalado na máquina. Proteja a máquina do agente como a do próprio Docker e restrinja `CORUJA_ALLOWED_CONTAINERS` aos contêineres de banco.

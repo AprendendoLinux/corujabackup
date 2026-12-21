@@ -14,6 +14,8 @@
 
 **E com Microsoft 365, Google ou o AD FS da empresa?** Sim, pelo login federado (**Usuários › OAuth / OpenID Connect**), com modelos para AD FS, Microsoft Entra ID, Google e Keycloak, ou qualquer provedor OpenID Connect. A pessoa digita o usuário e a senha da empresa na própria tela de login do Coruja, que os manda ao provedor para conferir (nada fica gravado); se a conta usa o MFA do provedor (ou é Google), o provedor vira um botão **Entrar com…** e a senha é digitada no site dele. Use **Testar login** para ver os grupos que o provedor manda e dar acesso direto a eles.
 
+**Dá para o 2FA não pedir o código toda vez?** Sim (0.0.89): ao digitar o código, marque **Confiar neste dispositivo por 30 dias**. Nesse navegador, o código só volta a ser pedido depois de 30 dias, ou se você trocar a senha, mexer no 2FA ou clicar em **Esquecer todos** em Minha conta. A senha continua sendo pedida.
+
 **O 2FA pode ser por e-mail?** Sim, quando o remetente de e-mail estiver configurado: na página **Minha conta**, escolha entre o aplicativo autenticador e o código por e-mail (vale 10 minutos e serve uma vez). Os códigos de recuperação valem nos dois casos.
 
 **Perdi o `secret.key`.** Os dados cifrados (nuvens, senhas) ficam ilegíveis: reconecte as nuvens e recadastre senhas de canais/bancos. Faça backup do volume `/data`.
@@ -73,7 +75,7 @@
 
 **Cliquei em "medir agora" num storage e nada aconteceu. Por quê?** Até a 0.0.80, o espaço de um storage de rede só era medido por um agente que já gravasse nele (por um job), e o aviso de erro ia para o topo da página, fora da vista. Num storage ainda sem job, parecia que o botão não fazia nada. Desde a 0.0.81, o erro aparece na própria linha, e, num storage sem job, o botão abre uma janela para escolher o agente que mede (no NFS e no SMB, também a exportação/compartilhamento, quando há mais de um). Veja [DESTINOS.md](DESTINOS.md#espaço-ocupado-barra-da-tela-de-storages).
 
-**Dá para um grupo de pessoas ver só os seus servidores?** Sim, com as **equipes** (0.0.87). Em **Usuários › Equipes**, junte os agentes, os storages e as pessoas. Depois, na coluna **Equipes** da lista de usuários, troque **Todas as equipes** por **Só as equipes marcadas**. Essas pessoas passam a ver e gerenciar só os agentes, jobs, histórico, restaurações e storages da equipe. O administrador continua vendo tudo.
+**Dá para um grupo de pessoas ver só os seus servidores?** Sim, com as **equipes** (0.0.87). Em **Usuários › Equipes**, junte os agentes, os storages e as pessoas. Quem for marcado em **Pessoas** passa a ver só as equipes de que faz parte (0.0.89). Essas pessoas passam a ver e gerenciar só os agentes, jobs, histórico, restaurações e storages da equipe. O administrador continua vendo tudo.
 
 **Dá para as equipes virem dos grupos do AD?** Sim (0.0.88). Em cada permissão do Active Directory, ou do login da empresa, escolha, clicando nas equipes embaixo da permissão, as equipes daquele grupo. A cada login, a pessoa recebe a soma das equipes das permissões dela, como o perfil.
 

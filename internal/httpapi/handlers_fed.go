@@ -586,7 +586,7 @@ func (s *Server) fedPasswordLogin(w http.ResponseWriter, r *http.Request, provs 
 				writeErr(w, code, msg)
 				return
 			}
-			if u.TOTPEnabled {
+			if s.needSecondFactor(r, u) {
 				s.begin2FA(w, r, u)
 				return
 			}
@@ -971,7 +971,7 @@ func (s *Server) fedLogin(w http.ResponseWriter, r *http.Request, p federation.P
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if u.TOTPEnabled { // o 2FA do Coruja continua valendo para quem o ativou
+	if s.needSecondFactor(r, u) { // o 2FA do Coruja continua valendo para quem o ativou (menos num dispositivo confiável)
 		out, err := s.pending2FA(w, r, u)
 		if err != nil {
 			s.fedFail(w, r, "erro interno; tente de novo")

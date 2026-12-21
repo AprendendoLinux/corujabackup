@@ -262,6 +262,11 @@ func (s *Store) SaveTeam(ctx context.Context, t *Team) error {
 		if _, err := tx.ExecContext(ctx, "INSERT IGNORE INTO user_teams (user_id, team_id) SELECT id, ? FROM users WHERE id=? AND source='local'", t.ID, id); err != nil {
 			return err
 		}
+		// quem é marcado numa equipe passa a ver só as equipes dele (0.0.89): "Todas as equipes" continuava valendo por
+		// cima, escondido na lista de Usuários, e a pessoa via tudo
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET all_teams=0 WHERE id=? AND source='local' AND role<>'admin'", id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

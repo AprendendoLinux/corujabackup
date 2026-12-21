@@ -181,8 +181,10 @@ func (s *Store) SetUserName(ctx context.Context, id int64, first, last string) e
 }
 
 func (s *Store) SetPassword(ctx context.Context, id int64, hash string) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?", hash, id)
-	return err
+	if _, err := s.DB.ExecContext(ctx, "UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?", hash, id); err != nil {
+		return err
+	}
+	return s.DeleteTrustedDevices(ctx, id) // senha nova: os dispositivos confiáveis do 2FA deixam de valer
 }
 
 func (s *Store) SetTOTP(ctx context.Context, id int64, secret string, enabled bool, recoveryJSON string) error {
@@ -190,8 +192,10 @@ func (s *Store) SetTOTP(ctx context.Context, id int64, secret string, enabled bo
 	if secret != "" {
 		sec = secret
 	}
-	_, err := s.DB.ExecContext(ctx, "UPDATE users SET totp_secret=?, totp_enabled=?, totp_last_counter=0, recovery_codes=? WHERE id=?", sec, enabled, recoveryJSON, id)
-	return err
+	if _, err := s.DB.ExecContext(ctx, "UPDATE users SET totp_secret=?, totp_enabled=?, totp_last_counter=0, recovery_codes=? WHERE id=?", sec, enabled, recoveryJSON, id); err != nil {
+		return err
+	}
+	return s.DeleteTrustedDevices(ctx, id) // 2FA mudou: os dispositivos confiáveis deixam de valer
 }
 
 func (s *Store) SetTOTPCounter(ctx context.Context, id, counter int64) error {

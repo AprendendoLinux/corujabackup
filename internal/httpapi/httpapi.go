@@ -167,6 +167,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/security/metrics-token", s.authed(roleAdmin, s.deleteMetricsToken))
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /api/me/sessions", s.authed(roleAny, s.mySessions))
+	mux.HandleFunc("GET /api/me/trusted-devices", s.authed(roleAny, s.myTrustedDevices))
+	mux.HandleFunc("DELETE /api/me/trusted-devices", s.authed(roleAny, s.forgetTrustedDevices))
 	mux.HandleFunc("DELETE /api/me/sessions/{id}", s.authed(roleAny, s.revokeSession))
 	mux.HandleFunc("POST /api/me/sessions/revoke-others", s.authed(roleAny, s.revokeOtherSessions))
 	mux.HandleFunc("GET /api/agents", s.authed(roleAny, s.listAgents))

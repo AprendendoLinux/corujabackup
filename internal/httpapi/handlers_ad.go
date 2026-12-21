@@ -458,7 +458,7 @@ func (s *Server) adLogin(w http.ResponseWriter, r *http.Request, cfg directory.C
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	if u.TOTPEnabled {
+	if s.needSecondFactor(r, u) {
 		s.begin2FA(w, r, u)
 		return
 	}

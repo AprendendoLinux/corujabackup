@@ -6,7 +6,7 @@
 | Alguém cria o administrador antes de você | Código de configuração por execução (nos logs) + limite de tentativas |
 | Senha padrão (`admin`/`admin`) | Criada só na primeira subida (banco sem usuários); no primeiro login a troca é obrigatória e, até ela, a API só aceita a troca de senha |
 | Adivinhar senhas | argon2id; limite de tentativas por IP e por usuário; mensagens iguais para "usuário" e "senha" errados |
-| Roubo de senha | 2FA (TOTP) com códigos de recuperação e anti-reuso; política para exigir 2FA; sessões listáveis e revogáveis |
+| Roubo de senha | 2FA (TOTP) com códigos de recuperação e anti-reuso; política para exigir 2FA; sessões listáveis e revogáveis; dispositivo confiável por 30 dias só com o hash no banco, esquecido ao trocar a senha ou o 2FA |
 | Sequestro de sessão / CSRF / XSS | Cookie `HttpOnly` + `SameSite=Strict` (+ `Secure` em HTTPS); cabeçalho CSRF e checagem de `Origin`; CSP restritiva; logo SVG servida isolada (`sandbox`); saída HTML sempre escapada |
 | Vazamento do banco MySQL | Tokens de nuvem, senhas SMTP/Telegram e de bancos **cifrados** (AES-256-GCM); a chave fica na pasta `/data` (`/srv/coruja-server/data`), fora do banco |
 | Vazamento de credenciais pela API/logs | Segredos nunca voltam pela API; erros passam por filtro que remove senha/token |
@@ -122,6 +122,10 @@ Em **Usuários › OAuth / OpenID Connect**, o administrador liga o login pelo s
 **Mudanças:** alterar ou remover uma permissão, desligar o provedor ou trocar o emissor, o cliente ou a declaração do login encerra as sessões de quem entrou por ele. Remover o provedor desativa os usuários dele (o histórico e a auditoria continuam com o nome deles).
 
 **Porta de emergência:** como no AD, os usuários **locais** continuam entrando mesmo com o provedor fora do ar, e o Coruja sempre mantém pelo menos um **administrador local** ativo.
+
+## Dispositivo confiável no 2FA (0.0.89)
+
+Na tela do código, **Confiar neste dispositivo por 30 dias** grava um token aleatório num cookie próprio (`coruja_dispositivo`, HttpOnly, SameSite=Strict, Secure no HTTPS); o Server guarda só o SHA-256, preso ao usuário e com validade de 30 dias. Nos logins seguintes desse usuário nesse navegador, o código não é pedido; a senha (local, do AD ou do provedor) continua sendo conferida sempre, e cada login sem o código fica na auditoria (`login.2fa_dispositivo`). Trocar a senha ou mexer no 2FA (ativar, desativar, recriar, reset pelo administrador ou pela linha de comando) apaga todos os dispositivos do usuário; em **Minha conta**, **Esquecer todos** faz o mesmo. Não marque em computador compartilhado.
 
 ## Verificação em duas etapas por e-mail
 

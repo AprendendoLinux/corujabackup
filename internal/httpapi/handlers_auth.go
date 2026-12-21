@@ -142,7 +142,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, loginFailMsg)
 		return
 	}
-	if u.TOTPEnabled {
+	if s.needSecondFactor(r, u) {
 		s.begin2FA(w, r, u)
 		return
 	}
@@ -163,7 +163,10 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.Us
 // login2FA conclui o login com o código TOTP (ou um código de recuperação). A sessão é trocada por uma nova
 // (evita fixação de sessão).
 func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Code string }
+	var in struct {
+		Code  string
+		Trust bool // "Confiar neste dispositivo por 30 dias" (0.0.89)
+	}
 	if !decodeLoose(w, r, &in) {
 		return
 	}
@@ -186,6 +189,12 @@ func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
 	}
 	s.LoginLimiter.Reset(key)
 	_ = s.Store.DeleteSession(r.Context(), cu.Session.IDHash)
+	if in.Trust {
+		if err := s.trustDevice(w, r, cu.User); err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+	}
 	s.finishLogin(w, r, cu.User)
 }
 

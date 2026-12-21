@@ -23,6 +23,8 @@ const (
 type ctxUser struct {
 	User    *store.User
 	Session *store.Session
+	// Scope: o que o usuário enxerga (equipes, 0.0.87), calculado a cada pedido
+	Scope store.Scope
 }
 
 func rank(role string) int {
@@ -57,7 +59,13 @@ func (s *Server) authed(min int, h func(http.ResponseWriter, *http.Request, *ctx
 			writeJSON(w, 403, map[string]string{"error": "a política de segurança exige a verificação em duas etapas: ative o 2FA em Minha conta", "code": "2fa_required"})
 			return
 		}
-		h(w, r, cu)
+		sc, err := s.Store.ScopeOf(r.Context(), cu.User)
+		if err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+		cu.Scope = sc
+		h(w, r.WithContext(store.WithScope(r.Context(), sc)), cu)
 	}
 }
 

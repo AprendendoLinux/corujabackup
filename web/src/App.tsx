@@ -21,7 +21,7 @@ import Security from './pages/Security'
 import Notifications from './pages/Notifications'
 import System from './pages/System'
 
-type Me = { user: User; recovery_codes_left: number; version: string }
+type Me = { user: User; recovery_codes_left: number; version: string; all_scope?: boolean; teams?: string[] } // all_scope/teams: equipes (0.0.87)
 type Phase = 'loading' | 'setup' | 'login' | 'app'
 
 function useRoute() {
@@ -51,7 +51,7 @@ export default function App() {
   const [brand, setBrand] = useState<Branding>({ name: 'Coruja Backup', theme: 'coruja', themes: [], has_logo: false })
   const [phase, setPhase] = useState<Phase>('loading')
   const [me, setMe] = useState<Me | null>(null)
-  const [version, setVersion] = useState('0.0.86')
+  const [version, setVersion] = useState('0.0.87')
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const route = useRoute()
@@ -158,7 +158,8 @@ export default function App() {
           <a href="#/conta" data-tip={mini ? 'Minha conta' : undefined} aria-label="Minha conta"
             className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl p-2 transition hover:bg-primary/10 ${page === 'conta' ? 'bg-primary/10' : ''}`}>
             <Avatar user={me.user} size={36} />
-            {!mini && <span className="min-w-0"><span className="block truncate text-sm font-medium">{userName(me.user)}</span><span className="block text-xs text-muted">{ROLE_LABEL[me.user.role]}</span></span>}
+            {!mini && <span className="min-w-0"><span className="block truncate text-sm font-medium">{userName(me.user)}</span><span className="block text-xs text-muted">{ROLE_LABEL[me.user.role]}</span>
+              {me.all_scope === false && <span className="block truncate text-xs text-muted" title="Você vê só o que é destas equipes">👥 {me.teams?.length ? me.teams.join(', ') : 'sem equipe'}</span>}</span>}
           </a>
           <button type="button" onClick={logout} aria-label="Sair" data-tip="Sair" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition hover:bg-danger/10 hover:text-danger"><Icon name="sair" /></button>
         </div>
@@ -193,6 +194,7 @@ export default function App() {
             <a href="#/" className="flex min-w-0 items-center gap-2"><Logo size={28} /><span className="truncate font-semibold">{brand.name}</span></a>
           </header>
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
+            {me.all_scope === false && !me.teams?.length && <div className="mb-6 rounded-xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">Você ainda não faz parte de nenhuma equipe, então não há agentes, jobs nem storages para mostrar. Peça a um administrador para incluir você numa equipe (Usuários › Equipes).</div>}
             {page === 'agentes' ? <Agents me={me.user} />
               : page === 'jobs' ? <Jobs me={me.user} />
               : page === 'nuvem' || page === 'storages' ? <Clouds me={me.user} />

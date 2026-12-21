@@ -56,15 +56,18 @@ type User struct {
 	// Email: endereço do usuário (2FA por e-mail); MFAMethod: com o 2FA ativo, "totp" (aplicativo) ou "email"
 	Email     string `json:"email"`
 	MFAMethod string `json:"mfa_method"`
+	// AllTeams: enxerga todas as equipes (o padrão, como até a 0.0.86); false = só as equipes dele (0.0.87). O
+	// administrador enxerga tudo de qualquer jeito.
+	AllTeams bool `json:"all_teams"`
 }
 
-const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password, source, COALESCE(ad_guid,''), email, mfa_method, COALESCE(fed_provider_id,0)"
+const userCols = "id, username, display_name, password_hash, role, COALESCE(totp_secret,''), totp_enabled, totp_last_counter, COALESCE(recovery_codes,''), disabled, created_at, last_login_at, avatar_version, first_name, last_name, must_change_password, source, COALESCE(ad_guid,''), email, mfa_method, COALESCE(fed_provider_id,0), all_teams"
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var ll sql.NullTime
 	if err := r.Scan(&u.ID, &u.Username, &u.DisplayName, &u.PasswordHash, &u.Role, &u.TOTPSecret, &u.TOTPEnabled,
-		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword, &u.Source, &u.ADGUID, &u.Email, &u.MFAMethod, &u.FedProviderID); err != nil {
+		&u.TOTPLastCounter, &u.RecoveryCodes, &u.Disabled, &u.CreatedAt, &ll, &u.AvatarVersion, &u.FirstName, &u.LastName, &u.MustChangePassword, &u.Source, &u.ADGUID, &u.Email, &u.MFAMethod, &u.FedProviderID, &u.AllTeams); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

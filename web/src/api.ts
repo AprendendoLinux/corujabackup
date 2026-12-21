@@ -30,7 +30,10 @@ export type User = {
   must_change_password?: boolean // senha padrão (admin/admin): troca obrigatória antes de usar o sistema
   source?: 'local' | 'ad' | 'oidc' // ad: Active Directory; oidc: login federado (perfil, nome e senha vêm de lá)
   email?: string; mfa_method?: 'totp' | 'email' // com o 2FA ativo (totp_enabled), qual método vale
+  all_teams?: boolean // 0.0.87: enxerga todas as equipes (o padrão); false = só as equipes dele
 }
+/** Equipe (0.0.87): agentes (cada um em no máximo uma), storages (podem ser de várias) e membros. */
+export type Team = { id: number; name: string; agent_ids: number[]; cloud_ids: number[]; member_ids: number[] }
 /** Nome completo do usuário ou, sem nome, o login. */
 export const userName = (u: Pick<User, 'username' | 'display_name'>) => u.display_name || u.username
 
@@ -40,10 +43,11 @@ export type Agent = {
   revoked_at: string | null; online: boolean; address: string; link?: LinkState
   /** 0.0.70: false = desligado de propósito (sem aviso de offline); paused_at = em manutenção (jobs fora da agenda) */
   offline_alert?: boolean; paused_at?: string | null; paused_by?: string; resumed_at?: string | null
+  team_id?: number // 0.0.87: a equipe do agente (0 = sem equipe)
 }
 /** Situação da conexão do Server com o endereço de um agente. */
 export type LinkState = { address: string; state: 'connecting' | 'connected' | 'error'; error?: string; since: string; next_try?: string }
-export type PendingToken = { id: number; name: string; created_at: string; expires_at: string; address: string; link?: LinkState }
+export type PendingToken = { id: number; name: string; created_at: string; expires_at: string; address: string; link?: LinkState; team_id?: number }
 export type AuditEntry = { id: number; at: string; username: string; action: string; detail: string; ip: string }
 
 export const ROLE_LABEL = { admin: 'Administrador', operator: 'Operador', viewer: 'Somente leitura' } as const
@@ -101,6 +105,7 @@ export type CloudAccount = {
   id: number; name: string; type: 'onedrive' | 'gdrive' | 'dropbox' | 'sftp' | 'ftp' | 'smb' | 'nfs' | 'local' | 's3'; popup?: boolean; status: 'pending' | 'connected' | 'error'; account_label: string
   quota_total: number; quota_used: number; quota_checked_at: string | null; last_error: string; created_at: string; jobs: number
   accesses?: DestAccess[] // storages de rede: os acessos (credenciais) ao equipamento
+  team_ids?: number[] // 0.0.87: as equipes do storage (só o administrador vê)
 }
 /** Acesso a um storage de rede: as credenciais de um usuário do equipamento (sem segredos). */
 export type DestAccess = { id: number; cloud_account_id: number; label: string; summary: string; jobs: number }

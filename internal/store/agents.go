@@ -27,6 +27,8 @@ type Agent struct {
 	PausedAt     *time.Time `json:"paused_at"`
 	PausedBy     string     `json:"paused_by"`
 	ResumedAt    *time.Time `json:"resumed_at"`
+	// TeamID: a equipe do agente (0.0.87); 0 = sem equipe (só quem enxerga todas as equipes o vê)
+	TeamID int64 `json:"team_id"`
 }
 
 // Paused diz se o servidor está pausado (em manutenção).
@@ -35,13 +37,13 @@ func (a *Agent) Paused() bool { return a != nil && a.PausedAt != nil }
 // AlertsOffline diz se ficar offline gera aviso: não quando o servidor é desligado de propósito ou está pausado.
 func (a *Agent) AlertsOffline() bool { return a != nil && a.OfflineAlert && a.PausedAt == nil }
 
-const agentCols = "id, name, hostname, os, arch, agent_version, docker_available, ip, credential_hash, created_at, last_seen_at, revoked_at, address, offline_alert, paused_at, paused_by, resumed_at"
+const agentCols = "id, name, hostname, os, arch, agent_version, docker_available, ip, credential_hash, created_at, last_seen_at, revoked_at, address, offline_alert, paused_at, paused_by, resumed_at, COALESCE(team_id,0)"
 
 func scanAgent(r interface{ Scan(...any) error }) (*Agent, error) {
 	var a Agent
 	var ls, rv, pa, ra sql.NullTime
 	if err := r.Scan(&a.ID, &a.Name, &a.Hostname, &a.OS, &a.Arch, &a.AgentVersion, &a.DockerAvailable, &a.IP, &a.CredentialHash, &a.CreatedAt, &ls, &rv, &a.Address,
-		&a.OfflineAlert, &pa, &a.PausedBy, &ra); err != nil {
+		&a.OfflineAlert, &pa, &a.PausedBy, &ra, &a.TeamID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -121,6 +123,7 @@ func (s *Store) CreateEnrollTokenAt(ctx context.Context, tokenHash, name, addres
 }
 
 type PendingToken struct {
+	TeamID    int64     `json:"team_id"`
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
@@ -129,7 +132,7 @@ type PendingToken struct {
 }
 
 func (s *Store) ListPendingTokens(ctx context.Context) ([]PendingToken, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, name, created_at, expires_at, address FROM enrollment_tokens WHERE used_at IS NULL AND expires_at > UTC_TIMESTAMP() ORDER BY id DESC")
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, name, created_at, expires_at, address, COALESCE(team_id,0) FROM enrollment_tokens WHERE used_at IS NULL AND expires_at > UTC_TIMESTAMP() ORDER BY id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +140,7 @@ func (s *Store) ListPendingTokens(ctx context.Context) ([]PendingToken, error) {
 	out := []PendingToken{}
 	for rows.Next() {
 		var t PendingToken
-		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.ExpiresAt, &t.Address); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &t.ExpiresAt, &t.Address, &t.TeamID); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -160,15 +163,16 @@ func (s *Store) Enroll(ctx context.Context, tokenHash, hostname, os_, arch, vers
 	defer tx.Rollback()
 	var tokID int64
 	var name, address string
-	err = tx.QueryRowContext(ctx, "SELECT id, name, address FROM enrollment_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP() FOR UPDATE", tokenHash).Scan(&tokID, &name, &address)
+	var team sql.NullInt64
+	err = tx.QueryRowContext(ctx, "SELECT id, name, address, team_id FROM enrollment_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP() FOR UPDATE", tokenHash).Scan(&tokID, &name, &address, &team)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO agents (name, hostname, os, arch, agent_version, ip, credential_hash, last_seen_at, address) VALUES (?,?,?,?,?,?,?, UTC_TIMESTAMP(), ?)",
-		name, hostname, os_, arch, version, ip, credHash, address)
+	res, err := tx.ExecContext(ctx, "INSERT INTO agents (name, hostname, os, arch, agent_version, ip, credential_hash, last_seen_at, address, team_id) VALUES (?,?,?,?,?,?,?, UTC_TIMESTAMP(), ?, ?)",
+		name, hostname, os_, arch, version, ip, credHash, address, team) // o agente nasce na equipe do token (0.0.87)
 	if err != nil {
 		if isDup(err) {
 			return nil, ErrDuplicate

@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, User, api, ApiError, fmtBytes, fmtDate } from '../api'
+import { CLOUD_LABEL, CloudAccount, DestAccess, DeviceInfo, Team, User, api, ApiError, fmtBytes, fmtDate } from '../api'
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
 import { CLOUD_ICON } from '../icons'
@@ -159,6 +159,10 @@ export default function Clouds({ me }: { me: User }) {
   const [accessEdit, setAccessEdit] = useState<{ account: CloudAccount; access?: DestAccess } | null>(null)
   const isAdmin = me.role === 'admin'
 
+  // equipes (0.0.87): o administrador vê de quais equipes é cada storage (team_ids vem só para ele)
+  const [teams, setTeams] = useState<Team[]>([])
+  useEffect(() => { if (isAdmin) api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [isAdmin])
+  const teamNames = (ids?: number[]) => teams.filter((t) => (ids ?? []).includes(t.id)).map((t) => t.name)
   const load = useCallback(() => {
     api<{ accounts: CloudAccount[]; defaults?: Defs }>('GET', '/api/clouds').then((r) => { setAccounts(r.accounts); setDefs(r.defaults ?? {}); setErr('') }).catch((x) => setErr((x as ApiError).message))
   }, [])
@@ -279,6 +283,7 @@ export default function Clouds({ me }: { me: User }) {
                           <div className="min-w-0">
                             <div className="flex min-w-0 items-center gap-2"><span className="truncate font-semibold">{a.name}</span><span className="sm:hidden">{statusBadge(a)}</span></div>
                             <div className="truncate text-xs text-muted" title={`${CLOUD_LABEL[a.type]}${a.account_label ? ` · ${a.account_label}` : ''}`}>{CLOUD_LABEL[a.type]}{a.account_label && ` · ${a.account_label}`}</div>
+                            {teamNames(a.team_ids).length > 0 && <div className="truncate text-xs text-muted" title="A equipe deste storage (Usuários › Equipes)">👥 {teamNames(a.team_ids).join(', ')}</div>}
                             {a.last_error && <div className="mt-0.5 line-clamp-2 text-xs text-danger" title={a.last_error}>{a.last_error}</div>}
                           </div>
                         </div>

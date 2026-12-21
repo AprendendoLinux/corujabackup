@@ -82,8 +82,9 @@ func (s *Store) UpsertADUser(ctx context.Context, guid, username, first, last, e
 	u, err := s.UserByADGUID(ctx, guid)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, email, password_hash, role, source, ad_guid)
-  VALUES (?,?,?,?,?, '', ?, 'ad', ?)`, username, FullName(first, last), first, last, email, role, guid)
+		// all_teams (0.0.87): com equipes criadas, quem entra pela primeira vez começa sem nenhuma (o administrador escolhe)
+		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, email, password_hash, role, source, ad_guid, all_teams)
+  VALUES (?,?,?,?,?, '', ?, 'ad', ?, (SELECT COUNT(*) = 0 FROM teams))`, username, FullName(first, last), first, last, email, role, guid)
 		if isDup(err) {
 			return nil, ErrDuplicate // já existe um usuário local com esse login
 		}

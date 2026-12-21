@@ -173,6 +173,8 @@ func (s *Server) agentCallNewer(w http.ResponseWriter, r *http.Request, agentID 
 		return
 	}
 	switch {
+	case errors.Is(err, agentsrv.ErrOutOfScope):
+		writeErr(w, 404, "agente não encontrado")
 	case errors.Is(err, agentsrv.ErrOffline):
 		writeErr(w, 409, "o agente está offline")
 	case err != nil:
@@ -421,7 +423,7 @@ func (s *Server) destWriteTest(w http.ResponseWriter, r *http.Request, _ *ctxUse
 		return
 	}
 	ag, err := s.Store.AgentByID(r.Context(), in.AgentID)
-	if err != nil {
+	if err != nil || !store.ScopeFrom(r.Context()).Agent(in.AgentID) { // fora da equipe, igual a inexistente (0.0.87)
 		writeErr(w, 400, "escolha o agente do job: é ele que grava no storage")
 		return
 	}
@@ -546,8 +548,8 @@ func destAgentCheck(cfg *netdest.Config, a *store.Agent) string {
 
 func (s *Server) destAgentCheckID(ctx context.Context, cfg *netdest.Config, agentID int64) string {
 	a, err := s.Store.AgentByID(ctx, agentID)
-	if err != nil {
-		return ""
+	if err != nil || !store.ScopeFrom(ctx).Agent(agentID) {
+		return "" // fora da equipe, igual a inexistente (0.0.87): o canal dos agentes responde 404 em seguida
 	}
 	return destAgentCheck(cfg, a)
 }

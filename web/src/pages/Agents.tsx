@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Agent, Channel, LinkState, PendingToken, User, api, ApiError, fmtDate } from '../api'
+import { Agent, Channel, LinkState, PendingToken, Team, User, api, ApiError, fmtDate } from '../api'
 import { Actions, Badge, Button, Card, CopyBox, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { Wizard } from '../Wizard'
 import { confirmar, perguntar } from '../Dialogs'
@@ -45,6 +45,12 @@ export default function Agents({ me }: { me: User }) {
   }, [isAdmin])
   useEffect(() => { loadNotify() }, [loadNotify])
 
+  // equipes (0.0.87): o administrador vê e muda a equipe de cada agente; os outros veem as equipes deles
+  const [teams, setTeams] = useState<Team[]>([])
+  const [teamOf, setTeamOf] = useState<Agent | null>(null)
+  const loadTeams = useCallback(() => { api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [])
+  useEffect(() => { loadTeams() }, [loadTeams])
+  const teamName = (id?: number) => teams.find((t) => t.id === id)?.name
   const load = useCallback(() => {
     api<{ agents: Agent[]; pending_tokens: PendingToken[] }>('GET', '/api/agents')
       .then((r) => { setAgents(r.agents); setPending(r.pending_tokens); setErr('') })
@@ -99,6 +105,9 @@ export default function Agents({ me }: { me: User }) {
             {agents.map((a) => (
               <tr key={a.id} className="border-b border-border align-top last:border-0">
                 <td className="p-3 font-medium">{a.name}{a.docker_available && <span title="Docker disponível" className="ml-2 text-xs text-muted">🐳</span>}
+                  {teams.length > 0 && (teamName(a.team_id)
+                    ? <div className="mt-0.5 text-xs font-normal text-muted" title="A equipe do agente: quem é dela vê e gerencia este agente e os jobs dele">👥 {teamName(a.team_id)}</div>
+                    : isAdmin && <button type="button" className="mt-0.5 block text-left text-xs font-normal text-muted hover:text-accent hover:underline" title="Sem equipe: só quem enxerga todas as equipes vê este agente" onClick={() => setTeamOf(a)}>👥 sem equipe</button>)}
                   {isAdmin && !a.revoked_at && (() => {
                     const own = ownersOf(notify.agents, a.id, lists)
                     return own.length > 0
@@ -121,6 +130,7 @@ export default function Agents({ me }: { me: User }) {
                   {canEdit && <Actions>
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}
                     {isAdmin && <IconButton icon="notificacoes" label="Responsáveis por este agente" onClick={() => setNotifyOf(a)} />}
+                    {isAdmin && teams.length > 0 && <IconButton icon="usuarios" label="Equipe do agente" onClick={() => setTeamOf(a)} />}
                     {isAdmin && !a.revoked_at && (a.paused_at
                       ? <IconButton icon="ativar" label="Retomar (tirar da manutenção)" onClick={() => resume(a)} />
                       : <IconButton icon="pausar" label="Pausar (máquina em manutenção)" onClick={() => pause(a)} />)}
@@ -142,7 +152,7 @@ export default function Agents({ me }: { me: User }) {
             {pending.map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0">
-                  <b>{t.name}</b> <span className="font-mono text-xs text-muted">{t.address}</span> <span className="text-xs text-muted">· token vale até {fmtDate(t.expires_at)}</span>
+                  <b>{t.name}</b> <span className="font-mono text-xs text-muted">{t.address}</span>{teamName(t.team_id) && <span className="text-xs text-muted"> · 👥 {teamName(t.team_id)}</span>} <span className="text-xs text-muted">· token vale até {fmtDate(t.expires_at)}</span>
                   <div>{t.address ? <LinkInfo link={t.link} /> : <span className="text-xs text-danger">token de uma versão anterior, sem endereço: cancele e cadastre o agente de novo</span>}</div>
                 </div>
                 {canEdit && <IconButton icon="fechar" tone="danger" label="Cancelar" onClick={async () => await confirmar({ title: `Cancelar "${t.name}"?`, message: 'O token deixa de valer e o Server para de tentar conectar.', confirmLabel: 'Cancelar o token', danger: true, icon: 'fechar' }) && act(() => api('DELETE', `/api/agents/tokens/${t.id}`))} />}
@@ -152,14 +162,44 @@ export default function Agents({ me }: { me: User }) {
         </Card>
       )}
 
+      {teamOf && <AgentTeam agent={teamOf} teams={teams} onClose={() => setTeamOf(null)} onSaved={() => { setTeamOf(null); load() }} />}
       {notifyOf && <AgentNotify agent={notifyOf} lists={lists} view={notify} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify(); load() }} />}
 
       {modal && (
         <Modal wide title="Novo agente" onClose={() => { setModal(false); load() }}>
-          <AgentWizard onChange={load} onClose={() => { setModal(false); load() }} />
+          <AgentWizard teams={teams} me={me} onChange={load} onClose={() => { setModal(false); load() }} />
         </Modal>
       )}
     </div>
+  )
+}
+
+/** Equipe de um agente (0.0.87): quem é da equipe vê e gerencia o agente e os jobs dele. */
+function AgentTeam({ agent, teams, onClose, onSaved }: { agent: Agent; teams: Team[]; onClose: () => void; onSaved: () => void }) {
+  const [team, setTeam] = useState(agent.team_id ?? 0)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    try { await api('PUT', `/api/agents/${agent.id}/team`, { team_id: team }); onSaved() } catch (x) { setErr((x as ApiError).message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Equipe de ${agent.name}`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Quem é da equipe vê e gerencia este agente, os jobs dele, o histórico e as restaurações. Um agente fica em uma equipe só; sem equipe, só quem enxerga todas as equipes o vê.</p>
+        <Field label="Equipe">
+          <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={team} onChange={(e) => setTeam(+e.target.value)}>
+            <option value={0}>Sem equipe</option>
+            {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+        <ErrorBox message={err} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save} disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -208,8 +248,12 @@ function AgentNotify({ agent, lists, view, onClose, onSaved }: { agent: Agent; l
 type NewAgent = { token: string; name: string; expires_at: string; address: string }
 
 /** Assistente: identificação e endereço → instalação (stack pronta) → conexão (o Server conecta e mostra o resultado). */
-function AgentWizard({ onChange, onClose }: { onChange: () => void; onClose: () => void }) {
+function AgentWizard({ teams, me, onChange, onClose }: { teams: Team[]; me: User; onChange: () => void; onClose: () => void }) {
   const [step, setStep] = useState(0)
+  // equipe em que o agente nasce (0.0.87): o administrador escolhe qualquer uma ou nenhuma; quem é de uma equipe só
+  // não precisa escolher; quem é de várias escolhe uma delas (a lista já vem só com as dele)
+  const isAdmin = me.role === 'admin'
+  const [team, setTeam] = useState(() => (!isAdmin && teams.length === 1 ? teams[0].id : 0))
   const [name, setName] = useState('')
   const [host, setHost] = useState('')
   const [port, setPort] = useState(String(DEFAULT_PORT))
@@ -244,9 +288,10 @@ function AgentWizard({ onChange, onClose }: { onChange: () => void; onClose: () 
       if (!h || /[\s/]/.test(h)) return setErr('Informe o IP ou o nome da máquina do agente (sem http:// e sem barras).')
       const p = Number(port)
       if (!Number.isInteger(p) || p < 1 || p > 65535) return setErr('Informe uma porta entre 1 e 65535.')
+      if (!isAdmin && teams.length > 1 && !team) return setErr('Escolha a equipe do agente.')
       if (!created) {
         setBusy(true)
-        try { setCreated(await api<NewAgent>('POST', '/api/agents/tokens', { name: name.trim(), ttl_hours: ttl, address: joinAddress(h, p) })); onChange() }
+        try { setCreated(await api<NewAgent>('POST', '/api/agents/tokens', { name: name.trim(), ttl_hours: ttl, address: joinAddress(h, p), team_id: team })); onChange() }
         catch (x) { return setErr((x as ApiError).message) } finally { setBusy(false) }
       }
     }
@@ -261,6 +306,14 @@ function AgentWizard({ onChange, onClose }: { onChange: () => void; onClose: () 
           <Field label="IP ou nome da máquina" hint="Como o Server alcança a máquina do agente."><Input value={host} placeholder="192.0.2.10" onChange={(e) => setHost(e.target.value)} disabled={!!created} /></Field>
           <Field label="Porta" hint="Publicada na stack."><Input type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)} disabled={!!created} /></Field>
         </div>
+        {teams.length > 0 && (isAdmin || teams.length > 1
+          ? <Field label="Equipe" hint="Quem é da equipe vê e gerencia o agente e os jobs dele.">
+              <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={team} onChange={(e) => setTeam(+e.target.value)} disabled={!!created}>
+                <option value={0}>{isAdmin ? 'Sem equipe' : 'Escolha…'}</option>
+                {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </Field>
+          : <p className="text-sm text-muted">O agente nasce na equipe <b>{teams[0].name}</b>.</p>)}
         <Field label="Validade do token" hint="O token de matrícula só pode ser usado uma vez.">
           <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={ttl} onChange={(e) => setTtl(+e.target.value)} disabled={!!created}>
             <option value={1}>1 hora</option><option value={24}>24 horas</option><option value={72}>3 dias</option><option value={168}>7 dias</option>

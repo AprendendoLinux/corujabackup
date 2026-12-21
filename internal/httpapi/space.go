@@ -75,7 +75,7 @@ func (s *Server) refreshSpace(ctx context.Context, id int64, jobs []store.Job) e
 		if j.CloudAccountID == nil || *j.CloudAccountID != id || j.Kind == kindGroup {
 			continue
 		}
-		if _, ok := online[j.AgentID]; !ok {
+		if _, ok := online[j.AgentID]; !ok || !store.ScopeFrom(ctx).Agent(j.AgentID) {
 			continue
 		}
 		var acc int64

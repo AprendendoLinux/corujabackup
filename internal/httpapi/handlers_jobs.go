@@ -462,7 +462,7 @@ type jobView struct {
 	Copies      []store.JobCopy `json:"copies"`
 }
 
-func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	jobs, err := s.Store.ListJobs(r.Context())
 	if err != nil {
 		writeErr(w, 500, "erro interno")
@@ -483,6 +483,9 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	copies, _ := s.Store.AllJobCopies(r.Context())
 	out := make([]jobView, 0, len(jobs))
 	for _, j := range jobs {
+		if !cu.Scope.Agent(j.AgentID) {
+			continue
+		}
 		v := jobView{Job: j, AgentName: names[j.AgentID], Copies: copies[j.ID]}
 		if v.Copies == nil {
 			v.Copies = []store.JobCopy{}
@@ -515,6 +518,14 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 func (s *Server) createJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	var in jobIn
 	if !decode(w, r, &in) {
+		return
+	}
+	if msg := s.jobScopeMsg(r.Context(), cu.Scope, in, nil); msg != "" {
+		writeErr(w, 404, msg)
+		return
+	}
+	if !cu.Scope.All && in.AgentID == nil {
+		writeErr(w, 400, "escolha o agente do job")
 		return
 	}
 	j := &store.Job{Enabled: true, Keep: 7, Timezone: "America/Sao_Paulo", Cron: "10 0 * * *", Kind: "files"}
@@ -575,6 +586,10 @@ func (s *Server) updateJob(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 	j, err := s.Store.GetJob(r.Context(), id)
 	if err != nil {
 		writeErr(w, 404, "job não encontrado")
+		return
+	}
+	if msg := s.jobScopeMsg(r.Context(), cu.Scope, in, j); msg != "" {
+		writeErr(w, 404, msg)
 		return
 	}
 	if in.Kind != nil && *in.Kind != j.Kind {
@@ -788,7 +803,7 @@ func (s *Server) pushAgent(ctx context.Context, agentID int64) {
 
 // ---------------------------------------------------------------- execuções
 
-func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 500 {
@@ -812,7 +827,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 		start, stop = from, to.AddDate(0, 0, 1)
 	}
 	agentID, _ := strconv.ParseInt(q.Get("agent_id"), 10, 64)
-	runs, err := s.Store.ListRunsOf(r.Context(), agentID, jobID, status, start, stop, limit)
+	runs, err := s.Store.ListRunsIn(r.Context(), cu.Scope, agentID, jobID, status, start, stop, limit)
 	if err == nil {
 		err = s.Store.FillStepsStorage(r.Context(), runs) // storage das etapas na linha do job com etapas (0.0.80)
 	}
@@ -925,14 +940,19 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 
-func (s *Server) stats(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
-	st, err := s.Store.StatsSince(r.Context(), s.clock().Add(-24*time.Hour))
+func (s *Server) stats(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	st, err := s.Store.StatsSinceIn(r.Context(), cu.Scope, s.clock().Add(-24*time.Hour))
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	}
-	jobs, _ := s.Store.ListJobs(r.Context())
-	jobs = store.TopLevel(jobs)
+	all, _ := s.Store.ListJobs(r.Context())
+	jobs := []store.Job{}
+	for _, j := range store.TopLevel(all) {
+		if cu.Scope.Agent(j.AgentID) {
+			jobs = append(jobs, j)
+		}
+	}
 	writeJSON(w, 200, map[string]any{"last_24h": map[string]int{"ok": st.OK, "warning": st.Warning, "failed": st.Failed, "missed": st.Missed, "running": st.Running}, "jobs": len(jobs)})
 }
 
@@ -1008,6 +1028,8 @@ func (s *Server) agentCall(w http.ResponseWriter, r *http.Request, agentID int64
 	}
 	out, err := s.Agents.Call(r.Context(), agentID, kind, payload, timeout)
 	switch {
+	case errors.Is(err, agentsrv.ErrOutOfScope):
+		writeErr(w, 404, "agente não encontrado")
 	case errors.Is(err, agentsrv.ErrOffline):
 		writeErr(w, 409, "o agente está offline")
 	case err != nil && (strings.HasPrefix(err.Error(), "chamada desconhecida") || err.Error() == "área de navegação inválida"):

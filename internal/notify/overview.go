@@ -57,6 +57,9 @@ func BuildOverview(ctx context.Context, st *store.Store, now time.Time, loc *tim
 	return BuildOverviewRange(ctx, st, now, loc, time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -(days-1)), end)
 }
 
+// O painel segue o escopo do pedido (equipes, 0.0.87, por store.ScopeFrom): só os agentes, os jobs, as execuções e os
+// storages que o usuário enxerga.
+
 // BuildOverviewRange monta o painel dos dias de "from" a "to" (inclusive, no fuso loc). O período anterior, usado nas
 // comparações, tem o mesmo número de dias e termina na véspera de "from".
 func BuildOverviewRange(ctx context.Context, st *store.Store, now time.Time, loc *time.Location, from, to time.Time) (*Overview, error) {
@@ -75,10 +78,34 @@ func BuildOverviewRange(ctx context.Context, st *store.Store, now time.Time, loc
 	if err != nil {
 		return nil, err
 	}
-	jobs = store.TopLevel(jobs)
+	sc := store.ScopeFrom(ctx)
+	jobs = keepJobs(store.TopLevel(jobs), sc)
 	agents, _ := st.ListAgents(ctx)
 	clouds, _ := st.ListClouds(ctx)
 	last, _ := st.LastRuns(ctx)
+	if !sc.All {
+		keptR := runs[:0]
+		for _, r := range runs {
+			if sc.Agent(r.AgentID) {
+				keptR = append(keptR, r)
+			}
+		}
+		runs = keptR
+		keptA := agents[:0]
+		for _, a := range agents {
+			if sc.Agent(a.ID) {
+				keptA = append(keptA, a)
+			}
+		}
+		agents = keptA
+		keptC := clouds[:0]
+		for _, c := range clouds {
+			if sc.Cloud(c.ID) {
+				keptC = append(keptC, c)
+			}
+		}
+		clouds = keptC
+	}
 
 	agentName := map[int64]string{}
 	for _, a := range agents {
@@ -174,4 +201,17 @@ func runTime(r store.Run) *time.Time {
 		return r.ScheduledFor
 	}
 	return &r.CreatedAt
+}
+
+func keepJobs(jobs []store.Job, sc store.Scope) []store.Job {
+	if sc.All {
+		return jobs
+	}
+	out := []store.Job{}
+	for _, j := range jobs {
+		if sc.Agent(j.AgentID) {
+			out = append(out, j)
+		}
+	}
+	return out
 }

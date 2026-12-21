@@ -73,6 +73,10 @@
 
 **Cliquei em "medir agora" num storage e nada aconteceu. Por quê?** Até a 0.0.80, o espaço de um storage de rede só era medido por um agente que já gravasse nele (por um job), e o aviso de erro ia para o topo da página, fora da vista. Num storage ainda sem job, parecia que o botão não fazia nada. Desde a 0.0.81, o erro aparece na própria linha, e, num storage sem job, o botão abre uma janela para escolher o agente que mede (no NFS e no SMB, também a exportação/compartilhamento, quando há mais de um). Veja [DESTINOS.md](DESTINOS.md#espaço-ocupado-barra-da-tela-de-storages).
 
+**Dá para um grupo de pessoas ver só os seus servidores?** Sim, com as **equipes** (0.0.87). Em **Usuários › Equipes**, junte os agentes, os storages e as pessoas. Depois, na coluna **Equipes** da lista de usuários, troque **Todas as equipes** por **Só as equipes marcadas**. Essas pessoas passam a ver e gerenciar só os agentes, jobs, histórico, restaurações e storages da equipe. O administrador continua vendo tudo.
+
+**Um storage pode ser de mais de uma equipe?** Não. Cada equipe tem os próprios agentes, storages e jobs, sem nada compartilhado: pôr um storage numa equipe o tira da outra.
+
 **E as cópias em outros storages, valem para todas as etapas?** Você decide (0.0.58): em cada cópia, **Etapas copiadas** fica em **Todas** (inclusive as etapas criadas depois) ou só nas que você marcar. Etapas sem storage, em pasta ou com a gravação direta não podem ter cópia e aparecem desabilitadas, com o motivo.
 
 **Preciso atualizar os agentes para usar storage por etapa?** Não. Cada etapa já ia ao agente como um job completo, com o próprio storage e as próprias cópias; a mudança da 0.0.58 é só no Server e na interface.

@@ -59,6 +59,10 @@ type Block struct {
 func sameVersion(a, b fileMeta) bool {
 	a.A, b.A, a.B, b.B = 0, 0, 0, 0
 	a.H, b.H, a.U, b.U, a.G, b.G, a.L, b.L = "", "", 0, 0, 0, 0, "", "" // dono e link mudam o ctime
+	// o número do dispositivo não entra (0.0.87): volumes LVM, discos e montagens de rede podem ganhar outro número a
+	// cada reinício da máquina (a ordem de ativação muda), e aí todo arquivo parecia alterado e era copiado de novo.
+	// Tamanho, mtime, ctime e inode continuam identificando a versão.
+	a.Dev, b.Dev = 0, 0
 	return a == b
 }
 

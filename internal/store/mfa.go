@@ -15,8 +15,10 @@ func (s *Store) SetEmail(ctx context.Context, id int64, email string) error {
 
 // EnableMFA liga o 2FA com o método dado ("totp" ou "email") e grava os códigos de recuperação (hashes).
 func (s *Store) EnableMFA(ctx context.Context, id int64, method, recoveryJSON string) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE users SET totp_enabled=1, mfa_method=?, recovery_codes=? WHERE id=?", method, recoveryJSON, id)
-	return err
+	if _, err := s.DB.ExecContext(ctx, "UPDATE users SET totp_enabled=1, mfa_method=?, recovery_codes=? WHERE id=?", method, recoveryJSON, id); err != nil {
+		return err
+	}
+	return s.DeleteTrustedDevices(ctx, id)
 }
 
 // CountEmailMFAUsers conta quem usa o 2FA por e-mail (avisar antes de remover o remetente).

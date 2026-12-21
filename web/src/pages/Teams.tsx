@@ -112,11 +112,11 @@ function TeamForm({ team, teams, agents, clouds, users, jobs, onClose, onSaved }
         {missing.length > 0 && <p className="text-xs text-accent">Os jobs dos agentes marcados gravam também em {missing.map((c) => c.name).join(', ')}, que não {missing.length > 1 ? 'estão' : 'está'} na equipe: a equipe não {missing.length > 1 ? 'os' : 'o'} verá. Marque {missing.length > 1 ? 'esses storages' : 'esse storage'} ou mude o storage desses jobs.</p>}
         <Field label="Pessoas" hint="Usuários locais. O perfil (operador ou somente leitura) continua o de cada um. Administradores veem tudo e não entram aqui. Quem entra pelo Active Directory ou pelo login da empresa recebe as equipes pelas permissões (grupos) de lá.">
           <div className="rounded-lg border border-border p-2">{people.length
-            ? <IdChecks items={people.map((u) => ({ id: u.id, name: userName(u), note: u.all_teams !== false ? '(vê todas)' : undefined }))} value={memberIDs} onChange={setMemberIDs} />
+            ? <IdChecks items={people.map((u) => ({ id: u.id, name: userName(u), note: u.all_teams !== false ? (memberIDs.includes(u.id) ? '(passa a ver só as próprias equipes)' : '(hoje vê todas)') : undefined }))} value={memberIDs} onChange={setMemberIDs} />
             : <p className="text-sm text-muted">Nenhum operador ou usuário somente leitura.</p>}</div>
         </Field>
         {external.length > 0 && <p className="text-xs text-muted">Também nesta equipe, pelas permissões do AD ou do login da empresa: {external.map((u) => userName(u)).join(', ')}.</p>}
-        {seesAll.length > 0 && <p className="text-xs text-accent">{seesAll.map((u) => userName(u)).join(', ')} {seesAll.length > 1 ? 'ainda veem' : 'ainda vê'} todas as equipes. Para limitar à equipe, mude o acesso em Usuários (coluna Equipes).</p>}
+        {seesAll.length > 0 && <p className="text-xs text-accent">Ao salvar, {seesAll.map((u) => userName(u)).join(', ')} {seesAll.length > 1 ? 'deixam' : 'deixa'} de ver todas as equipes e {seesAll.length > 1 ? 'passam' : 'passa'} a ver só {seesAll.length > 1 ? 'as equipes de que fazem parte' : 'as equipes de que faz parte'}.</p>}
         <ErrorBox message={err} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancelar</Button>

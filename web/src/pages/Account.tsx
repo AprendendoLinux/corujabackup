@@ -197,6 +197,7 @@ function TwoFA({ me, recoveryLeft, reload }: { me: User; recoveryLeft: number; r
           <Button variant="ghost" onClick={() => { reset(); setOff(true) }}>Desativar 2FA</Button>
         </div>
       )}
+      {me.totp_enabled && !off && <TrustedDevices />}
       {off && (
         <form onSubmit={disable} className="grid max-w-md gap-3">
           {me.source !== 'oidc' && <Field label={me.source === 'ad' ? 'Senha do Windows (AD)' : 'Senha'}><Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>}
@@ -256,5 +257,28 @@ function Sessions() {
         ))}
       </ul>
     </Card>
+  )
+}
+
+/** Dispositivos confiáveis do 2FA (0.0.89): onde o código não é pedido por 30 dias; esquecer todos volta a pedir. */
+function TrustedDevices() {
+  const [d, setD] = useState<{ count: number; this_browser: boolean; days: number } | null>(null)
+  const [err, setErr] = useState('')
+  const load = () => { api<{ count: number; this_browser: boolean; days: number }>('GET', '/api/me/trusted-devices').then(setD).catch((x) => setErr((x as ApiError).message)) }
+  useEffect(load, [])
+  if (!d) return err ? <ErrorBox message={err} /> : null
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4 text-sm">
+      <span className="min-w-0 flex-1 text-muted">
+        <b className="text-text">Dispositivos confiáveis:</b>{' '}
+        {d.count === 0 ? <>nenhum. Ao digitar o código no login, marque <i>Confiar neste dispositivo por {d.days} dias</i> para não precisar dele toda vez.</>
+          : <>{d.count} navegador(es) sem pedir o código por até {d.days} dias{d.this_browser ? ', incluindo este' : ''}. Trocar a senha ou mexer no 2FA esquece todos.</>}
+      </span>
+      {d.count > 0 && <Button variant="ghost" onClick={async () => {
+        if (!(await confirmar({ title: 'Esquecer os dispositivos confiáveis?', message: 'O próximo login em qualquer navegador, inclusive neste, volta a pedir o código.', confirmLabel: 'Esquecer todos' }))) return
+        try { await api('DELETE', '/api/me/trusted-devices'); load() } catch (x) { setErr((x as ApiError).message) }
+      }}>Esquecer todos</Button>}
+      <ErrorBox message={err} />
+    </div>
   )
 }

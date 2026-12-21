@@ -187,3 +187,26 @@ func TestTeamsOfMatched(t *testing.T) {
 		t.Fatal("nenhuma permissão: nada")
 	}
 }
+
+// O caso da MelloAIT (0.0.89): o usuário criado vê todas as equipes (o padrão); marcado nas pessoas de uma equipe, ele
+// passa a ver só ela, sem precisar mudar nada na lista de Usuários.
+func TestEquipesMarcarNaEquipeRestringe(t *testing.T) {
+	e := newEnv(t)
+	adm := setupAdmin(e)
+	ag1, ag2 := newAgent(t, e, "da-equipe"), newAgent(t, e, "de-fora")
+	op, uid := loginAs(t, e, adm, "umami", "operator")
+	if b := getRaw(t, op, "/api/agents"); !strings.Contains(b, "de-fora") {
+		t.Fatalf("antes de estar numa equipe, vê tudo: %s", b)
+	}
+	adm.mustOK("POST", "/api/teams", map[string]any{"name": "Umami", "agent_ids": []int64{ag1.ID}, "cloud_ids": []int64{}, "member_ids": []int64{uid}})
+	b := getRaw(t, op, "/api/agents")
+	if !strings.Contains(b, "da-equipe") || strings.Contains(b, "de-fora") {
+		t.Fatalf("marcado na equipe, vê só ela: %s", b)
+	}
+	_ = ag2
+	// e o administrador continua podendo devolver "todas as equipes" pela lista de Usuários
+	adm.mustOK("PUT", "/api/users/"+itoa(int(uid))+"/teams", map[string]any{"all_teams": true})
+	if b := getRaw(t, op, "/api/agents"); !strings.Contains(b, "de-fora") {
+		t.Fatalf("de volta a todas: %s", b)
+	}
+}

@@ -24,7 +24,23 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export const inputCls = 'w-full rounded-lg border border-border bg-surface px-3 py-2 text-text focus:outline-none focus:ring-2 focus:ring-accent'
 
 export function Input({ className = '', ...p }: React.InputHTMLAttributes<HTMLInputElement>) {
+  if (p.type === 'password') return <PasswordInput className={className} {...p} />
   return <input className={`${inputCls} ${className}`} {...p} />
+}
+
+/** Campo de senha com o olho para mostrar o que foi digitado (todo campo de senha do sistema passa por aqui). */
+function PasswordInput({ className = '', ...p }: React.InputHTMLAttributes<HTMLInputElement>) {
+  const [show, setShow] = useState(false)
+  const label = show ? 'Ocultar senha' : 'Mostrar senha'
+  return (
+    <span className="relative block w-full">
+      <input {...p} type={show ? 'text' : 'password'} className={`${inputCls} pr-10 ${className}`} />
+      <button type="button" tabIndex={-1} onClick={() => setShow(!show)} aria-label={label} title={label} disabled={p.disabled}
+        className="absolute inset-y-0 right-0 flex items-center rounded-r-lg px-2.5 text-muted transition hover:text-text focus:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">
+        <Icon name={show ? 'ocultar' : 'ver'} size={17} />
+      </button>
+    </span>
+  )
 }
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {

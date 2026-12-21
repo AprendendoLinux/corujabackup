@@ -48,12 +48,13 @@ export function escolher(o: { title: string; message?: ReactNode; choices: Choic
 export default function DialogHost() {
   const [q, setQ] = useState<Ask[]>([])
   const [value, setValue] = useState('')
+  const [again, setAgain] = useState('') // senha: digitada duas vezes
   useEffect(() => {
     push = (a) => setQ((c) => [...c, a])
     return () => { push = null }
   }, [])
   const cur = q[0]
-  useEffect(() => { if (cur) setValue(cur.value ?? '') }, [cur])
+  useEffect(() => { if (cur) { setValue(cur.value ?? ''); setAgain('') } }, [cur])
   useEffect(() => {
     if (!cur) return
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null) } }
@@ -62,9 +63,11 @@ export default function DialogHost() {
   })
   if (!cur) return null
   function done(v: string | boolean | null) { cur.resolve(v); setQ((c) => c.slice(1)) }
+  const isPw = cur.kind === 'prompt' && cur.type === 'password'
+  const mismatch = isPw && value !== again
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (cur.kind === 'prompt' || cur.kind === 'choice') { if (value.trim()) done(value) } else done(true)
+    if (cur.kind === 'prompt' || cur.kind === 'choice') { if (value.trim() && !mismatch) done(value) } else done(true)
   }
   const icon = cur.icon ?? (cur.danger ? 'excluir' : cur.kind === 'prompt' ? 'editar' : 'executar')
   return (
@@ -95,11 +98,18 @@ export default function DialogHost() {
                 {cur.hint && <span className="mt-1 block text-xs text-muted">{cur.hint}</span>}
               </label>
             )}
+            {isPw && (
+              <label className="block pt-1 text-sm">
+                <span className="mb-1 block font-medium">Confirme a senha</span>
+                <Input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" />
+                {again && mismatch && <span className="mt-1 block text-xs text-danger">As senhas não conferem.</span>}
+              </label>
+            )}
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-border bg-bg/60 px-6 py-3">
           <Button type="button" variant="ghost" onClick={() => done(null)}>Cancelar</Button>
-          <Button autoFocus={cur.kind !== 'prompt'} variant={cur.danger ? 'danger' : 'primary'} disabled={cur.kind === 'prompt' && !value.trim()}>{cur.confirmLabel ?? (cur.danger ? 'Excluir' : 'Confirmar')}</Button>
+          <Button autoFocus={cur.kind !== 'prompt'} variant={cur.danger ? 'danger' : 'primary'} disabled={cur.kind === 'prompt' && (!value.trim() || mismatch)}>{cur.confirmLabel ?? (cur.danger ? 'Excluir' : 'Confirmar')}</Button>
         </div>
       </form>
     </div>

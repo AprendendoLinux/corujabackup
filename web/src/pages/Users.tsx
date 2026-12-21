@@ -85,8 +85,10 @@ function UserList({ me }: { me: User }) {
 function NewUser({ onDone }: { onDone: () => void }) {
   const [f, setF] = useState({ username: '', first_name: '', last_name: '', password: '', role: 'viewer' })
   const [err, setErr] = useState('')
+  const [again, setAgain] = useState('')
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (f.password !== again) return setErr('As senhas não conferem.')
     try { await api('POST', '/api/users', f); onDone() } catch (x) { setErr((x as ApiError).message) }
   }
   return (
@@ -97,6 +99,8 @@ function NewUser({ onDone }: { onDone: () => void }) {
         <Field label="Sobrenome"><Input maxLength={60} value={f.last_name} onChange={(e) => setF({ ...f, last_name: e.target.value })} /></Field>
       </div>
       <Field label="Senha inicial" hint="Mínimo de 10 caracteres"><Input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></Field>
+      <Field label="Confirme a senha"><Input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required />
+        {!!again && again !== f.password && <span className="mt-1 block text-xs text-danger">As senhas não conferem.</span>}</Field>
       <Field label="Perfil" hint="Administrador: tudo · Operador: gerencia agentes e backups · Somente leitura: só consulta">
         <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
           {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

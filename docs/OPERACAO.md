@@ -174,7 +174,7 @@ Para separar quem cuida de quê, sem nada em comum entre as equipes (por exemplo
 Nada é compartilhado entre equipes: pôr um agente ou um storage numa equipe o tira da outra.
 - **Pessoas:** operadores e usuários somente leitura. O perfil continua o de cada um.
 
-Depois, na coluna **Equipes** da lista de Usuários, mude a pessoa de **Todas as equipes** (o padrão) para **Só as equipes marcadas**. Até lá, ela continua vendo tudo. O administrador sempre vê tudo e é o único com as telas de administração.
+Quem é marcado em **Pessoas** numa equipe passa a ver **só as equipes de que faz parte** (desde a 0.0.89; antes, era preciso mudar também a coluna **Equipes** da lista de Usuários). Um usuário criado e ainda fora de qualquer equipe vê tudo (**Todas as equipes**, o padrão), e a coluna **Equipes** da lista de Usuários continua servindo para mudar isso à mão. O administrador sempre vê tudo e é o único com as telas de administração.
 
 Para quem só vê as suas equipes:
 - **Listas e painel:** mostram só o que é delas, assim como o relatório em PDF.

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.0.89] - Marcar a pessoa na equipe já a limita, senha digitada duas vezes e dispositivo confiável no 2FA
+- **Dispositivo confiável no 2FA:** na tela do código, a opção **Confiar neste dispositivo por 30 dias** faz o navegador não pedir o código de novo por 30 dias (a senha continua sendo pedida sempre). Vale para o login local, pelo Active Directory e pelo login da empresa. O navegador guarda um cookie próprio (HttpOnly, SameSite=Strict, Secure no HTTPS) e o Server guarda só o hash. Trocar a senha ou mexer no 2FA (ativar, desativar, recriar, reset pelo administrador ou pela linha de comando) esquece todos os dispositivos; em **Minha conta**, o bloco do 2FA mostra quantos há e tem **Esquecer todos**. Cada login sem o código fica na auditoria.
+- **Senha digitada duas vezes:** criar usuário e **Redefinir senha** passam a pedir a senha duas vezes (o primeiro acesso, a troca obrigatória e a troca em Minha conta já pediam), e a senha do `.backup` do MikroTik também, porque sem ela o backup não restaura.
+- **Olho para ver a senha:** todo campo de senha do sistema (usuários, storages e acessos, remetentes, Active Directory, provedores, bancos, MikroTik, restaurações) ganhou o botão para mostrar e esconder o que foi digitado.
+- **Correção:** marcar uma pessoa em **Pessoas** na tela da equipe não bastava: ela continuava com **Todas as equipes** (o padrão de quem é criado), escondido na coluna Equipes da lista de Usuários, e via os agentes, jobs e storages de todo mundo. Agora, ao salvar a equipe, quem está marcado passa a ver só as equipes de que faz parte, e a tela avisa antes de salvar.
+- Quem já está numa equipe e ainda vê tudo passa a ver só as equipes dele na próxima vez em que a equipe for salva; ou mude na coluna **Equipes** da lista de Usuários, que continua servindo para devolver **Todas as equipes** à mão.
+- API: `trust` em `POST /api/login/2fa`; `GET` e `DELETE /api/me/trusted-devices`. Migração 037 (`trusted_devices`).
+- Só o Server muda: os agentes não precisam ser atualizados.
+
 ## [0.0.88] - Equipes pelos grupos do AD e do login da empresa, e storages cadastrados pela equipe
 - **Equipes pelas permissões:** em **Usuários › Active Directory** e em cada provedor de **OAuth / OpenID Connect**, cada permissão (grupo, usuário ou domínio) diz, além do perfil, que equipes a pessoa vê: **Todas as equipes** ou só as marcadas. A cada login, as equipes da pessoa passam a ser a soma das permissões que casaram, do mesmo jeito que o perfil fica o maior. Mudar uma permissão vale no próximo login (e desconecta quem entrou por ela, como antes).
 - **Nada muda sozinho:** as permissões que já existiam ficam em **Todas as equipes**: quem entra pelo AD ou pelo login da empresa continua vendo tudo até o administrador escolher as equipes de cada permissão.

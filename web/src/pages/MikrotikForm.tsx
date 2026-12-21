@@ -6,7 +6,7 @@ import { Button, ErrorBox, Field, Input } from '../ui'
 
 export type MtState = {
   host: string; port: number; user: string; password: string; private_key: string; host_key: string
-  export: boolean; export_sensitive: boolean; binary: boolean; backup_password: string
+  export: boolean; export_sensitive: boolean; binary: boolean; backup_password: string; backup_password_again?: string
   password_set?: boolean; key_set?: boolean; backup_password_set?: boolean
 }
 export type MtView = Partial<MtState>
@@ -32,6 +32,7 @@ export function mtCheck(m: MtState) {
   if (!m.export && !m.export_sensitive && !m.binary) return 'Escolha pelo menos um item para salvar.'
   if (m.binary && !m.backup_password && !m.backup_password_set) return 'Defina a senha do arquivo .backup.'
   if (m.binary && m.backup_password && m.backup_password.length < 8) return 'A senha do .backup precisa ter pelo menos 8 caracteres.'
+  if (m.binary && m.backup_password && m.backup_password !== (m.backup_password_again ?? '')) return 'As senhas do .backup não conferem.'
   if (!m.host_key) return 'Teste a conexão e confirme a impressão digital do roteador.'
   return ''
 }
@@ -89,6 +90,12 @@ export function MikrotikSection({ mt, setMt, agentId, jobId }: { mt: MtState; se
       {mt.binary && (
         <Field label="Senha do .backup" hint={mt.backup_password_set ? 'Deixe em branco para manter a senha salva. GUARDE esta senha: sem ela o .backup não restaura.' : 'Mínimo de 8 caracteres. GUARDE esta senha: sem ela o .backup não restaura.'}>
           <Input type="password" autoComplete="new-password" value={mt.backup_password} onChange={(e) => set({ backup_password: e.target.value })} />
+        </Field>
+      )}
+      {mt.binary && !!mt.backup_password && (
+        <Field label="Confirme a senha do .backup">
+          <Input type="password" autoComplete="new-password" value={mt.backup_password_again ?? ''} onChange={(e) => set({ backup_password_again: e.target.value })} />
+          {!!mt.backup_password_again && mt.backup_password_again !== mt.backup_password && <span className="mt-1 block text-xs text-danger">As senhas não conferem.</span>}
         </Field>
       )}
 

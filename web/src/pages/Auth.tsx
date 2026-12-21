@@ -115,6 +115,7 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
   const { brand } = useBrand()
   const [f, setF] = useState({ username: '', password: '' })
   const [code, setCode] = useState('')
+  const [trust, setTrust] = useState(false)
   const [step, setStep] = useState<'pass' | '2fa'>('pass')
   const [mfa, setMfa] = useState<{ method: string; hint?: string; sendError?: string }>({ method: 'totp' })
   const [note, setNote] = useState('')
@@ -141,7 +142,7 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
         const r = await api<{ needs_2fa: boolean; method?: string; email_hint?: string; send_error?: string }>('POST', '/api/login', f)
         if (r.needs_2fa) { setMfa({ method: r.method ?? 'totp', hint: r.email_hint, sendError: r.send_error }); setNote(''); setStep('2fa') } else onDone()
       } else {
-        await api('POST', '/api/login/2fa', { code }); onDone()
+        await api('POST', '/api/login/2fa', { code, trust }); onDone()
       }
     } catch (x) {
       const ex = x as ApiError
@@ -162,6 +163,10 @@ export function Login({ onDone, footer }: { onDone: () => void; footer: ReactNod
             <span className="sr-only">Código de verificação</span>
             <Input autoFocus inputMode="text" autoComplete="one-time-code" spellCheck={false} placeholder="000000" value={code} onChange={(e) => setCode(e.target.value)} required
               className="h-14 text-center font-mono text-2xl tracking-[0.35em] placeholder:text-border" />
+          </label>
+          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--primary)]" checked={trust} onChange={(e) => setTrust(e.target.checked)} />
+            <span><span className="font-medium">Confiar neste dispositivo por 30 dias</span><span className="block text-xs text-muted">Neste navegador, o código não é pedido de novo por 30 dias (a senha continua). Não marque em computador compartilhado.</span></span>
           </label>
           <ErrorBox message={err} />
           <Button className="h-11 w-full text-base" disabled={busy}>{busy ? <><Spinner className="h-4 w-4" />Verificando…</> : 'Verificar'}</Button>

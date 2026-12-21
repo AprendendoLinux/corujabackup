@@ -28,15 +28,16 @@ export default function Jobs({ me }: { me: User }) {
   const [edit, setEdit] = useState<Job | 'new' | null>(null)
   const canEdit = me.role !== 'viewer'
   const isAdmin = me.role === 'admin'
+  const canNotify = canEdit // 0.0.90: o operador cuida dos avisos e dos responsáveis da equipe dele
   // responsáveis pelos roteadores MikroTik com backup individual (0.0.85)
   const [owners, setOwners] = useState<OwnersView>(emptyOwners)
   const [lists, setLists] = useState<Channel[]>([])
   const [ownersOf_, setOwnersOf] = useState<Job | null>(null)
   const loadOwners = useCallback(() => {
-    if (!isAdmin) return
+    if (!canNotify) return
     api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
     api<OwnersView>('GET', '/api/agents/notify').then(setOwners).catch(() => {})
-  }, [isAdmin])
+  }, [canNotify])
   useEffect(() => { loadOwners() }, [loadOwners])
 
   // até o agente começar, o job recém-disparado não tem execução "em andamento": acompanha de perto por um tempo
@@ -105,7 +106,7 @@ export default function Jobs({ me }: { me: User }) {
                 <tr key={j.id} className="border-b border-border align-top last:border-0">
                   <td className="p-3">
                     <b>{j.name}</b> {!j.enabled && <Badge tone="off">Pausado</Badge>}
-                    {isAdmin && isRouter(j) && (() => {
+                    {canNotify && isRouter(j) && (() => {
                       const own = ownersOf(owners.routers, j.id, lists)
                       return own.length > 0
                         ? <span className="ml-1 text-xs text-muted" title="Responsáveis por este roteador: têm ele nos resumos">🔔 {own.map((c) => c.name).join(', ')}</span>
@@ -121,7 +122,7 @@ export default function Jobs({ me }: { me: User }) {
                     <Actions>
                       {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group') ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
                       <IconButton icon="historico" label="Histórico" href={`#/historico?job=${j.id}`} />
-                      {isAdmin && isRouter(j) && <IconButton icon="notificacoes" label="Responsáveis por este roteador" onClick={() => setOwnersOf(j)} />}
+                      {canNotify && isRouter(j) && <IconButton icon="notificacoes" label="Responsáveis por este roteador" onClick={() => setOwnersOf(j)} />}
                       {canEdit && (<>
                         <IconButton icon="editar" label="Editar" onClick={() => setEdit(j)} />
                         <IconButton icon={j.enabled ? 'pausar' : 'ativar'} label={j.enabled ? 'Pausar' : 'Ativar'} onClick={() => act(() => api('PATCH', `/api/jobs/${j.id}`, { enabled: !j.enabled }))} />
@@ -137,9 +138,9 @@ export default function Jobs({ me }: { me: User }) {
       </Card>
 
       {edit && <Modal wide title={edit === 'new' ? 'Novo job' : `Editar "${edit.name}"`} onClose={() => setEdit(null)}>
-        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} isAdmin={isAdmin} onDone={() => { setEdit(null); load() }} />
+        <JobForm job={edit === 'new' ? null : edit} steps={edit === 'new' ? [] : stepsOf(edit.id)} agents={agents.filter((a) => !a.revoked_at)} clouds={clouds.filter((c) => c.status === 'connected')} isAdmin={canNotify} onDone={() => { setEdit(null); load() }} />
       </Modal>}
-      {ownersOf_ && <RouterOwners job={ownersOf_} lists={lists} view={owners} onClose={() => setOwnersOf(null)} onSaved={() => { setOwnersOf(null); loadOwners() }} />}
+      {ownersOf_ && <RouterOwners job={ownersOf_} lists={lists.filter((c) => !c.team_id || c.team_id === agents.find((a) => a.id === ownersOf_.agent_id)?.team_id)} view={owners} onClose={() => setOwnersOf(null)} onSaved={() => { setOwnersOf(null); loadOwners() }} />}
     </div>
   )
 }
@@ -261,7 +262,7 @@ function JobRecipients({ lists, value, onChange }: { lists: Channel[]; value: Re
 }
 
 function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { job: Job | null; steps: Job[]; agents: Agent[]; clouds: CloudAccount[]; isAdmin: boolean; onDone: () => void }) {
-  // aviso de cada execução deste job (só administradores, 0.0.85): os destinatários e o que cada um recebe
+  // aviso de cada execução deste job (0.0.85; desde a 0.0.90 também o operador, com os destinatários da equipe)
   const [notify, setNotify] = useState<NotifyState>({ recipients: [], attach_pdf: true, attach_logs: true, off: false, apply_agent: false })
   const [notifyLoaded, setNotifyLoaded] = useState<string>('')
   const [lists, setLists] = useState<Channel[]>([])
@@ -707,7 +708,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
               ))}
             </div>
             {!notify.off && (<>
-              <JobRecipients lists={lists} value={notify.recipients} onChange={(recipients) => setNotify({ ...notify, recipients })} />
+              <JobRecipients lists={lists.filter((c) => !c.team_id || c.team_id === agents.find((a) => a.id === f.agent_id)?.team_id)} value={notify.recipients} onChange={(recipients) => setNotify({ ...notify, recipients })} />
               {notify.recipients.length === 0 && <p className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">Nenhum destinatário marcado: <b>ninguém será avisado</b> das execuções deste job.</p>}
               {notify.recipients.some((r) => r.events.length === 0) && <p className="text-xs text-danger">Marque falhas, avisos e/ou sucessos para cada destinatário (sem nenhum, ele sai do job).</p>}
               <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">

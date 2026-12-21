@@ -35,14 +35,15 @@ export default function Agents({ me }: { me: User }) {
   const [modal, setModal] = useState(false)
   const canEdit = me.role !== 'viewer'
   const isAdmin = me.role === 'admin'
+  const canNotify = canEdit // 0.0.90: o operador cuida dos responsáveis das máquinas da equipe dele
   const [lists, setLists] = useState<Channel[]>([])
   const [notify, setNotify] = useState<OwnersView>(emptyOwners)
   const [notifyOf, setNotifyOf] = useState<Agent | null>(null)
   const loadNotify = useCallback(() => {
-    if (!isAdmin) return
+    if (!canNotify) return
     api<{ channels: Channel[] }>('GET', '/api/notifications/channels').then((r) => setLists(r.channels)).catch(() => {})
     api<OwnersView>('GET', '/api/agents/notify').then(setNotify).catch(() => {})
-  }, [isAdmin])
+  }, [canNotify])
   useEffect(() => { loadNotify() }, [loadNotify])
 
   // equipes (0.0.87): o administrador vê e muda a equipe de cada agente; os outros veem as equipes deles
@@ -108,7 +109,7 @@ export default function Agents({ me }: { me: User }) {
                   {teams.length > 0 && (teamName(a.team_id)
                     ? <div className="mt-0.5 text-xs font-normal text-muted" title="A equipe do agente: quem é dela vê e gerencia este agente e os jobs dele">👥 {teamName(a.team_id)}</div>
                     : isAdmin && <button type="button" className="mt-0.5 block text-left text-xs font-normal text-muted hover:text-accent hover:underline" title="Sem equipe: só quem enxerga todas as equipes vê este agente" onClick={() => setTeamOf(a)}>👥 sem equipe</button>)}
-                  {isAdmin && !a.revoked_at && (() => {
+                  {canNotify && !a.revoked_at && (() => {
                     const own = ownersOf(notify.agents, a.id, lists)
                     return own.length > 0
                       ? <div className="mt-0.5 text-xs font-normal text-muted" title="Responsáveis: recebem o aviso de offline e de volta, e têm este agente nos resumos">🔔 {own.map((c) => c.name).join(', ')}</div>
@@ -129,7 +130,7 @@ export default function Agents({ me }: { me: User }) {
                 <td className="p-3 text-right whitespace-nowrap">
                   {canEdit && <Actions>
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}
-                    {isAdmin && <IconButton icon="notificacoes" label="Responsáveis por este agente" onClick={() => setNotifyOf(a)} />}
+                    {canNotify && <IconButton icon="notificacoes" label="Responsáveis por este agente" onClick={() => setNotifyOf(a)} />}
                     {isAdmin && teams.length > 0 && <IconButton icon="usuarios" label="Equipe do agente" onClick={() => setTeamOf(a)} />}
                     {isAdmin && !a.revoked_at && (a.paused_at
                       ? <IconButton icon="ativar" label="Retomar (tirar da manutenção)" onClick={() => resume(a)} />
@@ -163,7 +164,7 @@ export default function Agents({ me }: { me: User }) {
       )}
 
       {teamOf && <AgentTeam agent={teamOf} teams={teams} onClose={() => setTeamOf(null)} onSaved={() => { setTeamOf(null); load() }} />}
-      {notifyOf && <AgentNotify agent={notifyOf} lists={lists} view={notify} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify(); load() }} />}
+      {notifyOf && <AgentNotify agent={notifyOf} lists={lists.filter((c) => !c.team_id || c.team_id === notifyOf.team_id)} view={notify} onClose={() => setNotifyOf(null)} onSaved={() => { setNotifyOf(null); loadNotify(); load() }} />}
 
       {modal && (
         <Modal wide title="Novo agente" onClose={() => { setModal(false); load() }}>
@@ -193,6 +194,7 @@ function AgentTeam({ agent, teams, onClose, onSaved }: { agent: Agent; teams: Te
             {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </Field>
+        {!!agent.team_id && team !== agent.team_id && <p className="text-xs text-accent">Ao salvar, os responsáveis por este agente e os destinatários dos avisos dos jobs dele que são da equipe {teams.find((t) => t.id === agent.team_id)?.name ?? 'antiga'} saem. Os do sistema continuam.</p>}
         <ErrorBox message={err} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancelar</Button>

@@ -70,17 +70,17 @@ func TestResponsaveisPorAgenteERoteador(t *testing.T) {
 		t.Fatalf("sem responsáveis: %v", all)
 	}
 
-	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-dest", "password": pw, "role": "operator"})
+	adm.mustOK("POST", "/api/users", map[string]string{"username": "oper-dest", "password": pw, "role": "viewer"} /* 0.0.90: o operador cuida das notificações da equipe; o leitor, não */)
 	op := e.client()
 	op.mustOK("POST", "/api/login", map[string]string{"username": "oper-dest", "password": pw})
 	if code, _ := op.do("GET", "/api/agents/notify", nil); code != 403 {
-		t.Errorf("operador vendo os responsáveis: %d", code)
+		t.Errorf("leitor vendo os responsáveis: %d", code)
 	}
 	if code, _ := op.do("PUT", path, map[string]any{"channel_ids": []int{l1}}); code != 403 {
-		t.Errorf("operador gravando os responsáveis: %d", code)
+		t.Errorf("leitor gravando os responsáveis: %d", code)
 	}
 	if code, _ := op.do("PUT", "/api/jobs/"+itoa(int(rj))+"/owners", map[string]any{"channel_ids": []int{l1}}); code != 403 {
-		t.Errorf("operador gravando os responsáveis pelo roteador: %d", code)
+		t.Errorf("leitor gravando os responsáveis pelo roteador: %d", code)
 	}
 }
 

@@ -4,9 +4,10 @@ import React, { FormEvent, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Button, Card, ErrorBox, Field, Input } from '../ui'
 import { confirmar } from '../Dialogs'
+import { TeamChip, TeamPick, firstTeam, useNotifyTeams } from './NotifyTeams'
 
 export type MailView = { configured: boolean; host: string; port: number; security: string; auth: string; user: string; has_password: boolean; from: string; from_name: string; reply_to: string; skip_verify: boolean }
-export type SenderItem = { id: number; name: string; is_default: boolean; used_by: string[]; mail?: MailView; has_token?: boolean }
+export type SenderItem = { id: number; name: string; is_default: boolean; used_by: string[]; mail?: MailView; has_token?: boolean; team_id?: number }
 
 export type SendersView = {
   mail: MailView
@@ -14,6 +15,7 @@ export type SendersView = {
   email_2fa_users: number
   mail_senders: SenderItem[]
   telegram_senders: SenderItem[]
+  system_default?: { mail: boolean; telegram: boolean } // 0.0.90: se o padrão do sistema existe (a equipe sem remetente próprio usa ele)
 }
 
 const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
@@ -41,10 +43,11 @@ function mailBody(v: MailView) {
   return { host: v.host, port: v.port, security: v.security, auth: v.auth, user: v.user, password: '', from: v.from, from_name: v.from_name, reply_to: v.reply_to, skip_verify: v.skip_verify }
 }
 
-// senderLabel é o nome de um remetente para os seletores e avisos ("Padrão (SMTP principal)").
-export function senderLabel(list: SenderItem[], id: number): string {
-  const d = list.find((x) => x.is_default)
-  const def = d ? `Padrão (${d.name})` : 'Padrão'
+// senderLabel é o nome de um remetente para os seletores e avisos ("Padrão (SMTP principal)"). Desde a 0.0.90, o padrão
+// de um destinatário de equipe é o da equipe; sem ele, o do sistema.
+export function senderLabel(list: SenderItem[], id: number, team = 0): string {
+  const d = list.find((x) => x.is_default && (x.team_id ?? 0) === team) ?? (team ? list.find((x) => x.is_default && !x.team_id) : undefined)
+  const def = d ? `Padrão (${d.name})` : team ? 'Padrão do sistema' : 'Padrão'
   if (id === 0) return def
   return list.find((x) => x.id === id)?.name ?? def
 }
@@ -56,10 +59,18 @@ function UsedBy({ s, kind }: { s: SenderItem; kind: 'mail' | 'telegram' }) {
 }
 
 export default function Senders({ view, reload }: { view: SendersView; reload: () => void }) {
+  const { isAdmin } = useNotifyTeams()
   return (
     <div className="space-y-8">
+      {!isAdmin && (
+        <div className="rounded-lg border border-border bg-bg px-4 py-3 text-sm text-muted">
+          Os remetentes da sua equipe. Sem um próprio, os avisos da equipe saem pelo <b className="text-text">padrão do sistema</b>
+          {' '}(e-mail: {view.system_default?.mail ? 'configurado' : 'não configurado'}; Telegram: {view.system_default?.telegram ? 'configurado' : 'não configurado'}), mantido pelo administrador.
+          Cadastre um próprio para os avisos saírem pelo SMTP ou pelo bot da equipe.
+        </div>
+      )}
       <SenderSection kind="mail" title="E-mail (SMTP)" items={view.mail_senders} reload={reload} users2FA={view.email_2fa_users}
-        help={<>Os servidores que enviam os e-mails do sistema. O <b>padrão</b> manda para os destinatários sem remetente escolhido e envia os códigos da verificação em duas etapas por e-mail. Para um cliente receber pelo SMTP dele, cadastre outro aqui e escolha-o no destinatário.</>} />
+        help={!isAdmin ? <>Os servidores que enviam os e-mails da sua equipe. O <b>padrão da equipe</b> manda para os destinatários dela sem remetente escolhido. Para um cliente receber pelo SMTP dele, cadastre outro aqui e escolha-o no destinatário.</> : <>Os servidores que enviam os e-mails do sistema. O <b>padrão</b> manda para os destinatários sem remetente escolhido e envia os códigos da verificação em duas etapas por e-mail. Para um cliente receber pelo SMTP dele, cadastre outro aqui e escolha-o no destinatário.</>} />
       <SenderSection kind="telegram" title="Bots do Telegram" items={view.telegram_senders} reload={reload} users2FA={0}
         help={<>Crie cada bot com o <b>@BotFather</b> no Telegram e cole o token aqui. O <b>padrão</b> manda para os destinatários sem bot escolhido. Quem recebe fica em <b>Destinatários</b>; cada pessoa precisa mandar uma mensagem (<code>/start</code>) ao bot que vai falar com ela, e, num grupo, o bot precisa estar no grupo.</>} />
     </div>
@@ -69,7 +80,11 @@ export default function Senders({ view, reload }: { view: SendersView; reload: (
 function SenderSection({ kind, title, help, items, users2FA, reload }: { kind: 'mail' | 'telegram'; title: string; help: React.ReactNode; items: SenderItem[]; users2FA: number; reload: () => void }) {
   const [adding, setAdding] = useState(false)
   const [msg, setMsg] = useState('')
-  const empty = items.length === 0
+  // o operador sem remetente próprio usa o do sistema: o formulário só abre quando ele pede (0.0.90)
+  const { isAdmin } = useNotifyTeams()
+  const empty = items.length === 0 && isAdmin
+  // o padrão só sai depois de outro da mesma equipe virar o padrão (0.0.90: cada equipe tem o dela)
+  const sameTeam = (s: SenderItem) => items.filter((x) => (x.team_id ?? 0) === (s.team_id ?? 0)).length
   const done = (text: string) => { setAdding(false); setMsg(text); reload() }
   return (
     <section className="space-y-3">
@@ -78,6 +93,7 @@ function SenderSection({ kind, title, help, items, users2FA, reload }: { kind: '
           <h2 className="text-lg font-semibold">{title}</h2>
           <p className="text-sm text-muted">{help}</p>
         </div>
+        {items.length === 0 && !isAdmin && !adding && <span className="text-sm text-muted">Sem {kind === 'mail' ? 'servidor SMTP' : 'bot'} próprio: usa o padrão do sistema.</span>}
         {!empty && !adding && <Button onClick={() => { setMsg(''); setAdding(true) }}>{kind === 'mail' ? '+ Novo servidor SMTP' : '+ Novo bot'}</Button>}
       </div>
       {msg && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{msg}</div>}
@@ -85,8 +101,8 @@ function SenderSection({ kind, title, help, items, users2FA, reload }: { kind: '
         ? <MailForm item={null} first={empty} onCancel={empty ? undefined : () => setAdding(false)} onDone={done} />
         : <BotForm item={null} first={empty} onCancel={empty ? undefined : () => setAdding(false)} onDone={done} />)}
       {items.map((s) => kind === 'mail'
-        ? <MailCard key={s.id} s={s} many={items.length > 1} users2FA={users2FA} reload={reload} />
-        : <BotCard key={s.id} s={s} many={items.length > 1} reload={reload} />)}
+        ? <MailCard key={s.id} s={s} many={sameTeam(s) > 1} users2FA={s.team_id ? 0 : users2FA} reload={reload} />
+        : <BotCard key={s.id} s={s} many={sameTeam(s) > 1} reload={reload} />)}
     </section>
   )
 }
@@ -112,7 +128,8 @@ function CardHead({ s, ready }: { s: SenderItem; ready: boolean }) {
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h3 className="font-semibold">{s.name}</h3>
-        {s.is_default && <Badge tone="ok">Padrão</Badge>}
+        {s.is_default && <Badge tone="ok">{s.team_id ? 'Padrão da equipe' : 'Padrão'}</Badge>}
+        <TeamChip id={s.team_id} />
       </div>
       {ready ? <span className="rounded-full bg-ok/15 px-3 py-1 text-xs font-semibold text-ok">● Pronto para enviar</span>
         : <span className="rounded-full bg-danger/15 px-3 py-1 text-xs font-semibold text-danger">● Incompleto</span>}
@@ -180,6 +197,8 @@ function MailForm({ item, first, onCancel, onDone }: { item: SenderItem | null; 
   const [err, setErr] = useState('')
   const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setTested(false); setRes(null) }
   const body = () => ({ ...f, port: Number(f.port) || 0 })
+  const ctx = useNotifyTeams()
+  const [team, setTeam] = useState(() => firstTeam(ctx))
   const portKnown = PORTS.some(([p]) => p === Number(f.port))
   async function test() {
     setErr(''); setRes(null); setBusy('test')
@@ -194,7 +213,7 @@ function MailForm({ item, first, onCancel, onDone }: { item: SenderItem | null; 
     setBusy('save')
     try {
       if (item) await api('PUT', `/api/notify/senders/mail/${item.id}`, body())
-      else await api('POST', '/api/notify/senders/mail/new', body())
+      else await api('POST', '/api/notify/senders/mail/new', { ...body(), team_id: team })
       onDone(item ? `Remetente "${f.name}" salvo.` : `Remetente "${f.name}" cadastrado.${first ? '' : ' Escolha-o nos destinatários que devem receber por ele.'}`)
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
@@ -204,6 +223,7 @@ function MailForm({ item, first, onCancel, onDone }: { item: SenderItem | null; 
         <h3 className="font-semibold">{item ? `Editar "${item.name}"` : first ? 'Configurar o envio de e-mail' : 'Novo servidor SMTP'}</h3>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="sm:col-span-2"><Field label="Nome do remetente" hint="Para identificar no Coruja. Ex.: SMTP principal, SMTP do Cliente A."><Input value={f.name} onChange={(e) => set({ name: e.target.value })} maxLength={100} required /></Field></div>
+          {!item && <div className="sm:col-span-2"><TeamPick value={team} onChange={setTeam} what="o remetente (e os destinatários dela mandam por ele)" /></div>}
           <div className="sm:col-span-2"><Field label="Servidor SMTP (nome ou IP)"><Input value={f.host} onChange={(e) => set({ host: e.target.value })} placeholder="smtp.suaempresa.com.br" required /></Field></div>
           <Field label="Porta">
             <select className={sel} value={portKnown ? String(f.port) : 'outra'} onChange={(e) => { const p = PORTS.find(([n]) => String(n) === e.target.value); set(p ? { port: p[0], security: p[1] } : { port: 2525 }) }}>
@@ -295,11 +315,13 @@ function BotForm({ item, first, onCancel, onDone }: { item: SenderItem | null; f
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   const hasToken = !!item?.has_token
+  const ctx = useNotifyTeams()
+  const [team, setTeam] = useState(() => firstTeam(ctx))
   async function save(e: FormEvent) {
     e.preventDefault(); setErr(''); setBusy('save')
     try {
       if (item) await api('PUT', `/api/notify/senders/telegram/${item.id}`, { name, token })
-      else await api('POST', '/api/notify/senders/telegram/new', { name, token })
+      else await api('POST', '/api/notify/senders/telegram/new', { name, token, team_id: team })
       onDone(item ? `Bot "${name}" salvo.` : `Bot "${name}" cadastrado.${first ? '' : ' Escolha-o nos destinatários que devem receber por ele (cada pessoa precisa mandar /start a este bot).'}`)
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
@@ -316,6 +338,7 @@ function BotForm({ item, first, onCancel, onDone }: { item: SenderItem | null; f
         <h3 className="font-semibold">{item ? `Editar "${item.name}"` : first ? 'Configurar o bot do Telegram' : 'Novo bot'}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nome do bot" hint="Para identificar no Coruja. Ex.: Bot principal, Bot do Cliente A."><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required /></Field>
+          {!item && <div className="sm:col-span-2"><TeamPick value={team} onChange={setTeam} what="o bot (e os destinatários dela mandam por ele)" /></div>}
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1 basis-48"><Field label="Token do bot" hint={hasToken ? 'Token salvo. Deixe vazio para manter.' : 'Ex.: 123456789:AAH…'}><Input type="password" autoComplete="off" value={token} placeholder={hasToken ? '••••••••' : ''} onChange={(e) => { setToken(e.target.value); setRes(null) }} /></Field></div>
             <Button type="button" variant="ghost" onClick={test} disabled={busy !== '' || (!token && !hasToken)}>{busy === 'token' ? 'Testando…' : 'Testar o token'}</Button>

@@ -147,6 +147,7 @@ export type Channel = {
   emails: string[]; telegram: string[]
   mail_sender: number; tg_sender: number // remetente escolhido (0 = o padrão; 0.0.83)
   legacy?: { own_server?: string; own_bot?: boolean } // canal de antes dos remetentes, com SMTP ou bot próprios
+  team_id?: number // 0.0.90: a equipe (0 = do sistema)
 }
 export type Rule = {
   id: number; name: string; event: string; enabled: boolean; job_ids: number[]; channel_ids: number[]

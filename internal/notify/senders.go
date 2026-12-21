@@ -98,16 +98,22 @@ func DefaultName(kind string) string {
 
 // loadSender lê a configuração de um remetente (id 0 = o padrão do tipo). Sem nenhum remetente na tabela (banco antes
 // da conversão), lê o formato antigo em settings. Devolve o nome e se achou.
-func loadSender(ctx context.Context, st *store.Store, box *secrets.Box, kind string, id int64, dst any) (string, bool, error) {
+//
+// team (0.0.90): a equipe de quem manda. Um remetente escolhido só vale se for dela ou do sistema; sem escolha, vale o
+// padrão da equipe e, se ela não tiver, o padrão do sistema. Um remetente de outra equipe nunca é usado.
+func loadSender(ctx context.Context, st *store.Store, box *secrets.Box, kind string, team, id int64, dst any) (string, bool, error) {
 	var x *store.Sender
 	var err error
 	if id > 0 {
-		if x, err = st.GetSender(ctx, id); err == nil && x.Kind != kind {
+		if x, err = st.GetSender(ctx, id); err == nil && (x.Kind != kind || (team != anyTeam && x.TeamID != 0 && x.TeamID != team)) {
 			err = store.ErrNotFound
 		}
 	}
-	if id <= 0 || errors.Is(err, store.ErrNotFound) { // sem escolha (ou o escolhido sumiu): o padrão
-		x, err = st.DefaultSender(ctx, kind)
+	if id <= 0 || errors.Is(err, store.ErrNotFound) { // sem escolha (ou o escolhido sumiu): o padrão da equipe ou o do sistema
+		x, err = st.TeamDefaultSender(ctx, max(team, 0), kind)
+		if team > 0 && errors.Is(err, store.ErrNotFound) {
+			x, err = st.DefaultSender(ctx, kind)
+		}
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		ok, err := loadSealed(ctx, st, box, keyOf(kind), dst)
@@ -129,10 +135,20 @@ func LoadMail(ctx context.Context, st *store.Store, box *secrets.Box) (EmailConf
 	return c, ok, err
 }
 
-// LoadMailID lê um remetente de e-mail (0 = o padrão; um que não existe mais também cai no padrão) e o nome dele.
+// anyTeam: ler exatamente o remetente pedido, de qualquer equipe (a tela de remetentes, que já conferiu o escopo).
+const anyTeam = -1
+
+// LoadMailID lê um remetente de e-mail pelo id, de qualquer equipe (0 = o padrão do sistema; um que não existe mais
+// também cai nele) e o nome dele. É o das telas, que já conferiram que a pessoa vê o remetente; o envio usa LoadMailIn.
 func LoadMailID(ctx context.Context, st *store.Store, box *secrets.Box, id int64) (EmailConfig, string, bool, error) {
+	return LoadMailIn(ctx, st, box, anyTeam, id)
+}
+
+// LoadMailIn é o LoadMailID de quem é de uma equipe (0.0.90): o escolhido (da equipe ou do sistema), senão o padrão da
+// equipe, senão o do sistema.
+func LoadMailIn(ctx context.Context, st *store.Store, box *secrets.Box, team, id int64) (EmailConfig, string, bool, error) {
 	var c EmailConfig
-	name, ok, err := loadSender(ctx, st, box, SenderMail, id, &c)
+	name, ok, err := loadSender(ctx, st, box, SenderMail, team, id, &c)
 	return c, name, ok && c.Host != "" && c.From != "", err
 }
 
@@ -148,10 +164,15 @@ func LoadBot(ctx context.Context, st *store.Store, box *secrets.Box) (TelegramBo
 	return b, ok, err
 }
 
-// LoadBotID lê um bot (0 = o padrão; um que não existe mais também cai no padrão) e o nome dele.
+// LoadBotID lê um bot pelo id, de qualquer equipe (0 = o padrão do sistema), como LoadMailID.
 func LoadBotID(ctx context.Context, st *store.Store, box *secrets.Box, id int64) (TelegramBot, string, bool, error) {
+	return LoadBotIn(ctx, st, box, anyTeam, id)
+}
+
+// LoadBotIn é o LoadBotID de quem é de uma equipe (0.0.90).
+func LoadBotIn(ctx context.Context, st *store.Store, box *secrets.Box, team, id int64) (TelegramBot, string, bool, error) {
 	var b TelegramBot
-	name, ok, err := loadSender(ctx, st, box, SenderTelegram, id, &b)
+	name, ok, err := loadSender(ctx, st, box, SenderTelegram, team, id, &b)
 	return b, name, ok && b.Token != "", err
 }
 
@@ -183,13 +204,18 @@ func saveDefault(ctx context.Context, st *store.Store, box *secrets.Box, kind st
 
 // SaveSender cria (id 0) ou altera um remetente e mantém o espelho do padrão. Devolve o id.
 func SaveSender(ctx context.Context, st *store.Store, box *secrets.Box, kind string, id int64, name string, v any) (int64, error) {
+	return SaveSenderIn(ctx, st, box, 0, kind, id, name, v)
+}
+
+// SaveSenderIn é o SaveSender de uma equipe (0.0.90; team vale só na criação: o remetente não muda de equipe).
+func SaveSenderIn(ctx context.Context, st *store.Store, box *secrets.Box, team int64, kind string, id int64, name string, v any) (int64, error) {
 	raw, _ := json.Marshal(v)
 	sealed, err := box.Seal(string(raw))
 	if err != nil {
 		return 0, err
 	}
 	if id == 0 {
-		if id, err = st.CreateSender(ctx, kind, name, sealed); err != nil {
+		if id, err = st.CreateSenderIn(ctx, team, kind, name, sealed); err != nil {
 			return 0, err
 		}
 	} else if err := st.UpdateSender(ctx, id, name, sealed); err != nil {

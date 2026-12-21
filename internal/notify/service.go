@@ -666,7 +666,7 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 		if err := json.Unmarshal([]byte(plain), &c); err != nil {
 			return "", false, err
 		}
-		return s.sendContact(ctx, c, m)
+		return s.sendContact(ctx, ch.TeamID, c, m)
 	case "email":
 		cfg, to, err := s.mailFor(ctx, plain)
 		if err != nil {
@@ -695,7 +695,7 @@ func (s *Service) dispatch(ctx context.Context, ch *store.Channel, m *message) (
 }
 
 // sendContact manda pelo e-mail e pelo Telegram do destinatário. Repete só se nada chegou; entrega parcial fica anotada.
-func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note string, retry bool, err error) {
+func (s *Service) sendContact(ctx context.Context, team int64, c Contact, m *message) (note string, retry bool, err error) {
 	total, ok := 0, 0
 	var problems []string
 	var first error
@@ -709,7 +709,7 @@ func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note 
 	}
 	if len(c.Emails) > 0 {
 		total++
-		cfg, _, ready, e := LoadMailID(ctx, s.Store, s.Box, c.MailSender) // o remetente do destinatário (0.0.83)
+		cfg, _, ready, e := LoadMailIn(ctx, s.Store, s.Box, team, c.MailSender) // o remetente do destinatário (0.0.83), na equipe dele (0.0.90)
 		switch {
 		case e != nil:
 			fail("e-mail", e, false)
@@ -725,7 +725,7 @@ func (s *Service) sendContact(ctx context.Context, c Contact, m *message) (note 
 	}
 	if len(c.Telegram) > 0 {
 		total += len(c.Telegram)
-		bot, _, ready, e := LoadBotID(ctx, s.Store, s.Box, c.TgSender) // o bot do destinatário (0.0.83)
+		bot, _, ready, e := LoadBotIn(ctx, s.Store, s.Box, team, c.TgSender) // o bot do destinatário (0.0.83), na equipe dele (0.0.90)
 		switch {
 		case e != nil:
 			fail("Telegram", e, false)

@@ -26,6 +26,7 @@ type teamsFixture struct {
 	resAzul, resVerde         int64
 	nasAzul, nasVerde, nasAll int64
 	tokVerde                  int64
+	chVerde, sndVerde         int64 // destinatário e remetente da Verde (0.0.90)
 }
 
 func loginAs(t *testing.T, e *env, adm *client, user, role string) (*client, int64) {
@@ -90,6 +91,13 @@ func newTeamsFixture(t *testing.T) *teamsFixture {
 	if err := e.api.DB.QueryRow("SELECT id FROM enrollment_tokens WHERE name='verde-novo'").Scan(&f.tokVerde); err != nil {
 		t.Fatal(err)
 	}
+	// um destinatário e um remetente da Verde (0.0.90)
+	f.chVerde = int64(f.adm.mustOK("POST", "/api/notifications/channels", map[string]any{"name": "TI da Verde", "emails": []string{"ti@verde.example"}, "team_id": f.verdeTeam})["id"].(float64))
+	sealed, _ := e.api.Box.Seal(`{"token":"123456:verde"}`)
+	var err error
+	if f.sndVerde, err = e.api.Store.CreateSenderIn(context.Background(), f.verdeTeam, "telegram", "Bot da Verde", sealed); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
@@ -105,7 +113,8 @@ func TestEquipesNenhumaRotaVazaOutraEquipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign := map[string]int64{"resAgent": f.agVerde.ID, "resJob": f.jobVerde, "resRun": f.runVerde, "resRestore": f.resVerde, "resCloud": f.nasVerde, "resToken": f.tokVerde}
+	foreign := map[string]int64{"resAgent": f.agVerde.ID, "resJob": f.jobVerde, "resRun": f.runVerde, "resRestore": f.resVerde, "resCloud": f.nasVerde, "resToken": f.tokVerde,
+		"resChannel": f.chVerde, "resSender": f.sndVerde}
 	n := 0
 	for _, m := range routeRE.FindAllStringSubmatch(string(src), -1) {
 		method, path, role, guard := m[1], m[2], m[3], m[4]

@@ -268,7 +268,10 @@ func (s *Store) SaveTeam(ctx context.Context, t *Team) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.PruneNotifyLinks(ctx) // 0.0.90: agentes que mudaram de equipe perdem os responsáveis da equipe antiga
 }
 
 // DeleteTeam apaga a equipe: os agentes dela ficam sem equipe, e os membros perdem o acesso a eles (quem não enxerga
@@ -280,6 +283,32 @@ func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	// 0.0.90: os destinatários, os resumos e os remetentes da equipe vão junto (os vínculos dos destinatários saem em
+	// cascata), e os vínculos que ficaram entre equipes diferentes são podados
+	for _, q := range []string{"DELETE FROM notification_channels WHERE team_id=?", "DELETE FROM notification_rules WHERE team_id=?", "DELETE FROM notify_senders WHERE team_id=?"} {
+		if _, err := s.DB.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return s.PruneNotifyLinks(ctx)
+}
+
+// PruneNotifyLinks (0.0.90) apaga os vínculos entre um destinatário de equipe e uma máquina ou job de outra equipe (ou
+// sem equipe): responsáveis por agente, por roteador e destinatários do aviso de cada job. Roda depois de um agente
+// mudar de equipe ou um job mudar de agente. Os destinatários do sistema (team_id 0) valem para qualquer máquina.
+func (s *Store) PruneNotifyLinks(ctx context.Context) error {
+	for _, q := range []string{
+		`DELETE an FROM agent_notify an JOIN agents a ON a.id=an.agent_id JOIN notification_channels c ON c.id=an.channel_id
+  WHERE c.team_id<>0 AND c.team_id<>IFNULL(a.team_id,0)`,
+		`DELETE jr FROM job_recipients jr JOIN jobs j ON j.id=jr.job_id JOIN agents a ON a.id=j.agent_id JOIN notification_channels c ON c.id=jr.channel_id
+  WHERE c.team_id<>0 AND c.team_id<>IFNULL(a.team_id,0)`,
+		`DELETE rn FROM router_notify rn JOIN jobs j ON j.id=rn.job_id JOIN agents a ON a.id=j.agent_id JOIN notification_channels c ON c.id=rn.channel_id
+  WHERE c.team_id<>0 AND c.team_id<>IFNULL(a.team_id,0)`,
+	} {
+		if _, err := s.DB.ExecContext(ctx, q); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -349,7 +378,7 @@ func (s *Store) SetAgentTeam(ctx context.Context, agentID, teamID int64) error {
 			return err
 		}
 	}
-	return nil
+	return s.PruneNotifyLinks(ctx) // 0.0.90: perde os responsáveis da equipe antiga
 }
 
 // SetTokenTeam grava a equipe em que o agente do token vai nascer.

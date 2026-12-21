@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { Agent, Channel, Job, NotifLog, api, ApiError, fmtDate } from '../api'
+import { Agent, Channel, Job, NotifLog, Team, User, api, ApiError, fmtDate } from '../api'
+import { NotifyTeams, TeamChip, TeamPick, firstTeam, fitsTeam, useNotifyTeams } from './NotifyTeams'
 import { OwnedPicker, OwnersView, emptyOwners, isRouter, ownedBy } from './Owners'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
 import { confirmar } from '../Dialogs'
@@ -8,7 +9,10 @@ import Strategy from './Strategy'
 
 type Tab = 'remetentes' | 'canais' | 'resumos' | 'historico'
 
-export default function Notifications() {
+export default function Notifications({ me }: { me: User }) {
+  const isAdmin = me.role === 'admin'
+  const [teams, setTeams] = useState<Team[]>([])
+  useEffect(() => { api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {}) }, [])
   const [tab, setTab] = useState<Tab>('remetentes')
   const [senders, setSenders] = useState<SendersView | null>(null)
   const [channels, setChannels] = useState<Channel[]>([])
@@ -35,10 +39,11 @@ export default function Notifications() {
   }
 
   return (
+    <NotifyTeams.Provider value={{ isAdmin, teams }}>
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Notificações e relatórios</h1>
-        <p className="text-sm text-muted">Quem envia (remetentes), para quem (destinatários) e os resumos consolidados. O aviso de cada execução fica em cada job; o de agente offline, com os responsáveis por ele.</p>
+        <p className="text-sm text-muted">Quem envia (remetentes), para quem (destinatários) e os resumos consolidados. O aviso de cada execução fica em cada job; o de agente offline, com os responsáveis por ele.{!isAdmin && ' Aqui ficam só os da sua equipe; o administrador vê os de todas.'}</p>
       </div>
       <ErrorBox message={err} />
       {info && <div className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm text-ok">{info}</div>}
@@ -47,8 +52,9 @@ export default function Notifications() {
       {tab === 'canais' && <Channels channels={channels} senders={senders} agents={agents} routers={routers} owners={owners} act={act} reload={load} setErr={setErr} setInfo={setInfo} />}
       {tab === 'resumos' && <Strategy channels={channels} />}
       {tab === 'historico' && <History log={log} />}
-      <p className="text-xs text-muted">O endereço usado no link “Ver o log completo” das mensagens fica em <a className="text-primary hover:underline" href="#/sistema">Sistema</a>.</p>
+      {isAdmin && <p className="text-xs text-muted">O endereço usado no link “Ver o log completo” das mensagens fica em <a className="text-primary hover:underline" href="#/sistema">Sistema</a>.</p>}
     </div>
+    </NotifyTeams.Provider>
   )
 }
 
@@ -62,9 +68,12 @@ function Channels({ channels, senders, agents, routers, owners, act, reload, set
       if (r.ok) setInfo(`Teste enviado para "${c.name}". Confira o e-mail e/ou o Telegram (vai um relatório de exemplo; no e-mail, com PDF).`); else setErr(r.error ?? 'Falha no teste')
     } catch (x) { setErr((x as ApiError).message) } finally { setTesting(0) }
   }
-  const noSender = senders && senders.mail_senders.length === 0 && senders.telegram_senders.length === 0
+  // sem remetente: nem da equipe nem o padrão do sistema (que a equipe sem remetente próprio usa, 0.0.90)
+  const noMail = !!senders && senders.mail_senders.length === 0 && !senders.system_default?.mail
+  const noBot = !!senders && senders.telegram_senders.length === 0 && !senders.system_default?.telegram
+  const noSender = noMail && noBot
   // nome do remetente escolhido, só quando há mais de um do tipo (com um só, não há o que mostrar)
-  const via = (list: SenderItem[] | undefined, id: number) => list && list.length > 1 ? <span className="whitespace-nowrap text-xs"> · por {senderLabel(list, id)}</span> : null
+  const via = (list: SenderItem[] | undefined, id: number, team = 0) => list && list.length > 1 ? <span className="whitespace-nowrap text-xs"> · por {senderLabel(list, id, team)}</span> : null
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -78,16 +87,16 @@ function Channels({ channels, senders, agents, routers, owners, act, reload, set
           <Card key={c.id}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 space-y-1">
-                <div className="font-semibold">{c.name}</div>
-                {c.emails.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="E-mail" title="E-mail">✉️</span><span className="min-w-0 break-words">{c.emails.join(', ')}{via(senders?.mail_senders, c.mail_sender)}</span></div>}
-                {c.telegram.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Telegram" title="Telegram">✈️</span><span className="min-w-0 break-words leading-5"><span className="font-mono text-xs">{c.telegram.join(', ')}</span>{via(senders?.telegram_senders, c.tg_sender)}</span></div>}
+                <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{c.name}</span><TeamChip id={c.team_id} /></div>
+                {c.emails.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="E-mail" title="E-mail">✉️</span><span className="min-w-0 break-words">{c.emails.join(', ')}{via(senders?.mail_senders, c.mail_sender, c.team_id)}</span></div>}
+                {c.telegram.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Telegram" title="Telegram">✈️</span><span className="min-w-0 break-words leading-5"><span className="font-mono text-xs">{c.telegram.join(', ')}</span>{via(senders?.telegram_senders, c.tg_sender, c.team_id)}</span></div>}
                 {(() => {
                   const names = [...agents.filter((a) => ownedBy(owners.agents, c.id).includes(a.id)).map((a) => a.name), ...routers.filter((j) => ownedBy(owners.routers, c.id).includes(j.id)).map((j) => j.name)]
                   return names.length > 0 && <div className="flex gap-1.5 text-sm text-muted"><span aria-label="Responsável por" title="Responsável por">🔔</span><span className="min-w-0 break-words text-xs leading-5">{names.join(' · ')}</span></div>
                 })()}
                 {c.legacy && <div className="text-xs text-accent">Usa um {c.legacy.own_server ? `servidor SMTP próprio (${c.legacy.own_server})` : 'bot próprio'}, de antes dos remetentes. Edite para passar a usar o remetente central.</div>}
-                {!c.legacy && ((c.emails.length > 0 && senders && senders.mail_senders.length === 0) || (c.telegram.length > 0 && senders && senders.telegram_senders.length === 0)) && (
-                  <div className="text-xs text-accent">{c.emails.length > 0 && senders && senders.mail_senders.length === 0 ? 'O e-mail (SMTP) ainda não está configurado em Remetentes.' : 'O bot do Telegram ainda não está configurado em Remetentes.'}</div>
+                {!c.legacy && ((c.emails.length > 0 && noMail) || (c.telegram.length > 0 && noBot)) && (
+                  <div className="text-xs text-accent">{c.emails.length > 0 && noMail ? 'O e-mail (SMTP) ainda não está configurado em Remetentes.' : 'O bot do Telegram ainda não está configurado em Remetentes.'}</div>
                 )}
               </div>
               {c.enabled ? <Badge tone="ok">Ativo</Badge> : <Badge tone="off">Desativado</Badge>}
@@ -109,7 +118,14 @@ function Channels({ channels, senders, agents, routers, owners, act, reload, set
   )
 }
 
-function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Channel | null; senders: SendersView | null; agents: Agent[]; routers: Job[]; owners: OwnersView; onDone: () => void }) {
+function ChannelForm({ ch, senders, agents: allAgents, routers: allRouters, owners, onDone }: { ch: Channel | null; senders: SendersView | null; agents: Agent[]; routers: Job[]; owners: OwnersView; onDone: () => void }) {
+  // a equipe do destinatário (0.0.90): na edição, a dele; no novo, a escolhida (ou a única de quem cadastra)
+  const ctx = useNotifyTeams()
+  const [team, setTeam] = useState(() => ch?.team_id ?? firstTeam(ctx))
+  // o destinatário de uma equipe só é responsável pelas máquinas dela e só manda pelos remetentes dela (ou o do sistema)
+  const teamOfAgent = (id: number) => allAgents.find((a) => a.id === id)?.team_id ?? 0
+  const agents = team ? allAgents.filter((a) => a.team_id === team) : allAgents
+  const routers = team ? allRouters.filter((j) => teamOfAgent(j.agent_id) === team) : allRouters
   // agentes e roteadores de que o destinatário é responsável (0.0.85): o mesmo do sino em Agentes e em Jobs
   const [ags, setAgs] = useState<number[]>(() => (ch ? ownedBy(owners.agents, ch.id) : []))
   const [rts, setRts] = useState<number[]>(() => (ch ? ownedBy(owners.routers, ch.id) : []))
@@ -119,8 +135,10 @@ function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Cha
   const [tg, setTg] = useState((ch?.telegram ?? []).join('\n'))
   const [mailSender, setMailSender] = useState(ch?.mail_sender ?? 0)
   const [tgSender, setTgSender] = useState(ch?.tg_sender ?? 0)
-  const mails = senders?.mail_senders ?? []
-  const bots = senders?.telegram_senders ?? []
+  const mails = (senders?.mail_senders ?? []).filter((x) => team ? fitsTeam(x.team_id, team) : !x.team_id)
+  const bots = (senders?.telegram_senders ?? []).filter((x) => team ? fitsTeam(x.team_id, team) : !x.team_id)
+  const noMail = !!senders && mails.length === 0 && !senders.system_default?.mail
+  const noBot = !!senders && bots.length === 0 && !senders.system_default?.telegram
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
   const [tgRes, setTgRes] = useState<{ ok: boolean; text: string } | null>(null)
@@ -129,12 +147,13 @@ function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Cha
     e.preventDefault(); setErr('')
     if (lines(emails).length === 0 && lines(tg).length === 0) { setErr('Informe pelo menos um e-mail ou um ID do Telegram.'); return }
     setBusy('save')
-    const body = { name, emails: lines(emails), telegram: lines(tg), mail_sender: mailSender, tg_sender: tgSender }
+    if (!ch && !ctx.isAdmin && !team) { setErr('Escolha a equipe do destinatário.'); return }
+    const body = { name, emails: lines(emails), telegram: lines(tg), mail_sender: mailSender, tg_sender: tgSender, ...(ch ? {} : { team_id: team }) }
     try {
       let id = ch?.id
       if (ch) await api('PATCH', `/api/notifications/channels/${ch.id}`, body)
       else id = (await api<{ id: number }>('POST', '/api/notifications/channels', body)).id
-      if (agTouched && id) await api('PUT', `/api/notifications/channels/${id}/agents`, { agent_ids: ags, router_job_ids: rts })
+      if (agTouched && id) await api('PUT', `/api/notifications/channels/${id}/agents`, { agent_ids: ags.filter((a) => agents.some((x) => x.id === a)), router_job_ids: rts.filter((r) => routers.some((x) => x.id === r)) })
       onDone()
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy('') }
   }
@@ -144,25 +163,27 @@ function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Cha
     const bad: string[] = []
     for (const id of lines(tg)) {
       try {
-        const r = await api<{ ok: boolean; error?: string }>('POST', '/api/notify/senders/telegram/test', { chat_id: id, id: tgSender })
+        const r = await api<{ ok: boolean; error?: string }>('POST', '/api/notify/senders/telegram/test', { chat_id: id, id: tgSender, team_id: team })
         if (!r.ok) bad.push(`${id}: ${r.error ?? 'falhou'}`)
       } catch (x) { bad.push(`${id}: ${(x as ApiError).message}`) }
     }
     setTgRes(bad.length ? { ok: false, text: bad.join('; ') } : { ok: true, text: 'Mensagem de teste enviada a cada ID.' }); setBusy('')
   }
   const box = 'w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs'
-  const canTg = bots.length > 0
+  const canTg = !noBot
   return (
     <form onSubmit={submit} className="space-y-3 text-sm">
       <Field label="Nome" hint="Uma pessoa, equipe, cliente ou grupo. Ex.: Equipe de TI, Cliente A."><Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Equipe de TI" required /></Field>
-      <Field label="✉️ E-mails" hint={`Um por linha (ou separados por vírgula). Opcional se houver Telegram.${senders && mails.length === 0 ? ' O e-mail (SMTP) ainda não está configurado em Remetentes.' : ''}`}>
+      {!ch && <TeamPick value={team} onChange={(v) => { setTeam(v); setMailSender(0); setTgSender(0); setAgTouched(true); setAgs([]); setRts([]) }} what="o destinatário" />}
+      {ch && <div className="text-xs"><TeamChip id={ch.team_id} /></div>}
+      <Field label="✉️ E-mails" hint={`Um por linha (ou separados por vírgula). Opcional se houver Telegram.${noMail ? ' O e-mail (SMTP) ainda não está configurado em Remetentes.' : ''}`}>
         <textarea className={box} rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder={'ti@suaempresa.com.br\ngerente@suaempresa.com.br'} />
       </Field>
-      {mails.length > 1 && <SenderSelect label="Enviar e-mail por" list={mails} value={mailSender} onChange={setMailSender} hint="O servidor SMTP que manda os e-mails a este destinatário. Ex.: o SMTP do próprio cliente." />}
+      {mails.length > 1 && <SenderSelect label="Enviar e-mail por" list={mails} team={team} value={mailSender} onChange={setMailSender} hint="O servidor SMTP que manda os e-mails a este destinatário. Ex.: o SMTP do próprio cliente." />}
       <Field label="✈️ IDs do Telegram" hint="Um por linha. Pessoa: peça que fale com o @userinfobot para saber o ID e mande uma mensagem ao bot antes. Grupo: adicione o bot ao grupo; o ID é negativo (ex.: -1001234567890). Canal: o @ do canal. Opcional se houver e-mail.">
         <textarea className={box} rows={2} value={tg} onChange={(e) => { setTg(e.target.value); setTgRes(null) }} placeholder={'87646403\n-1001234567890'} />
       </Field>
-      {bots.length > 1 && <SenderSelect label="Enviar Telegram por" list={bots} value={tgSender} onChange={(v) => { setTgSender(v); setTgRes(null) }}
+      {bots.length > 1 && <SenderSelect label="Enviar Telegram por" list={bots} team={team} value={tgSender} onChange={(v) => { setTgSender(v); setTgRes(null) }}
         hint="O bot que fala com este destinatário. Cada pessoa precisa mandar uma mensagem (/start) a esse bot, e, num grupo, ele precisa estar no grupo; se não, o envio falha." />}
       {lines(tg).length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -181,12 +202,12 @@ function ChannelForm({ ch, senders, agents, routers, owners, onDone }: { ch: Cha
 }
 
 // SenderSelect escolhe o remetente do destinatário: o padrão (acompanha se o padrão mudar) ou um remetente fixo.
-function SenderSelect({ label, list, value, onChange, hint }: { label: string; list: SenderItem[]; value: number; onChange: (v: number) => void; hint: string }) {
+function SenderSelect({ label, list, team, value, onChange, hint }: { label: string; list: SenderItem[]; team: number; value: number; onChange: (v: number) => void; hint: string }) {
   const known = value === 0 || list.some((x) => x.id === value)
   return (
     <Field label={label} hint={hint}>
       <select className="w-full rounded-lg border border-border bg-surface px-3 py-2" value={known ? value : 0} onChange={(e) => onChange(Number(e.target.value))}>
-        <option value={0}>{senderLabel(list, 0)}</option>
+        <option value={0}>{senderLabel(list, 0, team)}</option>
         {list.filter((x) => !x.is_default || x.id === value).map((x) => <option key={x.id} value={x.id}>{x.name}{x.is_default ? ' (fixo)' : ''}</option>)}
       </select>
     </Field>

@@ -5,10 +5,11 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Channel, api, ApiError } from '../api'
 import { Button, Card, ErrorBox, Input } from '../ui'
 import { confirmar } from '../Dialogs'
+import { TeamChip, TeamPick, firstTeam, needsPick, useNotifyTeams } from './NotifyTeams'
 
 type Freq = 'daily' | 'weekly' | 'monthly'
 /** Um resumo consolidado: frequência, horário(s), destinatários e o que vai anexo. */
-type Summary = { id: number; name: string; enabled: boolean; freq: Freq; weekday: number; month_day: number; times: string[]; timezone: string; channel_ids: number[]; only_problems: boolean; attach_pdf: boolean; attach_logs: boolean; wait_minutes: number }
+type Summary = { id: number; name: string; enabled: boolean; freq: Freq; weekday: number; month_day: number; times: string[]; timezone: string; channel_ids: number[]; only_problems: boolean; attach_pdf: boolean; attach_logs: boolean; team_id?: number; wait_minutes: number }
 type View = { summaries: Summary[]; agents: Record<string, number[]>; routers: Record<string, number[]> }
 
 const newSummary = (): Summary => ({ id: 0, name: '', enabled: true, freq: 'daily', weekday: 1, month_day: 1, times: ['07:00'], timezone: 'America/Sao_Paulo', channel_ids: [], only_problems: false, attach_pdf: true, attach_logs: true, wait_minutes: 30 })
@@ -136,6 +137,10 @@ function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow }:
   sm: Summary; view: View; channels: Channel[]; tzs: string[]
   onChange: (p: Partial<Summary>) => void; onRemove: () => void; onSendNow: () => void
 }) {
+  // o resumo de uma equipe só vai para destinatários dela; o do sistema, para qualquer um (0.0.90)
+  const ctx = useNotifyTeams()
+  const team = sm.team_id ?? 0
+  const mine = channels.filter((c) => !team || c.team_id === team)
   const setFreq = (f: Freq) => onChange({ freq: f, times: f === 'daily' ? sm.times : sm.times.slice(0, 1).concat(sm.times.length ? [] : ['07:00']) })
   return (
     <div className="rounded-xl border border-border p-4">
@@ -144,6 +149,8 @@ function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow }:
         <Toggle on={sm.enabled} onChange={(v) => onChange({ enabled: v })} label={`Resumo ${sm.name}`} />
         <Button type="button" variant="ghost" onClick={onRemove}>Remover</Button>
       </div>
+      {sm.id ? <div className="mt-2"><TeamChip id={sm.team_id} /></div>
+        : needsPick(ctx) && <div className="mt-3 max-w-sm"><TeamPick value={team} onChange={(v) => onChange({ team_id: v, channel_ids: [] })} what="o resumo" /></div>}
       <div className={`mt-4 space-y-4 ${sm.enabled ? '' : 'opacity-60'}`}>
         <Row label="Frequência">
           <div role="radiogroup" aria-label="Frequência" className="inline-flex rounded-lg border border-border p-0.5">
@@ -176,8 +183,8 @@ function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow }:
           <p className="mt-1.5 text-xs text-muted">{cycleHint(sm)}</p>
         </Row>
         <Row label="Enviar para">
-          <ListPicker channels={channels} value={sm.channel_ids} onChange={(v) => onChange({ channel_ids: v })} />
-          <Recipients sm={sm} view={view} channels={channels} />
+          <ListPicker channels={mine} value={sm.channel_ids} onChange={(v) => onChange({ channel_ids: v })} />
+          <Recipients sm={sm} view={view} channels={mine} />
         </Row>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Se algum backup ainda estiver rodando no horário, esperar até</span>
@@ -198,6 +205,7 @@ function SummaryCard({ sm, view, channels, tzs, onChange, onRemove, onSendNow }:
 }
 
 export default function Strategy({ channels }: { channels: Channel[] }) {
+  const ctx = useNotifyTeams()
   const [s, setS] = useState<View | null>(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -228,7 +236,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
     setS((v) => v && { ...v, summaries: v.summaries.filter((_, k) => k !== i) }); touch()
   }
   function add() {
-    setS((v) => v && { ...v, summaries: [...v.summaries, { ...newSummary(), name: v.summaries.length === 0 ? 'Diário' : '' }] }); touch()
+    setS((v) => v && { ...v, summaries: [...v.summaries, { ...newSummary(), team_id: firstTeam(ctx), name: v.summaries.length === 0 ? 'Diário' : '' }] }); touch()
   }
 
   return (
@@ -247,7 +255,7 @@ export default function Strategy({ channels }: { channels: Channel[] }) {
           {s.summaries.map((x, i) => (
             <SummaryCard key={x.id || `novo-${i}`} sm={x} view={s} channels={channels} tzs={tzs} onChange={(p) => sm(i, p)} onRemove={() => remove(i)} onSendNow={() => sendNow(x)} />
           ))}
-          <a href="/api/reports/daily.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg">Ver o PDF das últimas 24 h (todas as máquinas)</a>
+          <a href="/api/reports/daily.pdf" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium hover:bg-bg">Ver o PDF das últimas 24 h ({ctx.isAdmin ? 'todas as máquinas' : 'as máquinas da sua equipe'})</a>
         </div>
       </Card>
       <ErrorBox message={err} />

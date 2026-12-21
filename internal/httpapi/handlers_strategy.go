@@ -34,6 +34,7 @@ type summaryIn struct {
 	AttachPDF    bool     `json:"attach_pdf"`
 	AttachLogs   bool     `json:"attach_logs"`
 	WaitMinutes  int      `json:"wait_minutes"`
+	TeamID       int64    `json:"team_id"` // 0.0.90: a equipe do resumo (0 = do sistema); no resumo novo, a escolhida
 }
 
 type strategy struct {
@@ -50,9 +51,24 @@ type strategyView struct {
 // summaryRuleName é o nome (único) da regra de um resumo.
 func summaryRuleName(name string) string { return "Resumo consolidado: " + name }
 
-func (s *Server) loadStrategy(ctx context.Context) (strategy, error) {
-	st := strategy{Summaries: []summaryIn{}}
+// visibleSummaries devolve as regras dos resumos que a pessoa vê (0.0.90).
+func (s *Server) visibleSummaries(ctx context.Context, sc store.Scope) ([]store.Rule, error) {
 	sums, err := s.Store.ManagedRules(ctx, "summary")
+	if err != nil {
+		return nil, err
+	}
+	out := []store.Rule{}
+	for _, r := range sums {
+		if seesTeam(sc, r.TeamID) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) loadStrategy(ctx context.Context, sc store.Scope) (strategy, error) {
+	st := strategy{Summaries: []summaryIn{}}
+	sums, err := s.visibleSummaries(ctx, sc)
 	if err != nil {
 		return st, err
 	}
@@ -71,13 +87,13 @@ func (s *Server) loadStrategy(ctx context.Context) (strategy, error) {
 			freq = "daily"
 		}
 		st.Summaries = append(st.Summaries, summaryIn{ID: r.ID, Name: name, Enabled: r.Enabled, Freq: freq, Weekday: p.Weekday, MonthDay: p.MonthDay, Times: nonNil(times), Timezone: p.Timezone,
-			ChannelIDs: r.ChannelIDs, OnlyProblems: p.OnlyProblems, AttachPDF: p.AttachPDF, AttachLogs: p.AttachLogs, WaitMinutes: p.WaitMin})
+			ChannelIDs: s.visibleChannelIDs(ctx, sc, r.ChannelIDs), OnlyProblems: p.OnlyProblems, AttachPDF: p.AttachPDF, AttachLogs: p.AttachLogs, WaitMinutes: p.WaitMin, TeamID: r.TeamID})
 	}
 	return st, nil
 }
 
-func (s *Server) strategyView(ctx context.Context) (strategyView, error) {
-	st, err := s.loadStrategy(ctx)
+func (s *Server) strategyView(ctx context.Context, sc store.Scope) (strategyView, error) {
+	st, err := s.loadStrategy(ctx, sc)
 	v := strategyView{Summaries: st.Summaries, Agents: map[string][]int64{}, Routers: map[string][]int64{}}
 	if err != nil {
 		return v, err
@@ -87,17 +103,63 @@ func (s *Server) strategyView(ctx context.Context) (strategyView, error) {
 		return v, err
 	}
 	key := func(id int64) string { return strconv.FormatInt(id, 10) }
+	vis := map[int64]bool{}
+	for _, id := range s.visibleChannelIDs(ctx, sc, mapKeys(agentsOf, routersOf)) {
+		vis[id] = true
+	}
 	for c, ids := range agentsOf {
-		v.Agents[key(c)] = ids
+		if vis[c] {
+			v.Agents[key(c)] = s.scopeAgents(sc, ids)
+		}
 	}
 	for c, ids := range routersOf {
-		v.Routers[key(c)] = ids
+		if vis[c] {
+			v.Routers[key(c)] = s.scopeJobs(ctx, sc, ids)
+		}
 	}
 	return v, nil
 }
 
-func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
-	v, err := s.strategyView(r.Context())
+func mapKeys(ms ...map[int64][]int64) []int64 {
+	seen := map[int64]bool{}
+	out := []int64{}
+	for _, m := range ms {
+		for k := range m {
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+// scopeAgents e scopeJobs filtram ids pelo escopo (0.0.90).
+func (s *Server) scopeAgents(sc store.Scope, ids []int64) []int64 {
+	out := []int64{}
+	for _, id := range ids {
+		if sc.Agent(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Server) scopeJobs(ctx context.Context, sc store.Scope, ids []int64) []int64 {
+	if sc.All {
+		return ids
+	}
+	out := []int64{}
+	for _, id := range ids {
+		if s.visible(ctx, sc, resJob, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
+	v, err := s.strategyView(r.Context(), cu.Scope)
 	if err != nil {
 		writeErr(w, 500, "erro interno")
 		return
@@ -107,15 +169,16 @@ func (s *Server) getStrategy(w http.ResponseWriter, r *http.Request, _ *ctxUser)
 
 var strategyEvents = map[string]bool{"failed": true, "warning": true, "ok": true}
 
-// checkChannels confere as listas escolhidas (existem e sem repetição).
-func (s *Server) checkChannels(ctx context.Context, ids []int64, needOne bool, what string) ([]int64, string) {
+// checkChannels confere as listas escolhidas (existem, sem repetição, no escopo de quem grava e, com fits, que podem
+// ser ligados ao item: 0.0.90).
+func (s *Server) checkChannels(ctx context.Context, sc store.Scope, fits func(store.Channel) bool, ids []int64, needOne bool, what string) ([]int64, string) {
 	chans, err := s.Store.ListChannels(ctx)
 	if err != nil {
 		return nil, "erro interno"
 	}
 	ok := map[int64]bool{}
 	for _, c := range chans {
-		ok[c.ID] = true
+		ok[c.ID] = seesTeam(sc, c.TeamID) && (fits == nil || fits(c))
 	}
 	seen := map[int64]bool{}
 	out := []int64{}
@@ -153,14 +216,42 @@ func (s *Server) saveStrategy(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		writeErr(w, 400, "Resumo: no máximo 30 resumos")
 		return
 	}
+	// a equipe de cada resumo (0.0.90): o que já existe fica na equipe dele; o novo, na escolhida (ou na única da pessoa)
+	old, err := s.visibleSummaries(ctx, cu.Scope)
+	if err != nil {
+		writeErr(w, 500, "erro interno")
+		return
+	}
+	teamOf := map[int64]int64{}
+	for _, r := range old {
+		teamOf[r.ID] = r.TeamID
+	}
+	for i := range in.Summaries {
+		sm := &in.Summaries[i]
+		if sm.ID > 0 {
+			t, ok := teamOf[sm.ID]
+			if !ok {
+				writeErr(w, 400, "Resumo "+sm.Name+": não encontrado (recarregue a página)")
+				return
+			}
+			sm.TeamID = t
+			continue
+		}
+		t, msg := s.newItemTeam(ctx, cu, sm.TeamID, "do resumo "+strings.TrimSpace(sm.Name))
+		if msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
+		sm.TeamID = t
+	}
 	names := map[string]bool{}
 	for i := range in.Summaries {
-		if msg := s.checkSummary(ctx, &in.Summaries[i], names); msg != "" {
+		if msg := s.checkSummary(ctx, cu.Scope, &in.Summaries[i], names); msg != "" {
 			writeErr(w, 400, msg)
 			return
 		}
 	}
-	if msg, err := s.saveSummaries(ctx, in.Summaries); err != nil {
+	if msg, err := s.saveSummaries(ctx, cu.Scope, in.Summaries); err != nil {
 		writeErr(w, 500, "erro interno")
 		return
 	} else if msg != "" {
@@ -168,7 +259,7 @@ func (s *Server) saveStrategy(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		return
 	}
 	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "notify.strategy", strategySummary(in), s.clientIP(r))
-	v, _ := s.strategyView(ctx)
+	v, _ := s.strategyView(ctx, cu.Scope)
 	writeJSON(w, 200, v)
 }
 
@@ -195,7 +286,7 @@ func (s *Server) sendSummaryNow(w http.ResponseWriter, r *http.Request, cu *ctxU
 		return
 	}
 	rule, err := s.Store.GetRule(r.Context(), in.ID)
-	if err != nil || rule.Managed != "summary" {
+	if err != nil || rule.Managed != "summary" || !seesTeam(cu.Scope, rule.TeamID) {
 		writeErr(w, 404, "resumo não encontrado: salve os resumos primeiro")
 		return
 	}
@@ -216,7 +307,7 @@ func (s *Server) sendSummaryNow(w http.ResponseWriter, r *http.Request, cu *ctxU
 }
 
 // checkSummary confere e normaliza um resumo (nome único, frequência, horários, fuso, espera e destinatários).
-func (s *Server) checkSummary(ctx context.Context, sm *summaryIn, names map[string]bool) string {
+func (s *Server) checkSummary(ctx context.Context, sc store.Scope, sm *summaryIn, names map[string]bool) string {
 	sm.Name = strings.TrimSpace(sm.Name)
 	if sm.Name == "" {
 		return "Resumo: dê um nome a cada resumo (por exemplo, \"Diário\" ou \"Semanal da diretoria\")"
@@ -224,7 +315,7 @@ func (s *Server) checkSummary(ctx context.Context, sm *summaryIn, names map[stri
 	if len([]rune(sm.Name)) > 80 {
 		return "Resumo: o nome vai até 80 caracteres"
 	}
-	if k := strings.ToLower(sm.Name); names[k] {
+	if k := strconv.FormatInt(sm.TeamID, 10) + ":" + strings.ToLower(sm.Name); names[k] { // únicos por equipe (0.0.90)
 		return "Resumo: já existe um resumo chamado " + sm.Name
 	} else {
 		names[k] = true
@@ -279,7 +370,9 @@ func (s *Server) checkSummary(ctx context.Context, sm *summaryIn, names map[stri
 		return what + ": a espera pelos jobs em andamento vai de 0 a 240 minutos"
 	}
 	var msg string
-	if sm.ChannelIDs, msg = s.checkChannels(ctx, sm.ChannelIDs, sm.Enabled, what); msg != "" {
+	// o resumo de uma equipe só tem destinatários dela; o do sistema, qualquer um (0.0.90)
+	fits := func(c store.Channel) bool { return sm.TeamID == 0 || c.TeamID == sm.TeamID }
+	if sm.ChannelIDs, msg = s.checkChannels(ctx, sc, fits, sm.ChannelIDs, sm.Enabled, what); msg != "" {
 		return msg
 	}
 	return ""
@@ -298,8 +391,9 @@ func uniqIDs(ids []int64) []int64 {
 }
 
 // saveSummaries grava os resumos: atualiza os que vieram com id, cria os novos e apaga os que saíram da lista.
-func (s *Server) saveSummaries(ctx context.Context, in []summaryIn) (string, error) {
-	old, err := s.Store.ManagedRules(ctx, "summary")
+// Só os resumos que a pessoa vê entram (0.0.90): os das outras equipes ficam como estão.
+func (s *Server) saveSummaries(ctx context.Context, sc store.Scope, in []summaryIn) (string, error) {
+	old, err := s.visibleSummaries(ctx, sc)
 	if err != nil {
 		return "", err
 	}
@@ -330,7 +424,13 @@ func (s *Server) saveSummaries(ctx context.Context, in []summaryIn) (string, err
 		}
 	}
 	for _, sm := range in {
-		r := &store.Rule{ID: sm.ID, Name: summaryRuleName(sm.Name), Event: "daily_report", Managed: "summary", Enabled: sm.Enabled, JobIDs: []int64{}, ChannelIDs: sm.ChannelIDs,
+		chans := sm.ChannelIDs
+		if sm.ID > 0 { // os destinatários do resumo que a pessoa não vê continuam nele
+			if cur, err := s.Store.GetRule(ctx, sm.ID); err == nil {
+				chans = append(chans, s.hiddenChannels(ctx, sc, cur.ChannelIDs)...)
+			}
+		}
+		r := &store.Rule{ID: sm.ID, TeamID: sm.TeamID, Name: summaryRuleName(sm.Name), Event: "daily_report", Managed: "summary", Enabled: sm.Enabled, JobIDs: []int64{}, ChannelIDs: chans,
 			Params: store.RuleParams{Times: sm.Times, Timezone: sm.Timezone, OnlyProblems: sm.OnlyProblems, AttachPDF: sm.AttachPDF, AttachLogs: sm.AttachLogs, WaitMin: sm.WaitMinutes,
 				Label: sm.Name, Freq: sm.Freq, Weekday: sm.Weekday, MonthDay: sm.MonthDay}}
 		if sm.ID > 0 {
@@ -350,7 +450,7 @@ func (s *Server) saveSummaries(ctx context.Context, in []summaryIn) (string, err
 
 // ------------------------------------------------------------------ aviso de cada job
 
-func (s *Server) getJobNotify(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) getJobNotify(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	id, ok := pathID(r)
 	if !ok {
 		writeErr(w, 400, "id inválido")
@@ -365,6 +465,7 @@ func (s *Server) getJobNotify(w http.ResponseWriter, r *http.Request, _ *ctxUser
 		writeErr(w, 500, "erro interno")
 		return
 	}
+	a.Recipients = s.visibleRecipients(r.Context(), cu.Scope, a.Recipients, true)
 	writeJSON(w, 200, a)
 }
 
@@ -409,7 +510,8 @@ func (s *Server) setJobNotify(w http.ResponseWriter, r *http.Request, cu *ctxUse
 		in.Recipients[i] = store.JobRecipient{ChannelID: rc.ChannelID, Events: ev}
 		ids = append(ids, rc.ChannelID)
 	}
-	if _, msg := s.checkChannels(ctx, ids, false, "Avisos do job"); msg != "" {
+	team := s.agentTeam(ctx, job.AgentID)
+	if _, msg := s.checkChannels(ctx, cu.Scope, func(c store.Channel) bool { return channelFits(c, team) }, ids, false, "Avisos do job"); msg != "" {
 		writeErr(w, 400, msg)
 		return
 	}
@@ -430,8 +532,17 @@ func (s *Server) setJobNotify(w http.ResponseWriter, r *http.Request, cu *ctxUse
 			}
 		}
 	}
-	al := store.JobAlerts{Recipients: in.Recipients, AttachPDF: in.AttachPDF, AttachLogs: in.AttachLogs}
 	for _, j := range targets {
+		// os destinatários do job que a pessoa não vê (do administrador) continuam (0.0.90)
+		al := store.JobAlerts{Recipients: append([]store.JobRecipient{}, in.Recipients...), AttachPDF: in.AttachPDF, AttachLogs: in.AttachLogs}
+		if !cu.Scope.All {
+			cur, err := s.Store.GetJobAlerts(ctx, j.ID)
+			if err != nil {
+				writeErr(w, 500, "erro interno")
+				return
+			}
+			al.Recipients = append(al.Recipients, s.visibleRecipients(ctx, cu.Scope, cur.Recipients, false)...)
+		}
 		if err := s.Store.SetJobAlerts(ctx, j.ID, al); err != nil {
 			writeErr(w, 500, "erro interno")
 			return
@@ -447,8 +558,20 @@ func (s *Server) setJobNotify(w http.ResponseWriter, r *http.Request, cu *ctxUse
 
 // ------------------------------------------------------------------ responsáveis
 
+// visibleRecipients separa os destinatários de um job: want=true, os que a pessoa vê; false, os que ela não vê.
+func (s *Server) visibleRecipients(ctx context.Context, sc store.Scope, rs []store.JobRecipient, want bool) []store.JobRecipient {
+	out := []store.JobRecipient{}
+	for _, rc := range rs {
+		c, err := s.Store.GetChannel(ctx, rc.ChannelID)
+		if err == nil && seesTeam(sc, c.TeamID) == want {
+			out = append(out, rc)
+		}
+	}
+	return out
+}
+
 // listAgentNotify devolve os responsáveis por cada agente e por cada roteador (só os que têm algum).
-func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	ctx := r.Context()
 	m, err := s.Store.AllAgentNotify(ctx)
 	if err != nil {
@@ -462,10 +585,14 @@ func (s *Server) listAgentNotify(w http.ResponseWriter, r *http.Request, _ *ctxU
 	}
 	agents, routers := map[string][]int64{}, map[string][]int64{}
 	for id, ids := range m {
-		agents[strconv.FormatInt(id, 10)] = ids
+		if cu.Scope.Agent(id) {
+			agents[strconv.FormatInt(id, 10)] = s.visibleChannelIDs(ctx, cu.Scope, ids)
+		}
 	}
 	for id, ids := range rn {
-		routers[strconv.FormatInt(id, 10)] = ids
+		if len(s.scopeJobs(ctx, cu.Scope, []int64{id})) == 1 {
+			routers[strconv.FormatInt(id, 10)] = s.visibleChannelIDs(ctx, cu.Scope, ids)
+		}
 	}
 	writeJSON(w, 200, map[string]any{"agents": agents, "routers": routers})
 }
@@ -487,15 +614,21 @@ func (s *Server) putChannelAgents(w http.ResponseWriter, r *http.Request, cu *ct
 		return
 	}
 	in.AgentIDs, in.RouterJobIDs = uniqIDs(in.AgentIDs), uniqIDs(in.RouterJobIDs)
+	// 0.0.90: o destinatário de uma equipe só é responsável por máquinas dela; e só do que a pessoa vê
 	for _, aid := range in.AgentIDs {
-		if _, err := s.Store.AgentByID(ctx, aid); err != nil {
-			writeErr(w, 400, "agente não encontrado")
+		a, err := s.Store.AgentByID(ctx, aid)
+		if err != nil || !cu.Scope.Agent(aid) || (ch.TeamID != 0 && a.TeamID != ch.TeamID) {
+			writeErr(w, 400, "agente não encontrado (ou de outra equipe)")
 			return
 		}
 	}
 	for _, jid := range in.RouterJobIDs {
 		if msg := s.checkRouter(ctx, jid); msg != "" {
 			writeErr(w, 400, msg)
+			return
+		}
+		if !s.visible(ctx, cu.Scope, resJob, jid) || (ch.TeamID != 0 && s.jobTeam(ctx, jid) != ch.TeamID) {
+			writeErr(w, 400, "roteador MikroTik não encontrado (ou de outra equipe)")
 			return
 		}
 	}
@@ -543,10 +676,18 @@ func (s *Server) setAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxU
 		writeErr(w, 404, "agente não encontrado")
 		return
 	}
-	ids, msg := s.checkChannels(ctx, in.ChannelIDs, false, "Responsáveis pelo agente")
+	ids, msg := s.checkChannels(ctx, cu.Scope, func(c store.Channel) bool { return channelFits(c, a.TeamID) }, in.ChannelIDs, false, "Responsáveis pelo agente")
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
+	}
+	if !cu.Scope.All { // os responsáveis que a pessoa não vê (do administrador) continuam (0.0.90)
+		all, err := s.Store.AllAgentNotify(ctx)
+		if err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+		ids = append(ids, s.hiddenChannels(ctx, cu.Scope, all[id])...)
 	}
 	if _, err := notify.EnsureCarrier(ctx, s.Store, "offline"); err != nil {
 		writeErr(w, 500, "erro interno")
@@ -557,7 +698,7 @@ func (s *Server) setAgentNotify(w http.ResponseWriter, r *http.Request, cu *ctxU
 		return
 	}
 	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "agent.notify", fmt.Sprintf("%s: %d responsável(is)", a.Name, len(ids)), s.clientIP(r))
-	writeJSON(w, 200, map[string]any{"channel_ids": ids})
+	writeJSON(w, 200, map[string]any{"channel_ids": s.visibleChannelIDs(ctx, cu.Scope, ids)})
 }
 
 // setRouterNotify grava os responsáveis por um roteador MikroTik com backup individual.
@@ -574,10 +715,19 @@ func (s *Server) setRouterNotify(w http.ResponseWriter, r *http.Request, cu *ctx
 		writeErr(w, 404, msg)
 		return
 	}
-	ids, msg := s.checkChannels(ctx, in.ChannelIDs, false, "Responsáveis pelo roteador")
+	team := s.jobTeam(ctx, id)
+	ids, msg := s.checkChannels(ctx, cu.Scope, func(c store.Channel) bool { return channelFits(c, team) }, in.ChannelIDs, false, "Responsáveis pelo roteador")
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
+	}
+	if !cu.Scope.All { // os responsáveis que a pessoa não vê continuam (0.0.90)
+		all, err := s.Store.AllRouterNotify(ctx)
+		if err != nil {
+			writeErr(w, 500, "erro interno")
+			return
+		}
+		ids = append(ids, s.hiddenChannels(ctx, cu.Scope, all[id])...)
 	}
 	if err := s.Store.SetRouterNotify(ctx, id, ids); err != nil {
 		writeErr(w, 500, "erro interno")
@@ -585,5 +735,5 @@ func (s *Server) setRouterNotify(w http.ResponseWriter, r *http.Request, cu *ctx
 	}
 	j, _ := s.Store.GetJob(ctx, id)
 	s.Store.Audit(ctx, cu.User.ID, cu.User.Username, "job.owners", fmt.Sprintf("%s: %d responsável(is)", j.Name, len(ids)), s.clientIP(r))
-	writeJSON(w, 200, map[string]any{"channel_ids": ids})
+	writeJSON(w, 200, map[string]any{"channel_ids": s.visibleChannelIDs(ctx, cu.Scope, ids)})
 }

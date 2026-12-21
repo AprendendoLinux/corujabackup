@@ -215,7 +215,7 @@ type pendingView struct {
 	Link *agentsrv.LinkState `json:"link,omitempty"`
 }
 
-func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	ags, err := s.Store.ListAgents(r.Context())
 	if err != nil {
 		writeErr(w, 500, "erro interno")
@@ -231,6 +231,9 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 	}
 	out := make([]agentView, 0, len(ags))
 	for _, a := range ags {
+		if !cu.Scope.Agent(a.ID) {
+			continue
+		}
 		v := agentView{Agent: a}
 		if t, ok := online[a.ID]; ok && a.RevokedAt == nil {
 			v.Online, v.ConnectedAt = true, &t
@@ -243,6 +246,9 @@ func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 	tokens, _ := s.Store.ListPendingTokens(r.Context())
 	pending := make([]pendingView, 0, len(tokens))
 	for _, t := range tokens {
+		if !cu.Scope.All && !(t.TeamID > 0 && cu.Scope.Team(t.TeamID)) {
+			continue
+		}
 		p := pendingView{PendingToken: t}
 		if l, ok := links[t.Address]; ok {
 			p.Link = &l
@@ -257,8 +263,14 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		Name     string `json:"name"`
 		TTLHours int    `json:"ttl_hours"`
 		Address  string `json:"address"`
+		TeamID   int64  `json:"team_id"` // a equipe em que o agente nasce (0.0.87)
 	}
 	if !decodeLoose(w, r, &in) {
+		return
+	}
+	team, msg := s.tokenTeam(r.Context(), cu, in.TeamID)
+	if msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -291,6 +303,13 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, cu *ctxUser
 		}
 		writeErr(w, 500, "erro interno")
 		return
+	}
+	if team > 0 {
+		if err := s.Store.SetTokenTeam(r.Context(), parsed.Hash(), team); err != nil {
+			_ = s.Store.DeleteTokenByHash(r.Context(), parsed.Hash())
+			writeErr(w, 500, "erro interno")
+			return
+		}
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "agent.token_created", in.Name+" "+addr, s.clientIP(r))
 	if s.Agents != nil {

@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
-import { ROLE_LABEL, User, api, ApiError, fmtDate, userName } from '../api'
+import { ROLE_LABEL, Team, User, api, ApiError, fmtDate, userName } from '../api'
+import Teams, { UserTeamsCell } from './Teams'
 import NameForm from '../NameForm'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Tabs } from '../ui'
 import ActiveDirectory from './ActiveDirectory'
@@ -9,7 +10,7 @@ import { confirmar, perguntar } from '../Dialogs'
 
 export default function Users({ me }: { me: User }) {
   // #/usuarios?aba=oidc abre direto a aba (volta do "Testar login")
-  const [tab, setTab] = useState<'usuarios' | 'ad' | 'oidc'>(() => (new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('aba') === 'oidc' ? 'oidc' : 'usuarios'))
+  const [tab, setTab] = useState<'usuarios' | 'equipes' | 'ad' | 'oidc'>(() => (new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('aba') === 'oidc' ? 'oidc' : 'usuarios'))
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -18,8 +19,8 @@ export default function Users({ me }: { me: User }) {
           <p className="text-sm text-muted">Quem acessa o Coruja Backup e com qual perfil.</p>
         </div>
       </div>
-      <Tabs label="Seções de usuários" value={tab} onChange={setTab} items={[['usuarios', 'Usuários'], ['ad', 'Active Directory'], ['oidc', 'OAuth / OpenID Connect']]} />
-      {tab === 'usuarios' ? <UserList me={me} /> : tab === 'ad' ? <ActiveDirectory /> : <Federation />}
+      <Tabs label="Seções de usuários" value={tab} onChange={setTab} items={[['usuarios', 'Usuários'], ['equipes', 'Equipes'], ['ad', 'Active Directory'], ['oidc', 'OAuth / OpenID Connect']]} />
+      {tab === 'usuarios' ? <UserList me={me} /> : tab === 'equipes' ? <Teams /> : tab === 'ad' ? <ActiveDirectory /> : <Federation />}
     </div>
   )
 }
@@ -29,8 +30,10 @@ function UserList({ me }: { me: User }) {
   const [err, setErr] = useState('')
   const [modal, setModal] = useState(false)
   const [rename, setRename] = useState<User | null>(null)
+  const [teams, setTeams] = useState<Team[]>([])
   const load = useCallback(() => {
     api<{ users: User[] }>('GET', '/api/users').then((r) => setUsers(r.users)).catch((x) => setErr((x as ApiError).message))
+    api<{ teams: Team[] }>('GET', '/api/teams').then((r) => setTeams(r.teams)).catch(() => {})
   }, [])
   useEffect(load, [load])
   async function act(fn: () => Promise<unknown>) { try { await fn(); setErr(''); load() } catch (x) { setErr((x as ApiError).message) } }
@@ -44,7 +47,7 @@ function UserList({ me }: { me: User }) {
       <ErrorBox message={err} />
       <Card className="tabela-cards-caixa overflow-x-auto p-0">
         <table className="tabela-cards w-full text-sm">
-          <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Usuário</th><th className="p-3">Perfil</th><th className="p-3">2FA</th><th className="p-3">Último acesso</th><th className="p-3" /></tr></thead>
+          <thead className="border-b border-border text-left text-muted"><tr><th className="p-3">Usuário</th><th className="p-3">Perfil</th><th className="p-3">Equipes</th><th className="p-3">2FA</th><th className="p-3">Último acesso</th><th className="p-3" /></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className="border-b border-border last:border-0">
@@ -56,6 +59,7 @@ function UserList({ me }: { me: User }) {
                     {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>}
                 </td>
+                <td className="p-3"><UserTeamsCell user={u} teams={teams} onChange={load} /></td>
                 <td className="p-3">{u.totp_enabled ? <Badge tone="ok">Ativo</Badge> : <Badge tone="off">Desligado</Badge>}</td>
                 <td className="p-3 text-muted">{fmtDate(u.last_login_at)} {u.disabled && <Badge tone="danger">Desativado</Badge>}</td>
                 <td className="p-3 text-right whitespace-nowrap">

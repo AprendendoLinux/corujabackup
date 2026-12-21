@@ -13,6 +13,7 @@ import (
 
 	"github.com/AprendendoLinux/corujabackup/internal/auth"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
+	"github.com/AprendendoLinux/corujabackup/internal/store"
 )
 
 // pendingDownload é um download pedido a um agente, esperando o fluxo dele.
@@ -34,6 +35,9 @@ var dls = &downloads{m: map[string]*pendingDownload{}}
 // nome do arquivo. Espera o primeiro pedaço até wait: falhas antes disso (backup sem o item, storage fora) voltam
 // como erro, para a interface mostrar a mensagem.
 func (s *Server) FetchDownload(ctx context.Context, agentID int64, act *pb.AgentAction, wait time.Duration) (io.ReadCloser, string, error) {
+	if !store.ScopeFrom(ctx).Agent(agentID) {
+		return nil, "", ErrOutOfScope
+	}
 	id := auth.NewUUID()
 	act.Kind, act.DownloadId = "download", id
 	pr, pw := io.Pipe()

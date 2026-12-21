@@ -20,6 +20,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
+	"github.com/AprendendoLinux/corujabackup/internal/notify"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/ratelimit"
 	"github.com/AprendendoLinux/corujabackup/internal/report"
@@ -1274,6 +1275,13 @@ func (f *fakeNotifier) QueueRuleNow(_ context.Context, id int64) error {
 }
 func (f *fakeNotifier) Preview(context.Context) (*report.Daily, []byte, error) {
 	return &report.Daily{Generated: time.Date(2026, 11, 26, 7, 0, 0, 0, time.UTC)}, []byte("%PDF-1.4 falso"), nil
+}
+
+func (f *fakeNotifier) PreviewIn(ctx context.Context, sc store.Scope) (*report.Daily, []byte, error) {
+	if !sc.All && len(sc.AgentIDs()) == 0 {
+		return nil, nil, notify.ErrNothingInScope
+	}
+	return f.Preview(ctx)
 }
 
 func TestRegrasDeNotificacaoRelatorioEConfiguracao(t *testing.T) {

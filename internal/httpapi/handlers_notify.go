@@ -22,6 +22,7 @@ type NotifyAdmin interface {
 	SendTest(ctx context.Context, channelID int64) error
 	QueueRuleNow(ctx context.Context, ruleID int64) error
 	Preview(ctx context.Context) (*report.Daily, []byte, error)
+	PreviewIn(ctx context.Context, sc store.Scope) (*report.Daily, []byte, error)
 }
 
 var timeRE = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -422,12 +423,16 @@ func (s *Server) notifyLog(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 }
 
 // dailyPDF baixa o relatório diário (agora) em PDF A4.
-func (s *Server) dailyPDF(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) dailyPDF(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	if s.Notifier == nil {
 		writeErr(w, 503, "relatórios indisponíveis")
 		return
 	}
-	d, pdf, err := s.Notifier.Preview(r.Context())
+	d, pdf, err := s.Notifier.PreviewIn(r.Context(), cu.Scope)
+	if errors.Is(err, notify.ErrNothingInScope) {
+		writeErr(w, 404, "nenhum servidor nas suas equipes")
+		return
+	}
 	if err != nil {
 		writeErr(w, 500, "não foi possível gerar o relatório")
 		return

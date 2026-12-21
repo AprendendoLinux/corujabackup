@@ -239,7 +239,15 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	if json.Unmarshal([]byte(cu.User.RecoveryCodes), &codes) == nil {
 		left = len(codes)
 	}
-	writeJSON(w, 200, map[string]any{"user": cu.User, "recovery_codes_left": left, "version": version.Version})
+	// equipes (0.0.87): all_scope = enxerga tudo; senão, os nomes das equipes dele (vazio = nenhuma)
+	teams := []string{}
+	if !cu.Scope.All {
+		names, _ := s.Store.TeamNames(r.Context())
+		for _, id := range cu.Scope.TeamIDs() {
+			teams = append(teams, names[id])
+		}
+	}
+	writeJSON(w, 200, map[string]any{"user": cu.User, "recovery_codes_left": left, "version": version.Version, "all_scope": cu.Scope.All, "teams": teams})
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, cu *ctxUser) {

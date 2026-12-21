@@ -166,6 +166,18 @@
 - Gráficos do e-mail em PNG (`golang.org/x/image`, fonte Inter embutida desde a 0.0.57), embutidos por `cid:` porque os clientes de e-mail não mostram SVG. Anexos: PDF (com o detalhe de cada execução), `.log` e `.zip` de logs (limites de 4 MiB por log e 20 MiB por zip), nomes em RFC 2231.
 - Toda mensagem curta (teste do remetente, código do 2FA) usa o mesmo invólucro do relatório: logo e cores do tema.
 
+## Equipes (0.0.87)
+
+- **Migração 035:**
+  - tabelas `teams`, `team_storages (team_id, cloud_account_id)` (chave no storage: um storage em uma equipe só) e `user_teams (user_id, team_id)`;
+  - `agents.team_id` e `enrollment_tokens.team_id`, com `ON DELETE SET NULL`;
+  - `users.all_teams`, com padrão 1, para que tudo continue como antes.
+- **Escopo:** `store.Scope` é calculado em `authed` e vai no contexto (`store.WithScope` / `ScopeFrom`); sem escopo no contexto, como nas tarefas internas, vale tudo. As rotas com `{id}` passam por `guard(resAgent | resJob | resRun | resRestore | resCloud | resToken)`. `ListRunsIn`, `StatsSinceIn` e `RestoreFilter.Scope` filtram no SQL, e `BuildOverviewRange` filtra pelo escopo do contexto. O PDF usa `Notifier.PreviewIn`.
+- **Token de matrícula:** o `team_id` do token passa ao agente em `Enroll`.
+- **API (0.0.87):**
+  - `GET /api/teams`;
+  - de administrador: `POST /api/teams`, `PUT/DELETE /api/teams/{id}`, `PUT /api/users/{id}/teams` e `PUT /api/agents/{id}/team`.
+
 ## Login federado (0.0.44)
 - Pacote `internal/federation`, **só biblioteca padrão**: descoberta (`/.well-known/openid-configuration`), fluxo de código com PKCE S256, troca do código (client_secret_post, e basic quando o provedor pede) e conferência do ID token (RS/PS/ES, nunca `none` nem HMAC; emissor, público/azp, validade com 2 min de tolerância, `nonce`). Chaves em cache, relidas ao aparecer um `kid` novo (no máximo a cada 30 s).
 - O `state` (com `nonce` e verificador PKCE) fica em memória por 10 minutos, é de uso único e fica preso ao navegador por um cookie `SameSite=Lax` só do caminho `/auth/oidc`. O resultado do "testar login" também fica em memória, de uso único, e só o administrador que o iniciou o lê.

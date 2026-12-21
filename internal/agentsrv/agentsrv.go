@@ -88,6 +88,10 @@ type Server struct {
 
 var ErrOffline = errors.New("o agente está offline")
 
+// ErrOutOfScope: o pedido veio de um usuário que não enxerga este agente (equipes, 0.0.87). É a segunda proteção: as
+// rotas da API já barram o que é de fora.
+var ErrOutOfScope = errors.New("agente não encontrado")
+
 // SpecFromJob converte um job do banco na definição enviada ao agente.
 func SpecFromJob(j store.Job) *pb.JobSpec {
 	return &pb.JobSpec{JobId: j.ID, Name: j.Name, Kind: j.Kind, Enabled: j.Enabled, Cron: j.Cron, Timezone: j.Timezone,
@@ -698,6 +702,9 @@ func (s *Server) handleUploadDone(ctx context.Context, a *store.Agent, d *pb.Upl
 
 // Call faz uma chamada com resposta ao agente (listar contêineres, testar banco...). ErrOffline se ele não estiver conectado.
 func (s *Server) Call(ctx context.Context, agentID int64, kind string, payload []byte, timeout time.Duration) ([]byte, error) {
+	if !store.ScopeFrom(ctx).Agent(agentID) {
+		return nil, ErrOutOfScope
+	}
 	id := auth.NewUUID()
 	ch := make(chan *pb.RpcResult, 1)
 	s.rpcMu.Lock()

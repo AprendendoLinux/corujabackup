@@ -169,8 +169,9 @@ func (s *Store) UpsertFedUser(ctx context.Context, providerID int64, subject, us
 	u, err := s.UserByFedSubject(ctx, providerID, subject)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, email, password_hash, role, source, fed_provider_id, fed_subject)
-  VALUES (?,?,?,?,?, '', ?, 'oidc', ?, ?)`, username, FullName(first, last), first, last, email, role, providerID, subject)
+		// all_teams (0.0.87): com equipes criadas, quem entra pela primeira vez começa sem nenhuma (o administrador escolhe)
+		_, err = s.DB.ExecContext(ctx, `INSERT INTO users (username, display_name, first_name, last_name, email, password_hash, role, source, fed_provider_id, fed_subject, all_teams)
+  VALUES (?,?,?,?,?, '', ?, 'oidc', ?, ?, (SELECT COUNT(*) = 0 FROM teams))`, username, FullName(first, last), first, last, email, role, providerID, subject)
 	case err != nil:
 		return nil, err
 	default:

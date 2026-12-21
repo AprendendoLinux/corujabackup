@@ -164,6 +164,28 @@ Os avisos ficam em três lugares, cada um com uma função:
 - os destinatários do "agente offline" da estratégia viram responsáveis por todas as máquinas (os agentes e os roteadores MikroTik com backup individual); os do sino continuam responsáveis;
 - os destinatários de um resumo viram responsáveis pelo que ele cobria (o de todos os servidores: todos os agentes e os roteadores), para o resumo deles continuar trazendo o mesmo. Depois, é só desmarcar o que não for de cada um.
 
+## Equipes (0.0.87)
+
+Para separar quem cuida de quê, sem nada em comum entre as equipes (por exemplo, uma equipe por filial ou por cliente), crie equipes em **Usuários › Equipes**:
+
+- **Agentes:** cada agente fica em uma equipe só. Os jobs, o histórico e as restaurações dele vão junto.
+- **Storages:** cada storage fica em uma equipe só, e a equipe vê e usa só os seus. Se um job dos agentes da equipe grava num storage de outra (ou sem equipe), a tela da equipe avisa: marque o storage na equipe ou mude o storage do job.
+
+Nada é compartilhado entre equipes: pôr um agente ou um storage numa equipe o tira da outra.
+- **Pessoas:** operadores e usuários somente leitura. O perfil continua o de cada um.
+
+Depois, na coluna **Equipes** da lista de Usuários, mude a pessoa de **Todas as equipes** (o padrão) para **Só as equipes marcadas**. Até lá, ela continua vendo tudo. O administrador sempre vê tudo e é o único com as telas de administração.
+
+Para quem só vê as suas equipes:
+- **Listas e painel:** mostram só o que é delas, assim como o relatório em PDF.
+- **Itens de fora:** um agente, job, execução, restauração ou storage de outra equipe responde como se não existisse.
+- **Jobs:** um job só pode usar agentes e storages das suas equipes, inclusive nas cópias e nas etapas.
+- **Agentes novos:** nascem na equipe de quem os cadastrou. Quem é de várias equipes escolhe uma no **Novo agente**.
+
+Mover um agente de equipe (botão de equipe em **Agentes**) leva junto os jobs e o histórico dele. Excluir uma equipe deixa os agentes dela sem equipe, e eles passam a ser vistos só por quem vê todas. Nenhum backup é apagado.
+
+Grupos do Active Directory e do login da empresa dando as equipes chegam na 0.0.88. Até lá, com equipes criadas, quem entra pela primeira vez por eles começa **sem nenhuma equipe** (não vê nada, e a tela avisa): escolha as equipes da pessoa na lista de Usuários depois do primeiro login.
+
 ## Monitoramento
 - **Métricas Prometheus**: em **Segurança**, gere o token e use o trecho de `prometheus.yml` mostrado. Principais séries:
   `coruja_agents{state}`, `coruja_job_last_run_ok{job,agent,status}`, `coruja_job_last_run_timestamp_seconds`, `coruja_runs_24h{status}`,

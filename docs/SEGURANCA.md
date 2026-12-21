@@ -15,7 +15,23 @@
 | Server comprometido pedindo coisas ao agente | Listas de permissão no agente (`CORUJA_ALLOWED_PATHS`, `CORUJA_ALLOWED_CONTAINERS`, `CORUJA_BACKUP_ROOTS`); nomes de arquivo validados; veja "Gravação no servidor" |
 | Arquivo malicioso no backup (restauração) | Extração bloqueia `..`, caminhos absolutos e escrita através de links; nunca sobrescreve |
 | Injeção de comando nos jobs de banco | Sem shell com dados do usuário: argumentos em lista, nomes validados, segredos por variável de ambiente |
+| Operador de uma equipe vendo ou mexendo no que é de outra (0.0.87) | Escopo calculado a cada pedido; toda rota com item no caminho passa por um guarda que responde 404 fora da equipe; listas, painel e PDF filtrados; agente e storages do corpo do job conferidos; o canal com os agentes recusa agente fora do escopo; teste que percorre todas as rotas |
 | Dependências vulneráveis | `govulncheck` e `npm audit` no CI (semanal e a cada PR) |
+
+### Equipes (0.0.87)
+
+O escopo de quem não vê todas as equipes é recalculado a cada pedido (`store.ScopeOf`). Ele vale para:
+- os agentes da equipe;
+- os storages da equipe (cada storage fica em uma equipe só; nada é compartilhado).
+
+As proteções são três, independentes:
+1. **Guarda nas rotas:** toda rota de operador ou leitor com um item no caminho passa por `guard`, que responde 404 fora do escopo, igual a um item inexistente.
+2. **Ids no corpo:** as listas filtram pelo escopo, e o job novo ou editado confere o agente, o storage, as cópias e as etapas.
+3. **Canal dos agentes:** `agentsrv.Call` e o download recusam um agente fora do escopo do pedido.
+
+O teste `TestEquipesNenhumaRotaVazaOutraEquipe` lê as rotas do código. Ele falha se uma rota nova com item no caminho não tiver guarda, e confere o 404 de cada uma.
+
+O administrador e quem tem **Todas as equipes** não têm escopo. A restauração em outro agente continua só para administradores.
 
 ## O que **não** está coberto (leia)
 - **Quem controla o Server controla os agentes:** ele define o que será salvo e para onde. Por isso as **listas de permissão do agente** existem: use-as.

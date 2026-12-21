@@ -20,9 +20,10 @@ type cloudView struct {
 	Jobs     int                `json:"jobs"`
 	Popup    bool               `json:"popup"`
 	Accesses []store.DestAccess `json:"accesses,omitempty"` // storages de rede: os acessos (sem segredos)
+	TeamIDs  []int64            `json:"team_ids"`           // as equipes do storage (0.0.87)
 }
 
-func (s *Server) listClouds(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listClouds(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	accs, err := s.Store.ListClouds(r.Context())
 	if err != nil {
 		writeErr(w, 500, "erro interno")
@@ -34,10 +35,45 @@ func (s *Server) listClouds(w http.ResponseWriter, r *http.Request, _ *ctxUser) 
 			byAccount[x.AccountID] = append(byAccount[x.AccountID], x)
 		}
 	}
+	teams, _ := s.Store.CloudTeams(r.Context())
+	var seen map[int64]int // quem não enxerga tudo: só os jobs dos agentes dele contam
+	if !cu.Scope.All {
+		seen = map[int64]int{}
+		copies, _ := s.Store.AllJobCopies(r.Context())
+		if jobs, err := s.Store.ListJobs(r.Context()); err == nil {
+			for _, j := range jobs { // a mesma conta de JobsUsingCloud: o storage principal ou uma cópia
+				if !cu.Scope.Agent(j.AgentID) {
+					continue
+				}
+				uses := map[int64]bool{}
+				if j.CloudAccountID != nil {
+					uses[*j.CloudAccountID] = true
+				}
+				for _, c := range copies[j.ID] {
+					uses[c.CloudAccountID] = true
+				}
+				for c := range uses {
+					seen[c]++
+				}
+			}
+		}
+	}
 	out := make([]cloudView, 0, len(accs))
 	for _, a := range accs {
+		if !cu.Scope.Cloud(a.ID) {
+			continue
+		}
 		n, _ := s.Store.JobsUsingCloud(r.Context(), a.ID)
-		v := cloudView{a, n, s.Clouds != nil && s.Clouds.UsesPopup(r.Context(), a.ID), nil}
+		if seen != nil {
+			n = seen[a.ID]
+		}
+		v := cloudView{a, n, s.Clouds != nil && s.Clouds.UsesPopup(r.Context(), a.ID), nil, teams[a.ID]}
+		if v.TeamIDs == nil {
+			v.TeamIDs = []int64{}
+		}
+		if !cu.Scope.All {
+			v.TeamIDs = []int64{} // as outras equipes que usam o storage não aparecem
+		}
 		if netdest.UsesAccesses(a.Type) {
 			v.Accesses = byAccount[a.ID]
 			if v.Accesses == nil {

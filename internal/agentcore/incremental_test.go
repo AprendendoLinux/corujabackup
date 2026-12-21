@@ -263,3 +263,24 @@ func TestFullManualNome(t *testing.T) {
 		t.Fatalf("incremental depois do manual: %v %s chain=%s", err, r2.OutputName, r2.Snapshot.Chain)
 	}
 }
+
+// Depois de reiniciar a máquina, volumes LVM (e discos e montagens de rede) podem ganhar outro número de dispositivo:
+// o arquivo é o mesmo e não pode ser copiado de novo (0.0.87). Mudar o conteúdo, o ctime ou o inode continua contando.
+func TestMesmaVersaoComOutroDispositivo(t *testing.T) {
+	a := fileMeta{Size: 10, MTime: 100, CTime: 200, Ino: 7, Dev: 64769, Mode: 0o644}
+	b := a
+	b.Dev = 64771
+	if !sameVersion(a, b) {
+		t.Fatal("só o número do dispositivo mudou: é a mesma versão")
+	}
+	for name, mod := range map[string]func(*fileMeta){
+		"tamanho": func(m *fileMeta) { m.Size++ }, "mtime": func(m *fileMeta) { m.MTime++ },
+		"ctime": func(m *fileMeta) { m.CTime++ }, "inode": func(m *fileMeta) { m.Ino++ },
+	} {
+		c := b
+		mod(&c)
+		if sameVersion(a, c) {
+			t.Errorf("%s mudou: deveria ser outra versão", name)
+		}
+	}
+}

@@ -288,12 +288,22 @@ type RestoreFilter struct {
 	Status   string
 	From, To time.Time
 	Limit    int
+	// Scope: só as restaurações de backups dos agentes do escopo (equipes, 0.0.87); o zero vale tudo
+	Scope *Scope
 }
 
 // ListRestores lista as restaurações, das mais recentes para as mais antigas.
 func (s *Store) ListRestores(ctx context.Context, f RestoreFilter) ([]Restore, error) {
 	var where []string
 	var args []any
+	if f.Scope != nil && !f.Scope.All {
+		ids := f.Scope.AgentIDs()
+		if len(ids) == 0 {
+			return []Restore{}, nil
+		}
+		in, a := inList(ids)
+		where, args = append(where, "source_agent_id IN ("+in+")"), append(args, a...)
+	}
 	if f.AgentID != 0 {
 		where, args = append(where, "(source_agent_id=? OR agent_id=?)"), append(args, f.AgentID, f.AgentID)
 	}

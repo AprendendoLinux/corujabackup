@@ -80,18 +80,24 @@ func (s *Server) sendRestore(w http.ResponseWriter, r *http.Request, cu *ctxUser
 // ---------------------------------------------------------------- consulta
 
 // listRestores: ?active=1 (só as em andamento) ou ?agent= (origem ou destino), ?job=1,2,3, ?run=, ?status=, ?from=, ?to= (AAAA-MM-DD), ?tz=, ?limit=.
-func (s *Server) listRestores(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
+func (s *Server) listRestores(w http.ResponseWriter, r *http.Request, cu *ctxUser) {
 	q := r.URL.Query()
 	if q.Get("active") == "1" { // as em andamento (Painel)
-		list, err := s.Store.RunningRestores(r.Context())
+		all, err := s.Store.RunningRestores(r.Context())
 		if err != nil {
 			writeErr(w, 500, "erro interno")
 			return
 		}
+		list := []store.Restore{}
+		for _, x := range all {
+			if cu.Scope.Agent(x.SourceAgentID) {
+				list = append(list, x)
+			}
+		}
 		writeJSON(w, 200, map[string]any{"restores": list})
 		return
 	}
-	f := store.RestoreFilter{Status: q.Get("status")}
+	f := store.RestoreFilter{Status: q.Get("status"), Scope: &cu.Scope}
 	f.AgentID, _ = strconv.ParseInt(q.Get("agent"), 10, 64)
 	f.RunID, _ = strconv.ParseInt(q.Get("run"), 10, 64)
 	f.Limit, _ = strconv.Atoi(q.Get("limit"))

@@ -480,7 +480,21 @@ func (s *Store) ListRunsBetween(ctx context.Context, jobID int64, status string,
 
 // ListRunsOf é ListRunsBetween só das execuções de um servidor (agentID 0 = todos; 0.0.65, filtro do Histórico).
 func (s *Store) ListRunsOf(ctx context.Context, agentID, jobID int64, status string, from, to time.Time, limit int) ([]Run, error) {
+	return s.ListRunsIn(ctx, ScopeAll, agentID, jobID, status, from, to, limit)
+}
+
+// ListRunsIn é o ListRunsOf restrito aos agentes do escopo (equipes, 0.0.87).
+func (s *Store) ListRunsIn(ctx context.Context, sc Scope, agentID, jobID int64, status string, from, to time.Time, limit int) ([]Run, error) {
 	q, args := runSelect+"WHERE 1=1", []any{}
+	if !sc.All {
+		ids := sc.AgentIDs()
+		if len(ids) == 0 {
+			return []Run{}, nil
+		}
+		in, a := inList(ids)
+		q += " AND r.agent_id IN (" + in + ")"
+		args = append(args, a...)
+	}
 	if agentID > 0 {
 		q += " AND r.agent_id=?"
 		args = append(args, agentID)
@@ -554,8 +568,23 @@ type RunStats struct {
 }
 
 func (s *Store) StatsSince(ctx context.Context, since time.Time) (RunStats, error) {
+	return s.StatsSinceIn(ctx, ScopeAll, since)
+}
+
+// StatsSinceIn é o StatsSince restrito aos agentes do escopo (equipes, 0.0.87).
+func (s *Store) StatsSinceIn(ctx context.Context, sc Scope, since time.Time) (RunStats, error) {
 	var st RunStats
-	rows, err := s.DB.QueryContext(ctx, "SELECT status, COUNT(*) FROM runs WHERE created_at >= ? AND group_uid IS NULL GROUP BY status", since.UTC())
+	q, args := "SELECT status, COUNT(*) FROM runs WHERE created_at >= ? AND group_uid IS NULL", []any{since.UTC()}
+	if !sc.All {
+		ids := sc.AgentIDs()
+		if len(ids) == 0 {
+			return st, nil
+		}
+		in, a := inList(ids)
+		q += " AND agent_id IN (" + in + ")"
+		args = append(args, a...)
+	}
+	rows, err := s.DB.QueryContext(ctx, q+" GROUP BY status", args...)
 	if err != nil {
 		return st, err
 	}

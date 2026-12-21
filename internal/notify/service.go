@@ -808,13 +808,41 @@ func (s *Service) SendTest(ctx context.Context, channelID int64) error {
 
 // Preview devolve o relatório diário (agora) e seu PDF.
 func (s *Service) Preview(ctx context.Context) (*report.Daily, []byte, error) {
-	d, err := Collect(ctx, s.Store, LoadBrand(ctx, s.Store), s.now(), s.locOf(DefaultTZ))
+	return s.PreviewIn(ctx, store.ScopeAll)
+}
+
+// PreviewIn é o Preview só com as máquinas do escopo (equipes, 0.0.87): os agentes dele e os roteadores MikroTik
+// com backup individual feitos por eles. Um escopo sem agente nenhum não monta relatório.
+func (s *Service) PreviewIn(ctx context.Context, sc store.Scope) (*report.Daily, []byte, error) {
+	now := s.now()
+	var d *report.Daily
+	var err error
+	if sc.All {
+		d, err = Collect(ctx, s.Store, LoadBrand(ctx, s.Store), now, s.locOf(DefaultTZ))
+	} else {
+		ids := sc.AgentIDs()
+		if len(ids) == 0 {
+			return nil, nil, ErrNothingInScope
+		}
+		p := store.RuleParams{AgentIDs: ids}
+		if jobs, jerr := s.Store.ListJobs(ctx); jerr == nil {
+			for _, j := range store.TopLevel(jobs) {
+				if store.CoverKind(j) == "mikrotik" && sc.Agent(j.AgentID) {
+					p.RouterJobIDs = append(p.RouterJobIDs, j.ID)
+				}
+			}
+		}
+		d, err = CollectScoped(ctx, s.Store, LoadBrand(ctx, s.Store), now, now.Add(-24*time.Hour), now, s.locOf(DefaultTZ), p)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	pdf, err := d.PDF()
 	return d, pdf, err
 }
+
+// ErrNothingInScope: o usuário não enxerga nenhum agente (equipes, 0.0.87).
+var ErrNothingInScope = errors.New("nenhum servidor nas suas equipes")
 
 // QueueRuleNow enfileira a regra agora (relatório diário "enviar agora").
 func (s *Service) QueueRuleNow(ctx context.Context, ruleID int64) error {

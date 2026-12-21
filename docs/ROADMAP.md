@@ -18,7 +18,7 @@
 - [x] **Conexão invertida (0.0.17):** o Server conecta nos agentes (cadastro com IP e porta; porta padrão 23847); a stack do agente só publica a porta e leva o token.
 - [x] **Agenda por cliques e partições (0.0.18):** agenda sem cron, partições com uso na escolha da pasta local, retenção em opções e Storages.
 - [x] **NFS, pasta local livre e gravação direta (0.0.19):** NFSv3 por cliente embutido no agente (sem montar nada), pasta local escolhida no navegador de pastas, opção de gravar o backup direto no storage (sem arquivo no agente) e nome e sobrenome dos usuários.
-- [ ] **Fase 9, parte 3:** ~~vários destinos por job~~ (0.0.47); SharePoint.
+- [x] **Fase 9, parte 3:** vários destinos por job (0.0.47). O SharePoint como storage ficou fora do plano por enquanto (dezembro de 2026).
 - [x] **Período à escolha (0.0.20):** seletor com atalhos e calendário no Painel e no Histórico.
 - [x] **Fase 10, parte 1 – Full + incrementais (0.0.21):** full no dia da semana escolhido, incrementais por data/tamanho/inode com lista do que foi apagado, retenção por cadeia, restauração da cadeia em ordem e "Executar backup full agora".
 - [x] **Fase 10, parte 2 – MikroTik (0.0.22):** jobs de MikroTik pelo agente via SSH: export `.rsc` (com ou sem dados sensíveis) e arquivo `.backup` cifrado com senha; impressão digital fixada; restauração testada num RouterOS real (docs/MIKROTIK.md).
@@ -59,6 +59,6 @@
 - [x] **Equipes pelos grupos (0.0.88):** as permissões do Active Directory e do login da empresa dão o perfil e as equipes; operadores cadastram storages na própria equipe.
 - [x] **Equipe que limita e dispositivo confiável (0.0.89):** marcar a pessoa na equipe já a limita; senha digitada duas vezes; 2FA com "confiar neste dispositivo por 30 dias".
 - [x] **Notificações por equipe (0.0.90):** cada equipe com os próprios remetentes, destinatários e resumos; a equipe sem remetente usa o padrão do sistema sem ver a configuração; o administrador vê tudo.
-- [ ] **Fase 12 – Piloto (em andamento):** em produção num ambiente real desde 7/12/2026 (servidores Linux, bancos MySQL/MariaDB, roteadores MikroTik, storages NFS e SFTP), em paralelo ao backup existente. Telegram e AD FS (login, grupos, nome e e-mail pelo token) já validados em produção; falta validar Entra ID e Google com contas reais.
+- [x] **Fase 12 – Em produção:** faz os backups de um ambiente real desde 7/12/2026 (servidores Linux, bancos MySQL/MariaDB, roteadores MikroTik, storages NFS e SFTP). Telegram, AD FS, Microsoft Entra ID e Google (login, grupos, nome e e-mail pelo token) validados em produção. O site deixou de dizer "em desenvolvimento" e ganhou o guia de uso (site 1.13.0).
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

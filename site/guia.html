@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Guia de uso · Coruja Backup</title><meta name="description" content="Guia de uso do Coruja Backup: agentes, storages, jobs, restauração, avisos, equipes e login da empresa, passo a passo."><meta name="theme-color" content="#000000">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Coruja Backup"><meta property="og:locale" content="pt_BR"><meta property="og:title" content="Guia de uso · Coruja Backup"><meta property="og:description" content="Guia de uso do Coruja Backup: agentes, storages, jobs, restauração, avisos, equipes e login da empresa, passo a passo."><meta property="og:url" content="__SITE_URL__/guia"><meta property="og:image" content="__SITE_URL__/card.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Coruja Backup: backups conferidos, do jeito que você precisa."><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Guia de uso · Coruja Backup"><meta name="twitter:description" content="Guia de uso do Coruja Backup: agentes, storages, jobs, restauração, avisos, equipes e login da empresa, passo a passo."><meta name="twitter:image" content="__SITE_URL__/card.png">
+<link rel="icon" href="/coruja-120.png"><style>:root{--bg:#000;--surface:#0f0f11;--surface2:#151518;--text:#f4f4f5;--muted:#a1a1aa;--border:#27272a;--gold:#e3b341;--gold2:#f5c869;--ok:#4ade80}
+*{box-sizing:border-box}html{scroll-behavior:smooth;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--gold)}a:hover{color:var(--gold2)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:.05em .4em;font-size:.9em}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.aviso{background:linear-gradient(90deg,#2a2108,#3a2d0b,#2a2108);border-bottom:1px solid #5c4813;color:#f6dd9a;font-size:14px;text-align:center;padding:9px 16px}
+.aviso b{color:#fff3cf}
+header.top{position:sticky;top:0;z-index:10;background:rgb(0 0 0 / .82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+header.top .wrap{display:flex;align-items:center;gap:14px;min-height:64px;flex-wrap:wrap}
+.marca{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;font-size:18px;letter-spacing:-.01em}
+.marca img{width:38px;height:38px}
+header.top nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;font-size:14px}
+header.top nav a{color:var(--muted);text-decoration:none;padding:6px 10px;border-radius:8px;white-space:nowrap}
+header.top nav a:hover{color:var(--text);background:var(--surface2)}
+.selo{display:inline-flex;align-items:center;gap:8px;border:1px solid #5c4813;background:#1d1706;color:var(--gold2);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+.selo i{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 4px rgb(227 179 65 / .18)}
+.hero{position:relative;overflow:hidden;padding:72px 0 64px;border-bottom:1px solid var(--border)}
+.hero:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 78% 45%,rgb(227 179 65 / .20),transparent 42%),radial-gradient(circle at 10% 0%,rgb(255 255 255 / .06),transparent 40%);pointer-events:none}
+.hero:after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgb(255 255 255 / .08) 1px,transparent 1.4px);background-size:22px 22px;-webkit-mask-image:linear-gradient(to bottom,#000,transparent 80%);mask-image:linear-gradient(to bottom,#000,transparent 80%);pointer-events:none}
+.hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center}
+.hero h1{font-size:clamp(34px,5vw,56px);line-height:1.06;letter-spacing:-.03em;margin:18px 0 16px}
+.hero h1 span{color:var(--gold)}
+.hero p.lead{font-size:clamp(17px,2vw,19px);color:#d4d4d8;max-width:560px;margin:0 0 28px}
+.botoes{display:flex;gap:12px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;border-radius:12px;padding:12px 20px;font-weight:600;text-decoration:none;font-size:15px;border:1px solid transparent}
+.btn.pri{background:var(--text);color:#000}.btn.pri:hover{background:#fff;color:#000}
+.btn.sec{border-color:var(--border);color:var(--text);background:var(--surface)}.btn.sec:hover{border-color:#3f3f46;color:#fff}
+.coruja{justify-self:center;position:relative;width:min(340px,80vw);aspect-ratio:1}
+.coruja:before{content:"";position:absolute;inset:8%;border-radius:50%;background:radial-gradient(circle,rgb(227 179 65 / .35),transparent 65%);filter:blur(10px)}
+.coruja img{position:relative;width:100%;height:100%;object-fit:contain;-webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent 98%);mask-image:linear-gradient(to bottom,#000 72%,transparent 98%)}
+.numeros{display:flex;gap:28px;flex-wrap:wrap;margin-top:34px;color:var(--muted);font-size:14px}
+.numeros b{display:block;color:var(--text);font-size:22px;letter-spacing:-.02em}
+section{padding:72px 0;border-bottom:1px solid var(--border)}
+section h2{font-size:clamp(26px,3.4vw,36px);letter-spacing:-.02em;line-height:1.15;margin:10px 0 12px}
+section .sub{color:var(--muted);max-width:680px;margin:0 0 36px;font-size:17px}
+.rotulo{color:var(--gold);font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.grade{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px;transition:border-color .2s,transform .2s}
+.card:hover{border-color:#3f3f46;transform:translateY(-2px)}
+.card h3{margin:14px 0 6px;font-size:17px;letter-spacing:-.01em}
+.card p{margin:0;color:var(--muted);font-size:15px}
+.ico{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:rgb(227 179 65 / .12);border:1px solid rgb(227 179 65 / .28);color:var(--gold)}
+.ico svg{width:22px;height:22px}
+.chips{display:flex;flex-wrap:wrap;gap:10px}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:9px 16px;font-size:15px}
+.chip small{color:var(--muted)}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--gold)}
+.chip.nuvem i{background:#7dd3fc}
+.fluxo{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:14px;align-items:stretch}
+.passo{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px}
+.passo .n{display:inline-flex;width:30px;height:30px;border-radius:50%;align-items:center;justify-content:center;background:var(--gold);color:#000;font-weight:800;font-size:14px}
+.passo h3{margin:12px 0 6px;font-size:17px}.passo p{margin:0;color:var(--muted);font-size:15px}
+.seta{align-self:center;color:var(--gold);font-size:26px}
+pre{background:#09090b;border:1px solid var(--border);border-radius:14px;padding:18px 20px;overflow-x:auto;font-size:13px;line-height:1.7;color:#e4e4e7;margin:0}
+pre .c{color:#71717a}pre .k{color:var(--gold2)}
+.dois{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.lista{list-style:none;padding:0;margin:0}
+.lista li{position:relative;padding:8px 0 8px 30px;border-bottom:1px solid #1c1c1f;color:#d4d4d8}
+.lista li:last-child{border-bottom:0}
+.lista li:before{content:"";position:absolute;left:4px;top:15px;width:12px;height:12px;border-radius:50%}
+.lista.feito li:before{background:var(--ok);box-shadow:0 0 0 4px rgb(74 222 128 / .15)}
+.lista.falta li:before{background:transparent;border:2px solid var(--gold)}
+.alerta{display:flex;gap:16px;align-items:flex-start;background:#140f02;border:1px solid #5c4813;border-radius:16px;padding:20px 22px;color:#f6dd9a;margin-bottom:24px}
+.alerta b{color:#fff3cf}.alerta svg{flex:none;width:26px;height:26px;color:var(--gold);margin-top:2px}
+footer.pe{padding:36px 0 44px;color:var(--muted);font-size:14px}
+footer.pe .wrap{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+footer.pe img{width:28px;height:28px}footer.pe nav{margin-left:auto;display:flex;gap:14px;flex-wrap:wrap}
+footer.pe a{color:var(--muted)}footer.pe a:hover{color:var(--text)}
+.doc{max-width:820px;margin:0 auto;padding:48px 20px 24px}
+.doc .card:hover{transform:none}
+.doc h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.02em;margin:10px 0 6px}
+.doc h2{font-size:20px;margin:30px 0 6px;color:var(--gold)}
+.doc p,.doc li{color:#d4d4d8}.doc i{color:var(--muted)}
+.telas-destaque{display:grid;grid-template-columns:1fr 210px;gap:28px;align-items:end;margin-top:34px}
+.tela{display:block;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface);text-decoration:none;color:inherit;box-shadow:0 18px 50px rgb(0 0 0 / .55);transition:border-color .2s,transform .2s}
+.tela:hover{border-color:#5c4813;transform:translateY(-3px)}
+.tela .barra{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid var(--border);background:var(--surface2)}
+.tela .barra i{width:9px;height:9px;border-radius:50%;background:#3f3f46}.tela .barra i:first-child{background:#7a5f1a}
+.tela img{display:block;width:100%;height:auto}
+.celular{border:1px solid #3f3f46;border-radius:30px;padding:9px;background:#0a0a0b;box-shadow:0 18px 50px rgb(0 0 0 / .6)}
+.celular .tela{border-radius:22px;box-shadow:none}
+.legenda{margin:12px 2px 0}.legenda b{display:block;font-size:16px}.legenda span{color:var(--muted);font-size:14px}
+.ancora{scroll-margin-top:90px}
+.telas-grade{display:grid;grid-template-columns:1fr 1fr;gap:34px 28px;margin-top:40px}
+.lb{display:none;position:fixed;inset:0;z-index:50;background:rgb(0 0 0 / .9);padding:24px;align-items:center;justify-content:center}
+.lb:target{display:flex}
+.lb .fundo{position:absolute;inset:0;cursor:zoom-out}
+.lb figure{position:relative;margin:0;max-width:min(1440px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.lb img{max-width:100%;max-height:calc(100vh - 110px);width:auto;height:auto;object-fit:contain;border:1px solid var(--border);border-radius:12px;align-self:center}
+.lb figcaption{text-align:center;color:var(--muted);font-size:14px}.lb figcaption b{color:var(--text)}
+.lb .x{position:absolute;top:14px;right:18px;z-index:1;color:var(--text);text-decoration:none;font-size:30px;line-height:1;padding:4px 10px;border-radius:8px;background:var(--surface2);border:1px solid var(--border)}
+@media (max-width:900px){.telas-destaque{grid-template-columns:1fr}.telas-destaque .cel{max-width:230px;justify-self:center}.telas-grade{grid-template-columns:1fr}}
+@media (max-width:900px){.hero .wrap{grid-template-columns:1fr}.coruja{width:min(240px,60vw);grid-row:1}.grade{grid-template-columns:1fr 1fr}.fluxo{grid-template-columns:1fr}.seta{transform:rotate(90deg);justify-self:center}.dois{grid-template-columns:1fr}}
+@media (max-width:600px){.grade{grid-template-columns:1fr}.hero{padding:44px 0}section{padding:52px 0}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.card{transition:none}}.doc pre{margin:12px 0 6px}.doc h3{font-size:16px;margin:22px 0 4px;color:var(--text)}.doc table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}.doc th,.doc td{border:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top}.doc th{background:var(--surface2);color:var(--text)}.doc td{color:#d4d4d8}.doc .tabela{overflow-x:auto}.doc td:first-child{white-space:nowrap}.indice{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px;padding:0;list-style:none}.indice a{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 12px;font-size:14px;text-decoration:none;color:var(--text)}.indice a:hover{border-color:var(--gold);color:var(--gold)}.dist{color:#d4d4d8;font-size:15px}.bloco{position:relative;margin:12px 0 6px}.bloco pre{margin:0;padding-right:92px}.copiar{position:absolute;top:8px;right:8px;font:600 12.5px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;cursor:pointer}.copiar:hover{border-color:var(--gold);color:var(--gold)}.copiar:focus-visible{outline:2px solid var(--gold);outline-offset:2px}.copiar.ok{border-color:var(--ok);color:var(--ok)}.gerador{border:1px solid #5c4813;background:linear-gradient(180deg,#1a1505,#0f0f11);border-radius:14px;padding:18px 18px 8px;margin:14px 0 18px}.gerador h3{margin:0 0 4px;color:var(--gold)}.gerador p{margin:4px 0 10px}.campos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.campos label{display:flex;flex-direction:column;gap:5px;font-size:14px;color:#d4d4d8;min-width:0}.campos .largo{grid-column:1/-1}.campos small{color:var(--muted);font-weight:400}.campos input,.campos select{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text);background:#09090b;border:1px solid var(--border);border-radius:9px;padding:9px 10px;width:100%;min-width:0}.campos input:focus,.campos select:focus{outline:2px solid var(--gold);outline-offset:1px;border-color:var(--gold)}.marcar{display:flex;align-items:center;gap:8px;font-size:14px;color:#d4d4d8;margin:12px 0 2px}.erro{color:#f87171;font-size:14px;min-height:1px;margin:8px 0 0}@media(max-width:640px){.campos{grid-template-columns:1fr}}.gerar{font:600 15px/1 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#1a1505;background:var(--gold);border:1px solid var(--gold);border-radius:10px;padding:11px 18px;cursor:pointer;margin-top:6px}.gerar:hover{background:var(--gold2)}.gerar:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}.lembrete{border-left:3px solid var(--gold);background:#1a1505;border-radius:0 8px 8px 0;padding:8px 12px;margin:10px 0 12px;font-size:14.5px}[id]{scroll-margin-top:84px}
+/* sem rolagem lateral: comandos e endereços longos quebram a linha; itens de grade podem encolher */
+pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible}
+code{overflow-wrap:anywhere}
+.card,.bloco,.grade>*,.dois>*,.fluxo>*{min-width:0}
+/* menu do celular: botão ☰ (caixa de seleção + rótulo, sem JavaScript) */
+.menu-chk{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.menu-btn{display:none;margin-left:auto;align-items:center;gap:8px;color:var(--text);border:1px solid var(--border);background:var(--surface2);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600;cursor:pointer;user-select:none}
+.menu-btn svg{width:18px;height:18px}
+.menu-chk:focus-visible+.menu-btn{outline:2px solid var(--gold);outline-offset:2px}
+.aviso .curto{display:none}
+@media (max-width:960px){
+header.top .wrap{flex-wrap:wrap;gap:0 12px;min-height:60px;padding-top:10px;padding-bottom:10px}
+.menu-btn{display:inline-flex}
+header.top nav{display:none;order:3;width:100%;margin-left:0;flex-direction:column;flex-wrap:nowrap;gap:2px;padding:10px 0 4px;overflow:visible;font-size:15px}
+header.top nav a{padding:10px 12px}
+.menu-chk:checked~nav{display:flex}
+}
+@media (max-width:600px){
+.aviso{font-size:13px;padding:8px 14px;line-height:1.45}.aviso .longo{display:none}.aviso .curto{display:inline}
+.marca{font-size:17px}.marca img{width:34px;height:34px}
+.bloco pre{padding-right:16px;padding-top:48px}
+}
+/* guia: sumário fixo ao lado no computador; no celular, em cima */
+.guia{max-width:1180px;margin:0 auto;padding:40px 20px 24px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:40px;align-items:start}
+.sumario{position:sticky;top:84px;font-size:14px;border:1px solid var(--border);border-radius:14px;padding:16px 18px;background:var(--surface)}
+.sumario b{display:block;color:var(--gold);font-size:12px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:8px}
+.sumario ol{margin:0;padding-left:20px}.sumario li{margin:4px 0;color:var(--muted)}
+.sumario a{color:var(--text);text-decoration:none}.sumario a:hover{color:var(--gold)}
+.conteudo{max-width:820px;min-width:0}
+.conteudo .card:hover{transform:none}
+.conteudo h1{font-size:clamp(28px,4vw,38px);letter-spacing:-.02em;margin:4px 0 6px}
+.conteudo h2{font-size:24px;letter-spacing:-.01em;margin:46px 0 10px;padding-top:18px;border-top:1px solid var(--border);color:var(--gold)}
+.conteudo h3{font-size:17px;margin:26px 0 6px;color:var(--text)}
+.conteudo p,.conteudo li{color:#d4d4d8}
+.conteudo ul,.conteudo ol{padding-left:22px}.conteudo li{margin:6px 0}
+.conteudo pre{margin:12px 0 6px}
+.conteudo table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+.conteudo th,.conteudo td{border:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top}
+.conteudo th{background:var(--surface2);color:var(--text)}.conteudo td{color:#d4d4d8}
+.conteudo .tabela{overflow-x:auto}
+.dica{font-size:14px;color:var(--muted)!important;margin-bottom:0}
+.alerta-guia{background:#140f02;border:1px solid #5c4813;border-radius:12px;padding:14px 16px;color:#f6dd9a!important}
+.alerta-guia b{color:#fff3cf}
+.tela-guia{margin:18px 0 10px}
+.tela-guia a{display:block;border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 14px 40px rgb(0 0 0 / .5)}
+.tela-guia a:hover{border-color:#5c4813}
+.tela-guia img{display:block;width:100%;height:auto}
+.tela-guia figcaption{color:var(--muted);font-size:14px;margin-top:8px}
+@media (max-width:960px){.guia{grid-template-columns:1fr;gap:20px;padding-top:24px}.sumario{position:static}}
+</style></head><body>
+<header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
+<input type="checkbox" id="menu-abre" class="menu-chk" aria-label="Abrir o menu"><label for="menu-abre" class="menu-btn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label>
+<nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/#estado">Em produção</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
+<main class="guia"><aside class="sumario" aria-label="Sumário do guia"><b>Neste guia</b><ol>
+<li><a href="#organizacao">Como o Coruja se organiza</a></li>
+<li><a href="#primeiro-acesso">Primeiro acesso</a></li>
+<li><a href="#agentes">Agentes</a></li>
+<li><a href="#storages">Storages</a></li>
+<li><a href="#jobs">Jobs de backup</a></li>
+<li><a href="#acompanhar">Painel e Histórico</a></li>
+<li><a href="#restaurar">Restaurar</a></li>
+<li><a href="#notificacoes">Avisos e resumos</a></li>
+<li><a href="#usuarios">Usuários, equipes e login</a></li>
+<li><a href="#administracao">Segurança, auditoria e aparência</a></li>
+<li><a href="#manutencao">Manutenção do Server</a></li>
+<li><a href="#problemas">Problemas comuns</a></li>
+</ol></aside>
+<div class="conteudo">
+<div class="card"><h1>Guia de uso</h1><p>Do primeiro acesso à restauração: como usar cada parte do Coruja Backup, na ordem em que você vai precisar dela. Ainda não instalou? Comece pela <a href="/instalacao">instalação</a>, que leva poucos minutos.</p>
+<p class="dica">Os nomes em <b>negrito</b> são os do painel: <b>Jobs › Novo job</b> quer dizer o botão <b>Novo job</b> na página <b>Jobs</b>.</p></div>
+
+<h2 id="organizacao">1. Como o Coruja se organiza</h2>
+<p>São quatro peças. Entendê-las torna o resto do guia simples:</p>
+<div class="tabela"><table><tr><th>Peça</th><th>O que é</th></tr>
+<tr><td><b>Server</b></td><td>O painel web. Guarda as configurações, as agendas, o histórico e as credenciais (cifradas), e conecta em cada agente. Já vem com um agente para fazer backup da própria máquina.</td></tr>
+<tr><td><b>Agente</b></td><td>Um programa leve em cada máquina protegida (em Docker ou em pacote .deb/.rpm). Lê o que deve ser salvo, compacta, confere e envia. Guarda a própria agenda: continua fazendo backup mesmo com o Server fora do ar.</td></tr>
+<tr><td><b>Storage</b></td><td>Para onde os backups vão: pasta local, SFTP, FTP, pasta de rede (SMB), NFS, Google Drive, OneDrive, Dropbox ou Amazon S3 e compatíveis.</td></tr>
+<tr><td><b>Job</b></td><td>O que salvar, de qual agente, quando e para quais storages. Um job pode ter várias etapas (pastas, bancos de dados e roteadores MikroTik, em sequência).</td></tr></table></div>
+<p>O caminho de um backup: na hora marcada, o agente lê a origem, gera o backup, confere pelo SHA-256, envia ao storage, relê do storage para conferir de novo e só então aplica a retenção (apaga os antigos). O resultado, com o log completo, vai para o Server, que avisa quem precisa saber.</p>
+<h3>Perfis</h3>
+<div class="tabela"><table><tr><th>Perfil</th><th>O que pode</th></tr>
+<tr><td><b>Administrador</b></td><td>Tudo, de todas as equipes, incluindo as páginas de administração (Usuários, Segurança, Auditoria, Aparência e Sistema).</td></tr>
+<tr><td><b>Operador</b></td><td>Cadastra e gerencia agentes, storages, jobs, restaurações e notificações, das equipes dele.</td></tr>
+<tr><td><b>Somente leitura</b></td><td>Vê o painel, os agentes, os jobs, os storages e o histórico, sem mudar nada.</td></tr></table></div>
+<p>Com <a href="#equipes">equipes</a>, cada operador ou leitor vê só o que é da equipe dele. O administrador sempre vê tudo.</p>
+
+<h2 id="primeiro-acesso">2. Primeiro acesso</h2>
+<ol class="passos">
+<li><b>Entre com <code>admin</code> / <code>admin</code></b> em <code>http://SEU_IP:8080</code>. O Coruja pede a troca da senha na hora. Toda senha é digitada duas vezes, e o ícone de olho mostra o que foi digitado.</li>
+<li><b>Ligue a verificação em duas etapas</b> em <b>Minha conta</b> (clique no seu nome): por aplicativo autenticador ou por código no e-mail (este, depois que houver um remetente de e-mail). Guarde os <b>códigos de recuperação</b>. Ao digitar o código, marque <b>Confiar neste dispositivo por 30 dias</b> para não ser perguntado a cada entrada nesse navegador.</li>
+<li><b>Informe o endereço público</b> em <b>Sistema</b> (ex.: <code>https://backup.suaempresa.com.br</code>). Ele vai nos links dos e-mails e no retorno do login da empresa.</li>
+<li><b>Siga a ordem natural:</b> cadastre os <a href="#agentes">agentes</a>, depois os <a href="#storages">storages</a>, depois os <a href="#jobs">jobs</a>, e por fim os <a href="#notificacoes">avisos</a>.</li>
+</ol>
+<p>Em <b>Minha conta</b> também ficam o seu nome, a foto, o e-mail, a troca de senha, as <b>sessões ativas</b> (com <b>Encerrar as outras</b>) e os dispositivos confiáveis (com <b>Esquecer todos</b>).</p>
+
+<h2 id="agentes">3. Agentes</h2>
+<figure class="tela-guia"><a href="/telas/agentes.webp"><img src="/telas/agentes.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Página Agentes do Coruja Backup"></a><figcaption>A página <b>Agentes</b>: estado, versão, endereço e responsáveis de cada máquina.</figcaption></figure>
+<h3>Cadastrar uma máquina</h3>
+<ol class="passos">
+<li>Em <b>Agentes › Novo agente</b>, informe o nome, o IP da máquina e a <b>porta</b> do agente (padrão <code>23847</code>). Quem é de várias equipes escolhe a equipe da máquina.</li>
+<li>O painel gera um <b>token de uso único</b> e mostra o que rodar na máquina: a stack <b>docker-compose.yml</b> (também serve no Portainer), o <b>docker run</b>, ou os comandos do pacote <b>.deb</b> (Debian, Ubuntu, Mint) ou <b>.rpm</b> (Oracle Linux, AlmaLinux, Rocky, CentOS 7 em diante) para máquinas sem Docker.</li>
+<li>Libere a porta do agente no firewall da máquina <b>só para o IP do Server</b>. É o Server que conecta no agente; o agente recusa qualquer conexão que não seja do seu Server.</li>
+<li>Em segundos, o agente aparece <b>online</b>, com a versão e o sistema.</li>
+</ol>
+<p>Detalhes de cada forma de instalar estão na <a href="/instalacao">instalação</a>.</p>
+<h3>No dia a dia</h3>
+<ul>
+<li><b>Endereço:</b> o IP ou a porta mudou? Use o ícone de endereço da linha do agente. O Server volta a conectar em segundos.</li>
+<li><b>Pausar e Retomar:</b> pause a máquina que vai entrar em manutenção. Os backups automáticos dela não rodam (e não viram falha), e ela não gera aviso de offline. Retome quando terminar.</li>
+<li><b>Responsáveis (o sino):</b> quem recebe o aviso quando a máquina fica offline (depois de 15 minutos sem sinal) e quando volta, e tem essa máquina nos resumos dele. No mesmo sino, desmarque <b>Avisar quando este agente ficar offline</b> numa máquina desligada de propósito. Máquinas sem ninguém aparecem com <b>🔕 sem responsável</b>.</li>
+<li><b>Equipe:</b> o administrador move a máquina de equipe pelo botão de equipe. Os jobs e o histórico dela vão junto; os responsáveis e os avisos da equipe antiga saem (o painel avisa antes de salvar).</li>
+<li><b>Atualizar:</b> no Docker, baixe a imagem de novo e recrie o contêiner (as stacks usam a tag <code>:latest</code>); no pacote, <code>apt</code> ou <code>yum</code>. O agente do pacote nunca é reiniciado no meio de um backup: ele passa para a versão nova quando termina. Atualize sempre o Server antes dos agentes.</li>
+<li><b>Matricular de novo:</b> se o agente foi excluído no painel, ou o Server foi reinstalado, gere um <b>Novo agente</b> e entregue o token novo à máquina (troque o <code>CORUJA_TOKEN</code> da stack ou o <code>TOKEN</code> do <code>/etc/coruja-agent/coruja-agent.conf</code>). O agente se matricula sozinho.</li>
+</ul>
+
+<h2 id="storages">4. Storages</h2>
+<p>Em <b>Storages › Novo storage</b>, escolha o tipo. O storage nasce na equipe de quem o cadastrou (o administrador escolhe a equipe, ou nenhuma).</p>
+<h3>Nuvens</h3>
+<ul>
+<li><b>Google Drive:</b> escolha o provedor, abra o link e digite o código mostrado (<b>Prefiro usar um código</b>), ou autorize pela janela de login. O Coruja só enxerga os arquivos que ele mesmo cria na sua conta.</li>
+<li><b>OneDrive e Dropbox:</b> autorize pela janela de login da Microsoft ou do Dropbox. A tela explica o passo a passo quando é preciso registrar um aplicativo próprio.</li>
+<li><b>Amazon S3 e compatíveis</b> (Wasabi, Backblaze B2, Cloudflare R2, MinIO): informe a chave de acesso. O storage é a conta; o bucket é escolhido em cada job. Cada parte enviada é conferida pelo próprio S3, sem baixar o arquivo de volta.</li>
+</ul>
+<p>Os backups vão para a <b>sua</b> conta. Se uma nuvem aparecer em <b>Erro</b> (autorização revogada ou vencida), use <b>Reautorizar</b>.</p>
+<h3>Rede e pasta local</h3>
+<p>SFTP, FTP/FTPS, pasta de rede (SMB/CIFS), NFS e pasta local são acessados <b>pelo agente</b>: nada precisa ser montado na máquina. Para testar, escolha um agente que alcance o equipamento.</p>
+<ul>
+<li><b>Equipamento e acessos:</b> o storage é o NAS ou o servidor; cada <b>acesso</b> é um usuário dele (no NFS, o UID/GID de quem grava). Use <b>+ Novo acesso</b> para outro usuário do mesmo equipamento.</li>
+<li><b>SFTP:</b> confirme a impressão digital do servidor no primeiro teste (ela fica fixada). Cada acesso tem a sua pasta: depois do login, escolha a <b>Pasta deste acesso</b> e clique em <b>Testar gravação nesta pasta</b>. Sem permissão de gravação, o acesso não é salvo.</li>
+<li><b>SMB e NFS:</b> o compartilhamento ou a exportação é escolhido em cada job, em <b>Procurar…</b>, na lista que o equipamento devolve.</li>
+<li><b>Pasta local:</b> um disco, um volume iSCSI ou um HD USB já montados na máquina do agente.</li>
+<li><b>Conferência:</b> <b>Completa</b> (padrão) relê o arquivo do storage e compara o SHA-256; <b>Rápida</b> compara só o tamanho.</li>
+</ul>
+<h3>Espaço ocupado</h3>
+<p>A barra de cada storage mostra o espaço usado e livre, medido pelos agentes a cada 15 minutos. O botão <b>↻</b> mede na hora; num storage que ainda não tem job, ele pergunta qual agente deve medir.</p>
+
+<h2 id="jobs">5. Jobs de backup</h2>
+<figure class="tela-guia"><a href="/telas/editor2.webp"><img src="/telas/editor2.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Editor de job com várias etapas"></a><figcaption>O editor de um job com várias etapas: arquivos, banco de dados e MikroTik na mesma agenda.</figcaption></figure>
+<p>Em <b>Jobs › Novo job</b>, um assistente leva você passo a passo:</p>
+<ol class="passos">
+<li><b>Identificação:</b> o nome, o agente e o tipo: <b>Pastas e arquivos</b>, <b>Banco de dados</b>, <b>Roteador MikroTik</b> ou <b>Várias etapas</b>.</li>
+<li><b>Origem:</b> o que salvar (veja os tipos abaixo).</li>
+<li><b>Agenda:</b> <b>Todo dia</b>, em <b>Dias da semana</b>, <b>Todo mês</b> ou <b>Várias vezes ao dia</b>, no horário escolhido e no fuso do job. Nos jobs de arquivos, escolha <b>Completo (full)</b> sempre ou <b>Full + incrementais</b>, com o <b>Dia do backup full</b>.</li>
+<li><b>Storage:</b> para onde vai, em que pasta e a <b>Retenção no storage</b> (por quantidade ou por dias). Use <b>Testar gravação</b>: o agente grava, relê e apaga um arquivo pequeno na pasta final do job.</li>
+<li><b>Por etapa</b> (só em várias etapas): cada etapa vai para o storage padrão, para outro storage ou fica só no agente.</li>
+<li><b>Outras cópias</b> (opcional, regra 3-2-1): até 3 storages além do principal, cada um conferido e com a própria retenção.</li>
+<li><b>Cópia local:</b> o formato (nos jobs de arquivos), a pasta no agente e as <b>Cópias no agente</b>. Com um storage, <code>0</code> apaga o arquivo do agente depois do envio conferido; manter algumas cópias deixa a restauração mais rápida.</li>
+<li><b>Revisão:</b> confira tudo e escolha quem recebe o <a href="#aviso-do-job">aviso de cada execução</a>.</li>
+</ol>
+<h3>Pastas e arquivos</h3>
+<p>Marque as pastas e os arquivos no seletor (dá para marcar o <code>/</code> inteiro) e acrescente exclusões. As pastas do próprio agente aparecem trancadas e ficam de fora sozinhas. Duas escolhas importantes:</p>
+<ul>
+<li><b>Full + incrementais:</b> um backup completo no dia do full e, nos outros dias, só o que mudou. A retenção apaga semanas inteiras, sem deixar um incremental sem o full dele. O agente também faz um full fora do dia marcado se as origens mudarem ou se o último full tiver 7 dias ou mais.</li>
+<li><b>Formato:</b> <b>Compactado (.tar.gz)</b>, que vale em qualquer storage, ou <b>Pasta com os arquivos abertos</b>, em que cada execução é uma pasta com a árvore original, que dá para abrir e copiar sem o Coruja (só em storages de rede e pasta local). Nos incrementais em pasta, o que não mudou vira link físico para a pasta anterior.</li>
+<li><b>Gravar direto no storage</b> (storages de rede): o <code>.tar.gz</code> vai em fluxo para o storage, sem ocupar espaço no agente.</li>
+</ul>
+<h3>Banco de dados</h3>
+<p>MySQL, MariaDB, PostgreSQL e MongoDB, dentro de um contêiner Docker da máquina ou pela rede. Escolha os bancos (ou todos) e informe o usuário. O <b>Teste de restauração</b> vem ligado: a cada backup, o dump é restaurado num servidor de banco descartável, sem rede e apagado em seguida, e o número de tabelas é comparado com a origem (exige Docker na máquina do agente). Cada banco é salvo por conta própria: um banco com problema não impede os outros.</p>
+<h3 id="mikrotik">Roteador MikroTik</h3>
+<p>O agente acessa o roteador por SSH. Antes, crie no roteador um usuário só para o backup:</p>
+<pre>/user group add name=coruja-backup policy=ssh,ftp,read,write,policy,test,sensitive
+/user add name=coruja group=coruja-backup password=SENHA-FORTE</pre>
+<p>No job, informe o endereço, a porta SSH, o usuário e a senha (ou a chave), marque o que salvar (export <code>.rsc</code>, export com dados sensíveis e o <code>.backup</code> cifrado) e defina a senha do <code>.backup</code>. <b>Guarde essa senha</b>: sem ela, o <code>.backup</code> não restaura. Clique em <b>Testar conexão com o roteador</b> e confirme a impressão digital.</p>
+<h3>Várias etapas</h3>
+<p>Junta pastas, bancos e roteadores numa só agenda. As etapas rodam em sequência, na ordem da lista; uma etapa que falha não impede as seguintes. Cada etapa tem o seu arquivo, o seu histórico e aparece na página Restaurar como <b>Job - Etapa</b>.</p>
+<h3>Onde os backups ficam no storage</h3>
+<p>Com a pasta do job em branco, os backups vão para <code>Coruja Backup/&lt;agente&gt;/&lt;job&gt;/</code>, com nomes como <code>servidor1_arquivos_2026-12-14_00h-01m-00s</code>. Assim, vários servidores podem usar o mesmo storage sem misturar nada. Mudar a pasta de um job que já tem backups não move os antigos: prefira fazer isso num dia de full.</p>
+<h3>Ações na lista de jobs</h3>
+<ul>
+<li><b>Executar agora</b>, escolhendo full ou incremental.</li>
+<li><b>Pausar</b> um job sem excluí-lo.</li>
+<li><b>Editar</b> abre o mesmo assistente. Excluir um job não apaga os backups já feitos.</li>
+</ul>
+
+<h2 id="acompanhar">6. Painel e Histórico</h2>
+<figure class="tela-guia"><a href="/telas/painel.webp"><img src="/telas/painel.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Painel do Coruja Backup"></a><figcaption>O <b>Painel</b>: taxa de sucesso, execuções e volume por dia, saúde dos jobs e storages.</figcaption></figure>
+<p>O <b>Painel</b> mostra a saúde de cada job, o que está rodando e sendo restaurado agora, os gráficos dos últimos dias e a ocupação dos storages.</p>
+<p>O <b>Histórico</b> tem as abas <b>Backups</b> e <b>Restaurações</b>, com filtros por servidor, job, estado e período. Cada execução mostra a fase em curso com barra, velocidade e tempo restante. Os estados:</p>
+<div class="tabela"><table><tr><th>Estado</th><th>O que significa</th></tr>
+<tr><td><b>Sucesso</b></td><td>Gerado, enviado e conferido em todos os storages.</td></tr>
+<tr><td><b>Com aviso</b></td><td>O principal está bom, mas algo merece atenção (por exemplo, uma cópia que falhou, ou um banco salvo sem uma view quebrada).</td></tr>
+<tr><td><b>Falhou</b></td><td>O backup não ficou garantido. O detalhe traz o motivo e o bloco <b>O que fazer</b>.</td></tr>
+<tr><td><b>Pulada</b></td><td>No horário, a execução anterior do mesmo job ainda rodava. Não é falha.</td></tr>
+<tr><td><b>Perdida</b></td><td>O agente estava parado ou offline no horário. Ele recupera horários perdidos em até 6 horas.</td></tr></table></div>
+<p>No <b>detalhe da execução</b> ficam o log completo, cada etapa, o storage e as cópias, e as ações:</p>
+<ul>
+<li><b>Baixar</b> o backup pelo navegador (ou <b>Baixar desta cópia</b>);</li>
+<li><b>Extrair no agente</b>, para conferir o conteúdo na própria máquina;</li>
+<li><b>Reenviar à cópia</b> ou <b>Enviar a esta cópia</b>, depois de corrigir um storage que falhou: com tudo conferido, a execução volta a <b>Sucesso</b>;</li>
+<li><b>Cancelar</b> uma execução em andamento.</li>
+</ul>
+
+<h2 id="restaurar">7. Restaurar</h2>
+<figure class="tela-guia"><a href="/telas/restaurar.webp"><img src="/telas/restaurar.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Página Restaurar do Coruja Backup"></a><figcaption>A página <b>Restaurar</b>: o servidor, o que restaurar, a linha do tempo e os arquivos como estavam naquele momento.</figcaption></figure>
+<p>Na página <b>Restaurar</b> (operadores e administradores), escolha o servidor e o que restaurar. Na <b>Linha do tempo</b>, escolha o backup. Toda restauração fica no Histórico, aba <b>Restaurações</b>, com quem pediu, o quê, de onde, para onde, o andamento e o log.</p>
+<h3>Arquivos</h3>
+<ol class="passos">
+<li>Navegue pelas pastas como estavam naquele backup e marque o que quer de volta. Num arquivo, veja as <b>versões</b> e use <b>Restaurar esta versão</b>.</li>
+<li>Clique em <b>Restaurar…</b> e escolha o destino: a pasta de restauração (a opção segura, sem tocar em nada), uma pasta escolhida, os mesmos caminhos do original (sobrescreve) ou <b>outro servidor</b>.</li>
+<li>Prefere só o arquivo? Baixe pelo navegador.</li>
+</ol>
+<h3>Bancos de dados</h3>
+<p>Escolha os bancos do backup e como restaurar: por cima do original, com <b>outro nome</b> (ex.: <code>vendas</code> → <code>vendas_rest</code>, para conferir sem tocar no de produção), em <b>outro servidor de banco</b>, ou só gerar o dump (também para baixar).</p>
+<h3>MikroTik</h3>
+<p>Cada arquivo do backup do roteador pode ser baixado. O <code>.backup</code> e os <code>.rsc</code> têm <b>Restaurar no equipamento…</b> (administradores): <b>Carregar o .backup</b> (mesmo modelo; o roteador volta exatamente como estava e reinicia), <b>Zerar e aplicar o .rsc</b> (serve também para outro modelo; o usuário do Coruja é recriado antes) ou <b>Importar por cima</b> (num roteador já zerado). O destino pode ser o roteador do job ou outro, como o equipamento novo.</p>
+<h3>O servidor se perdeu</h3>
+<p>Se o job grava num storage, outro servidor restaura os backups dele. Com o servidor perdido desconectado, aparece <b>Restaurar por outro servidor</b>: escolha um agente conectado. Ele busca o backup no storage, confere o SHA-256 e restaura numa pasta, nos mesmos caminhos do original, num servidor de banco existente ou num <b>contêiner de banco novo</b>, criado na hora. Num storage de rede, o outro servidor precisa ter acesso a ele (ex.: a exportação NFS liberada para o IP dele).</p>
+
+<h2 id="notificacoes">8. Avisos e resumos</h2>
+<figure class="tela-guia"><a href="/telas/notificacoes-resumos.webp"><img src="/telas/notificacoes-resumos.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Resumos em Notificações"></a><figcaption><b>Notificações › Resumos</b>: cada destinatário recebe o próprio resumo, só com as máquinas dele.</figcaption></figure>
+<p>Os avisos se montam em quatro partes, todas em <b>Notificações</b>, exceto o aviso de cada job:</p>
+<ol class="passos">
+<li><b>Remetentes:</b> quem envia. Cadastre um servidor SMTP (<b>Enviar e-mail de teste</b> mostra o erro explicado, se houver) e/ou um bot do Telegram, criado no @BotFather (<b>Testar o token</b>). Pode haver vários de cada tipo; um é o <b>padrão</b>.</li>
+<li><b>Destinatários:</b> para quem vai. Cada destinatário (uma pessoa, uma equipe, um cliente) tem os e-mails e/ou os IDs do Telegram dele, e pode escolher por qual remetente recebe. No Telegram, a pessoa precisa mandar uma mensagem (<code>/start</code>) ao bot antes do primeiro aviso; num grupo, o bot precisa estar no grupo. Use <b>Testar os IDs do Telegram</b> e <b>Enviar teste</b>.</li>
+<li><b>Responsáveis:</b> marque quem cuida de cada máquina, no sino da página Agentes (e, nos roteadores com job próprio, no sino em Jobs), ou de uma vez no destinatário, em <b>Responsável por</b>. Os responsáveis recebem o aviso de offline e de volta, e têm a máquina nos resumos.</li>
+<li><b>Resumos:</b> diários (em um ou mais horários), semanais ou mensais, com fuso, anexos (PDF completo e logs) e a opção de só enviar quando houver problema. Cada destinatário recebe o próprio resumo, só com as máquinas de que é responsável.</li>
+</ol>
+<h3 id="aviso-do-job">O aviso de cada execução</h3>
+<p>Fica no próprio job (editor do job, passo <b>Revisão</b>): os destinatários e, para cada um, <b>Falhas</b>, <b>Avisos</b> e/ou <b>Sucessos</b>, com o relatório em PDF e o log anexados, se quiser. <b>Aplicar estes avisos a todos os jobs do agente</b> copia o ajuste para os outros jobs da máquina. O e-mail é um relatório pensado para o cliente final; no Telegram vão poucas linhas, com o resultado e o próximo backup.</p>
+<p>O <b>Histórico de envios</b> mostra cada mensagem enviada ou recusada, com o motivo.</p>
+<h3>Por equipe</h3>
+<p>O operador vê e cadastra só os remetentes, destinatários e resumos da equipe dele. Uma equipe sem remetente próprio envia pelo padrão do sistema, sem ver a senha nem o token. O administrador vê os de todas, com a equipe de cada um.</p>
+
+<h2 id="usuarios">9. Usuários, equipes e login</h2>
+<p>Tudo fica em <b>Usuários</b> (administradores), nas abas <b>Usuários</b>, <b>Equipes</b>, <b>Active Directory</b> e <b>OAuth / OpenID Connect</b>.</p>
+<h3>Usuários locais</h3>
+<p>Em <b>+ Novo usuário</b>, informe o login, o nome, o e-mail, o perfil e a senha. O administrador pode redefinir a senha e desligar o 2FA de alguém. Os usuários locais continuam entrando mesmo com o AD fora do ar.</p>
+<h3 id="equipes">Equipes</h3>
+<p>Para separar quem cuida de quê (uma equipe por filial, por setor ou por cliente), crie as equipes em <b>Usuários › Equipes</b> e marque nelas os <b>agentes</b>, os <b>storages</b> e as <b>pessoas</b>. Nada é compartilhado: cada agente e cada storage fica em uma equipe só. Quem é marcado numa equipe passa a ver só as equipes de que faz parte: os agentes, os jobs, o histórico, as restaurações, os storages e as notificações delas. Itens de outras equipes respondem como se não existissem.</p>
+<h3>Active Directory</h3>
+<p>Em <b>Active Directory</b>, informe o servidor, o domínio e uma conta de consulta (de preferência uma conta de serviço), clique em <b>Testar conexão</b> e dê os perfis a grupos ou usuários. Em cada permissão, escolha também as equipes. As pessoas entram com <code>usuario</code>, <code>DOMINIO\usuario</code> ou <code>usuario@dominio</code> e a senha do Windows. <b>Conferir o acesso de um usuário</b> mostra o perfil que ele receberia e por quê.</p>
+<h3>Login da empresa (OAuth / OpenID Connect)</h3>
+<p>Há modelos prontos para <b>AD FS</b>, <b>Microsoft Entra ID</b>, <b>Google</b> e <b>Keycloak</b>, e qualquer outro provedor OpenID Connect funciona. A pessoa digita o usuário e a senha da empresa na própria tela de login do Coruja; se a conta usa o MFA do provedor (ou é Google), aparece o botão <b>Entrar com…</b>. Use <b>Testar login</b> para ver os grupos que o provedor manda e dar os perfis e as equipes a eles. A cada login, a pessoa recebe a soma das permissões dos grupos dela.</p>
+<figure class="tela-guia"><a href="/telas/sso.webp"><img src="/telas/sso.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Login da empresa na tela de entrada do Coruja Backup"></a><figcaption>O login da empresa na própria tela de entrada.</figcaption></figure>
+
+<h2 id="administracao">10. Segurança, auditoria e aparência</h2>
+<ul>
+<li><b>Segurança:</b> <b>Exigir verificação em duas etapas (2FA)</b> de ninguém, dos administradores ou de todos os usuários, e o token das <b>Métricas para o Prometheus</b>, com o trecho de <code>prometheus.yml</code> pronto.</li>
+<li><b>Auditoria:</b> quem fez o quê e quando (logins, recusas, mudanças, restaurações), com exportação em CSV.</li>
+<li><b>Aparência:</b> o nome, o logo e um dos temas prontos, claros e escuros, ou um pacote de tema próprio com as cores da sua marca. Vale para o painel, os e-mails e os PDFs.</li>
+<li><b>Sistema:</b> o endereço público e o login das nuvens.</li>
+</ul>
+
+<h2 id="manutencao">11. Manutenção do Server</h2>
+<h3>Faça backup do próprio Coruja</h3>
+<p>O Server guarda tudo no banco MySQL e na pasta <code>/srv/coruja-server/data</code>. Faça backup dos dois. O mais fácil é um job do próprio Coruja, com o agente que vem com o Server: uma etapa para o banco <code>corujabackup</code> e outra para a pasta de dados, gravados num storage fora da máquina.</p>
+<p class="alerta-guia"><b>Guarde uma cópia do <code>secrets/secret.key</code> em lugar seguro, separado.</b> Ele cifra as senhas e os tokens guardados no banco. Sem ele, as nuvens, os remetentes e as senhas de bancos e storages precisam ser cadastrados de novo. A pasta <code>tls/</code>, ao lado, tem o certificado que os agentes conhecem.</p>
+<h3>Atualizar</h3>
+<pre>docker compose -f docker-compose.server.yml pull
+docker compose -f docker-compose.server.yml up -d</pre>
+<p>Faça o backup do banco antes e prefira um horário sem backups rodando. As atualizações do banco são automáticas. Depois do Server, atualize os agentes. As novidades de cada versão estão nas <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">releases</a>.</p>
+<h3>Perdi a senha do administrador ou o autenticador</h3>
+<p>Na máquina do Server:</p>
+<pre>docker exec -it corujabackup-server coruja-server admin reset-password -user admin -disable-2fa</pre>
+<p>A nova senha é pedida no terminal, as sessões do usuário são encerradas e a ação vai para a auditoria. Para criar outro administrador: <code>coruja-server admin create-admin -user novo.admin</code>.</p>
+<h3>Recuperar o Server inteiro</h3>
+<p>Suba o MySQL e restaure o dump, restaure a pasta de dados (ao menos o <code>secret.key</code> e a pasta <code>tls/</code>) e suba o Server, na mesma versão ou mais nova. Os agentes reconectam sozinhos e entregam os resultados que ficaram guardados neles.</p>
+
+<h2 id="problemas">12. Problemas comuns</h2>
+<div class="tabela"><table><tr><th>O que aparece</th><th>O que fazer</th></tr>
+<tr><td>Agente offline, com <b>tempo esgotado</b></td><td>Libere a porta do agente para o IP do Server no firewall e confira o endereço do agente na página Agentes.</td></tr>
+<tr><td>Agente offline, com <b>conexão recusada</b></td><td>O agente não está rodando ou a porta não foi publicada. Veja <code>docker logs corujabackup-agent</code> ou <code>journalctl -u coruja-agent</code>.</td></tr>
+<tr><td>"o certificado do Server não confere" ou "o Server recusou a credencial"</td><td>Gere um <b>Novo agente</b> e entregue o token novo à máquina: ela se matricula de novo sozinha.</td></tr>
+<tr><td>Backup <b>com aviso</b>: "falhou a cópia em …"</td><td>O principal está bom. Corrija o storage da cópia e use <b>Reenviar à cópia</b> no detalhe da execução.</td></tr>
+<tr><td>Nuvem em <b>Erro</b></td><td><b>Reautorizar</b>, na página Storages.</td></tr>
+<tr><td>SFTP: "sem permissão para gravar"</td><td>Escolha outra pasta para o acesso (<b>Trocar a pasta</b>) ou dê permissão de gravação ao usuário no servidor.</td></tr>
+<tr><td>E-mail não chega</td><td><b>Enviar e-mail de teste</b> no remetente mostra a causa (DNS, porta, certificado, autenticação). Veja também o <b>Histórico de envios</b>.</td></tr>
+<tr><td>Telegram não chega</td><td>"chat não encontrado": a pessoa ainda não mandou <code>/start</code> ao bot, ou o bot não está no grupo.</td></tr>
+<tr><td>Login pelo AD recusado</td><td><b>Conferir o acesso de um usuário</b> mostra o motivo; <b>Testar conexão</b> mostra se o problema é DNS, porta, certificado ou a conta de consulta.</td></tr>
+<tr><td>Login da empresa recusado</td><td><b>Testar login</b> no provedor mostra o que foi enviado e o motivo. O AD FS e o Entra ID esperam <code>usuario@dominio</code>.</td></tr>
+<tr><td>Um banco com uma view quebrada</td><td>O banco é salvo sem a view, com aviso. O bloco <b>O que fazer</b> diz qual view corrigir na origem.</td></tr>
+<tr><td>Muitas execuções <b>Puladas</b></td><td>Um backup grande atravessa o horário seguinte: espace os horários do job.</td></tr></table></div>
+<p>Não achou? Abra uma <a href="https://github.com/AprendendoLinux/corujabackup/issues" target="_blank" rel="noopener noreferrer">issue no GitHub</a>. Os problemas já encontrados no uso real, com a causa e a correção, estão nas <a href="/correcoes">correções</a>.</p>
+</div></main>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.90 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<nav><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
+<script src="/site.js" defer></script>
+</body></html>

@@ -1,4 +1,4 @@
-﻿# Gera o agente para Windows e o instalador (dist\coruja-agent-setup.exe). Uso: .\packaging\windows\build.ps1 -Version 0.0.93
+﻿# Gera o agente para Windows e o instalador (dist\coruja-agent-setup.exe). Uso: .\packaging\windows\build.ps1 -Version 0.0.94
 param([string]$Version = "0.0.0")
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\..\.."

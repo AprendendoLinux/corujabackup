@@ -352,3 +352,21 @@ func TestEquipesPrimeiroLoginFederado(t *testing.T) {
 		t.Fatal("o próximo login não mexe nas equipes de quem já existia")
 	}
 }
+
+// O operador desliga o aviso de offline e pausa/retoma os agentes da equipe dele (antes, só o administrador).
+func TestEquipesOperadorAvisoOfflineEPausa(t *testing.T) {
+	f := newTeamsFixture(t)
+	id := itoa(int(f.agAzul.ID))
+	f.azul.mustOK("PUT", "/api/agents/"+id+"/offline-alert", map[string]any{"enabled": false})
+	if a, _ := f.e.api.Store.AgentByID(context.Background(), f.agAzul.ID); a.OfflineAlert {
+		t.Fatal("o aviso de offline continuou ligado")
+	}
+	f.azul.mustOK("POST", "/api/agents/"+id+"/pause", nil)
+	if a, _ := f.e.api.Store.AgentByID(context.Background(), f.agAzul.ID); a.PausedAt == nil {
+		t.Fatal("o agente não foi pausado")
+	}
+	f.azul.mustOK("POST", "/api/agents/"+id+"/resume", nil)
+	if code, _ := f.nada.do("PUT", "/api/agents/"+id+"/offline-alert", map[string]any{"enabled": true}); code != 403 && code != 404 {
+		t.Fatalf("leitor mudou o aviso de offline: %d", code)
+	}
+}

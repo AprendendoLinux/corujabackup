@@ -1,5 +1,8 @@
 # Changelog
 
+## [0.0.92] - em desenvolvimento
+- **Ícone da coruja no Windows:** o `coruja-agent.exe` e o `coruja-bandeja.exe` passam a trazer o ícone e a descrição ("Coruja Backup - Agente", com a versão). Em **Programas e Recursos** (Desinstalar ou alterar um programa), no Explorer e no Gerenciador de Tarefas aparece a coruja, em vez da folha em branco. Basta rodar o instalador novo por cima.
+
 ## [0.0.91] - Agente para Windows, com instalador, cópia de sombra e ícone perto do relógio
 - **Agente para Windows:** o agente agora roda no **Windows 10, 11 e Windows Server 2016 ou mais novo** (64 bits). Em **Agentes › Novo agente**, a opção **Windows** mostra o link do instalador e o token. O instalador `coruja-agent-setup.exe` é um assistente: boas-vindas, licença, token e porta, Firewall do Windows, pasta e concluir. O agente fica rodando como o serviço **Coruja Backup - Agente**, com início automático, e o Windows o sobe de novo se ele cair. Dá para instalar sem perguntas em várias máquinas: `coruja-agent-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /TOKEN=cb1.... /PORTA=23847`.
 - **Arquivos abertos:** cada backup de pastas lê de uma **cópia de sombra (VSS)** de cada unidade, criada no início e apagada no fim. Assim entram inteiros os arquivos em uso: o `.pst` do Outlook, planilhas abertas, bancos de aplicativos. Sem a cópia de sombra, o backup lê direto do disco, avisa no log, e o arquivo travado fica de fora com o motivo.

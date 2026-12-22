@@ -88,8 +88,15 @@ func runDatabase(ctx context.Context, prefix string, spec *pb.DbSpec, subdir str
 
 	switch cfg.RestoreTest {
 	case dbdump.RestoreFull:
-		h.log("info", "teste de restauração real: restaurando num servidor descartável")
-		if err := dbdump.RestoreTest(ctx, dk, cfg, dumped, dh); err != nil {
+		test := func() error { return dbdump.RestoreTest(ctx, dk, cfg, dumped, dh) }
+		if IsWindows || cfg.Engine == dbdump.EngineSQLServer {
+			// sem Docker (0.0.92): num banco temporário da própria instância, apagado em seguida
+			h.log("info", "teste de restauração real: restaurando cada banco num banco temporário da própria instância")
+			test = func() error { return dbdump.RestoreTestSameServer(ctx, runner, cfg, dumped, dh) }
+		} else {
+			h.log("info", "teste de restauração real: restaurando num servidor descartável")
+		}
+		if err := test(); err != nil {
 			if ctx.Err() != nil {
 				return res, ErrCanceled
 			}
@@ -478,7 +485,11 @@ func (c *Core) rpc(ctx context.Context, m *pb.Rpc) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{"databases": dbs, "version": ver, "user": cfg.User, "where": r.Where()})
+		res := map[string]any{"databases": dbs, "version": ver, "user": cfg.User, "where": r.Where()}
+		if cfg.Engine == dbdump.EngineSQLServer {
+			res["instances"] = dbdump.SQLServerInstances()
+		}
+		return json.Marshal(res)
 	}
 	return nil, fmt.Errorf("chamada desconhecida: %s", m.Kind)
 }

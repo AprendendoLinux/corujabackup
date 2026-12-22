@@ -29,6 +29,11 @@ if ("$addr" -ne "Any") { Fail "a regra do firewall deveria valer para qualquer o
 $acl = (Get-Acl "$env:ProgramData\Coruja Backup\Agente").Access | ForEach-Object { $_.IdentityReference.Value }
 if ($acl | Where-Object { $_ -match "Users|Usu" }) { Fail "a pasta do agente está aberta para usuários comuns: $acl" }
 if (-not (Test-Path "$env:ProgramFiles\Coruja Backup\Agente\coruja-bandeja.exe")) { Fail "ícone da bandeja não instalado" }
+# ícone e descrição embutidos pelo go-winres no mesmo recurso (Programas e Recursos mostra o ícone do coruja-agent.exe)
+foreach ($f in "coruja-agent.exe", "coruja-bandeja.exe") {
+  $vi = (Get-Item "$env:ProgramFiles\Coruja Backup\Agente\$f").VersionInfo
+  if ($vi.ProductName -ne "Coruja Backup" -or -not $vi.FileDescription) { Fail "$f sem descrição: '$($vi.ProductName)' '$($vi.FileDescription)'" }
+}
 if (-not (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run" -Name CorujaBackupBandeja -ErrorAction SilentlyContinue)) { Fail "ícone da bandeja fora do login" }
 Start-Sleep 4
 $st = Get-Content "$env:ProgramData\Coruja Backup\Estado\agente.json" -Raw | ConvertFrom-Json

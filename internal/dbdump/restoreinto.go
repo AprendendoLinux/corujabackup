@@ -34,6 +34,9 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 	if exists && !overwrite {
 		return 0, fmt.Errorf("o banco %q já existe no servidor: escolha outro nome (ou, como administrador, sobrescreva)", target)
 	}
+	if ri, ok := e.(intoRestorer); ok {
+		return ri.restoreInto(ctx, cfg, f, target, exists, overwrite, h)
+	}
 	file, err := os.Open(f.Path)
 	if err != nil {
 		return 0, err
@@ -174,4 +177,57 @@ func (p *progressReader) Read(b []byte) (int, error) {
 		p.report(p.n, p.total)
 	}
 	return n, err
+}
+
+// DropDatabase apaga um banco (o temporário do teste de restauração na própria instância).
+func DropDatabase(ctx context.Context, r Runner, cfg Config, name string) error {
+	if !ValidName(name) {
+		return fmt.Errorf("nome de banco inválido: %q", name)
+	}
+	switch e := newEngine(cfg.Engine).(type) {
+	case dropper:
+		return e.drop(ctx, r, cfg, name)
+	case mysqlEngine:
+		_, err := e.query(ctx, r, cfg, "DROP DATABASE IF EXISTS `"+name+"`")
+		return err
+	case pgEngine:
+		if _, err := e.query(ctx, r, cfg, "postgres", `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`); err != nil {
+			_, err2 := e.query(ctx, r, cfg, "postgres", `DROP DATABASE IF EXISTS "`+name+`"`)
+			return err2
+		}
+		return nil
+	case mongoEngine:
+		_, err := e.eval(ctx, r, cfg, `db.getSiblingDB("`+name+`").dropDatabase()`)
+		return err
+	}
+	return fmt.Errorf("motor desconhecido: %q", cfg.Engine)
+}
+
+// RestoreTestSameServer é o teste de restauração real sem Docker (agente Windows, 0.0.92): cada banco é restaurado
+// num banco temporário da própria instância (coruja_teste_xxxx), conferido com a origem e apagado em seguida.
+func RestoreTestSameServer(ctx context.Context, r Runner, cfg Config, out *Output, h Hooks) error {
+	total := int64(countDumps(out))
+	var done int64
+	for _, f := range out.Files {
+		if f.DB == "" {
+			continue
+		}
+		tmp := "coruja_teste_" + randHex(4)
+		th := Hooks{Logf: func(string, string, ...any) {}} // o log do teste é este aqui; o da restauração ficaria repetido
+		h.progress(PhaseRestoreTest, "banco "+f.DB, "items", done, total)
+		n, err := RestoreInto(ctx, r, cfg, f, tmp, false, th)
+		if derr := DropDatabase(context.WithoutCancel(ctx), r, cfg, tmp); derr != nil {
+			h.log("warn", "não foi possível apagar o banco temporário %s do teste: %v (apague-o à mão)", tmp, derr)
+		}
+		if err != nil {
+			return fmt.Errorf("banco %s: %w", f.DB, err)
+		}
+		if n >= 0 && f.Tables > 0 && n != f.Tables {
+			return fmt.Errorf("banco %s: restaurado com %d tabela(s)/view(s), a origem tem %d", f.DB, n, f.Tables)
+		}
+		h.log("info", "teste de restauração: %s restaurado num banco temporário da própria instância (%d tabela(s)/coleção(ões), igual à origem) e apagado", f.DB, n)
+		done++
+	}
+	h.progress(PhaseRestoreTest, "", "items", total, total)
+	return nil
 }

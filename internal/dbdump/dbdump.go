@@ -91,10 +91,21 @@ func ValidName(n string) bool { return dbNameRE.MatchString(n) && !strings.HasPr
 func (c Config) validate() error {
 	switch c.Engine {
 	case EngineMySQL, EngineMariaDB, EnginePostgres, EngineMongo:
+	case EngineSQLServer:
+		if c.Mode != ModeLocal {
+			return errors.New("o SQL Server é salvo só na própria máquina do agente (modo local)")
+		}
+		if _, ok := SQLServerInstance(c.Host); !ok {
+			return fmt.Errorf("instância do SQL Server inválida: %q (informe o nome da instância desta máquina, como SQLEXPRESS, ou deixe vazio para a padrão)", c.Host)
+		}
 	default:
 		return fmt.Errorf("motor de banco desconhecido: %q", c.Engine)
 	}
 	switch c.Mode {
+	case ModeLocal:
+		if c.Engine != EngineSQLServer {
+			return errors.New("o modo local é só do SQL Server: para os outros bancos, use o modo rede")
+		}
 	case ModeDocker:
 		if c.Container == "" {
 			return errors.New("informe o contêiner do banco")
@@ -134,6 +145,8 @@ func newEngine(name string) engine {
 		return mysqlEngine{}
 	case EnginePostgres:
 		return pgEngine{}
+	case EngineSQLServer:
+		return newSQLServer()
 	default:
 		return mongoEngine{}
 	}
@@ -179,6 +192,10 @@ func ResolveRunner(ctx context.Context, cfg *Config, dk *dockerapi.Client) (Runn
 	}
 	if cfg.Mode == ModeNetwork {
 		return LocalRunner{}, nil
+	}
+	if cfg.Mode == ModeLocal {
+		inst, _ := SQLServerInstance(cfg.Host)
+		return sqlRunner{inst: inst}, nil
 	}
 	if dk == nil || !dk.Available(ctx) {
 		return nil, errors.New("o Docker não está acessível neste agente: para bancos em contêiner, o agente precisa do Docker (no contêiner do agente, monte /var/run/docker.sock); sem Docker, use o modo rede")
@@ -233,7 +250,13 @@ func ListDatabases(ctx context.Context, cfg Config, r Runner) ([]string, string,
 	if err != nil {
 		return nil, "", err
 	}
-	return filterDBs(all, cfg, e), e.version(ctx, r, cfg), nil
+	dbs := filterDBs(all, cfg, e)
+	if pc, ok := e.(permChecker); ok {
+		if err := pc.checkPerms(ctx, cfg, dbs, cfg.RestoreTest == RestoreFull); err != nil {
+			return nil, "", err
+		}
+	}
+	return dbs, e.version(ctx, r, cfg), nil
 }
 
 func filterDBs(all []string, cfg Config, e engine) []string {
@@ -324,7 +347,14 @@ func Run(ctx context.Context, cfg Config, r Runner, dk *dockerapi.Client, workdi
 				h.progress(PhaseDump, detail, unit, done+min(n, w), total)
 			}
 		}
-		f, warn, forced, err := dumpOne(ctx, e, cfg, r, db, workdir, on, h)
+		var f DumpFile
+		var warn string
+		var forced bool
+		if fd, ok := e.(fileDumper); ok {
+			f, warn, err = dumpToFile(ctx, fd, cfg, db, workdir, e.ext(), on, h)
+		} else {
+			f, warn, forced, err = dumpOne(ctx, e, cfg, r, db, workdir, on, h)
+		}
 		done += w
 		if err == nil {
 			if cerr := e.check(ctx, r, cfg, f.Path, db); cerr != nil {
@@ -434,6 +464,25 @@ func dumpOne(ctx context.Context, e engine, cfg Config, r Runner, db, dir string
 		return DumpFile{}, "", false, errors.New("o dump saiu vazio")
 	}
 	return df, warn, forced, nil
+}
+
+// dumpToFile: o motor grava o backup direto no arquivo (SQL Server).
+func dumpToFile(ctx context.Context, fd fileDumper, cfg Config, db, dir, ext string, on func(int64), h Hooks) (DumpFile, string, error) {
+	name := db + ext
+	path := filepath.Join(dir, name)
+	warn, err := fd.dumpFile(ctx, cfg, db, path, on, h)
+	if err != nil {
+		os.Remove(path)
+		return DumpFile{}, "", err
+	}
+	df, err := fileInfo(path, name, db)
+	if err != nil {
+		return DumpFile{}, "", err
+	}
+	if df.Bytes == 0 {
+		return DumpFile{}, "", errors.New("o backup saiu vazio")
+	}
+	return df, warn, nil
 }
 
 // countWriter conta o que passa e informa o total escrito (andamento do dump).

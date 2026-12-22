@@ -585,7 +585,7 @@ function RestoreForm({ me, run, paths: initial, onDone, agents, via }: { me: Use
 
 type DbFile = { name: string; database?: string; bytes: number; tables: number }
 type DbContents = { engine: string; version: string; files: DbFile[] }
-const ENGINE: Record<string, string> = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mongodb: 'MongoDB' }
+const ENGINE: Record<string, string> = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mongodb: 'MongoDB', sqlserver: 'SQL Server' }
 
 /** Servidores onde restaurar (0.0.65): o do backup (se conectado) e os outros conectados. Só administradores escolhem. */
 function useServerOptions(agents: Agent[], run: Run, isAdmin: boolean): ComboOption[] {
@@ -620,7 +620,7 @@ function randomPassword() {
   return [...b].map((x) => abc[x % abc.length]).join('')
 }
 const sameFamily = (a: string, b: string) => a === b || ((a === 'mysql' || a === 'mariadb') && (b === 'mysql' || b === 'mariadb'))
-const DEFAULT_USER: Record<string, string> = { mysql: 'root', mariadb: 'root', postgres: 'postgres', mongodb: 'root' }
+const DEFAULT_USER: Record<string, string> = { mysql: 'root', mariadb: 'root', postgres: 'postgres', mongodb: 'root', sqlserver: '' }
 
 type DbMode = 'job' | 'existing' | 'new_container' | 'dump_dir'
 
@@ -644,7 +644,7 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
   const servers = useServerOptions(agents, run, isAdmin)
   const [mode, setMode] = useState<DbMode>(other ? 'existing' : 'job')
   // outro servidor de banco
-  const [ex, setEx] = useState({ kind: 'docker' as 'docker' | 'network', container: '', host: '', port: '', user: '', password: '' })
+  const [ex, setEx] = useState({ kind: 'docker' as 'docker' | 'network' | 'local', container: '', host: '', port: '', user: '', password: '' })
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null)
   const [probe, setProbe] = useState<{ version: string; databases: string[] } | null>(null)
   const [probing, setProbing] = useState(false)
@@ -655,11 +655,20 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
   const [picking, setPicking] = useState(false)
   const [dlBusy, setDlBusy] = useState(false)
   const engine = contents?.engine ?? ''
+  // Windows (0.0.92): sem Docker; o SQL Server é sempre uma instância da própria máquina do agente
+  const toWin = toAgent?.os === 'windows'
+  const mssql = engine === 'sqlserver'
+  const noDocker = toWin || mssql
+  useEffect(() => {
+    if (mssql) setEx((e) => (e.kind === 'local' ? e : { ...e, kind: 'local', host: '' }))
+    else if (toWin) setEx((e) => (e.kind === 'network' ? e : { ...e, kind: 'network', host: e.host || 'localhost' }))
+  }, [mssql, toWin])
+  useEffect(() => { if (noDocker && mode === 'new_container') setMode(other ? 'existing' : 'job') }, [noDocker, mode, other])
   useEffect(() => {
     api<DbContents>('GET', `/api/runs/${run.id}/databases${viaQ(run, via)}`).then((c) => {
       setContents(c)
       setNc((n) => ({ ...n, name: n.name || `${c.engine}-restaurado` }))
-      setEx((e) => ({ ...e, user: e.user || DEFAULT_USER[c.engine] || 'root' }))
+      setEx((e) => ({ ...e, user: e.user || (DEFAULT_USER[c.engine] ?? 'root') }))
     }).catch((x) => setErr((x as ApiError).message))
   }, [run, via])
   // nomes de destino: ao lado do original (no servidor do job) ou o mesmo nome (noutro lugar)
@@ -678,13 +687,13 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
   }, [mode, ex.kind, to, toAgent?.docker_available])
   const dbs = (contents?.files ?? []).filter((f) => f.database)
   const picked = dbs.filter((f) => chosen[f.database!])
-  const dbIn = () => ({ engine, mode: ex.kind, container: ex.kind === 'docker' ? ex.container.trim() : '', host: ex.kind === 'network' ? ex.host.trim() : '', port: Number(ex.port) || ENGINE_PORT[engine] || 0, user: ex.user.trim(), password: ex.password })
+  const dbIn = () => ({ engine, mode: ex.kind, container: ex.kind === 'docker' ? ex.container.trim() : '', host: ex.kind !== 'docker' ? ex.host.trim() : '', port: Number(ex.port) || (ex.kind === 'local' ? 0 : ENGINE_PORT[engine] || 0), user: ex.user.trim(), password: ex.password })
   async function test() {
     setErr(''); setProbing(true)
     try { setProbe(await api<{ version: string; databases: string[] }>('POST', `/api/agents/${to}/db-test`, { db: dbIn() })) } catch (x) { setErr((x as ApiError).message) } finally { setProbing(false) }
   }
   const clash = probe ? picked.filter((f) => probe.databases.includes(targets[f.database!] ?? '')).map((f) => targets[f.database!]) : []
-  const ready = picked.length > 0 && (mode !== 'existing' || (ex.user.trim() !== '' && (ex.kind === 'docker' ? ex.container.trim() !== '' : ex.host.trim() !== '')))
+  const ready = picked.length > 0 && (mode !== 'existing' || (ex.kind === 'local' || (ex.user.trim() !== '' && (ex.kind === 'docker' ? ex.container.trim() !== '' : ex.host.trim() !== ''))))
     && (mode !== 'new_container' || (nc.name.trim() !== '' && nc.password.length >= 12)) && (mode !== 'dump_dir' || (dd.where === 'restores' ? dd.folder.trim() !== '' : dd.dir !== ''))
   async function download() {
     setErr(''); setDlBusy(true)
@@ -696,7 +705,7 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
   }
   async function go() {
     const list = picked.map((f) => ({ source: f.database!, target: overwrite && mode === 'job' ? f.database! : (targets[f.database!] ?? '').trim() }))
-    const where = mode === 'job' ? 'no servidor de banco do job' : mode === 'existing' ? `no banco ${ex.kind === 'docker' ? `do contêiner ${ex.container}` : `de ${ex.host}`} (servidor ${toName})` : mode === 'new_container' ? `num servidor novo, o contêiner ${nc.name} em ${toName}` : `como arquivos, em ${dd.where === 'dir' ? dd.dir : `restores/${dd.folder}`} (servidor ${toName})`
+    const where = mode === 'job' ? 'no servidor de banco do job' : mode === 'existing' ? `no banco ${ex.kind === 'docker' ? `do contêiner ${ex.container}` : ex.kind === 'local' ? `da instância ${ex.host.trim() || 'padrão'} do SQL Server` : `de ${ex.host}`} (servidor ${toName})` : mode === 'new_container' ? `num servidor novo, o contêiner ${nc.name} em ${toName}` : `como arquivos, em ${dd.where === 'dir' ? dd.dir : `restores/${dd.folder}`} (servidor ${toName})`
     const msg = mode === 'dump_dir' ? `Os arquivos do dump de ${list.map((d) => d.source).join(', ')} vão ${where}. Nenhum banco é alterado.`
       : overwrite ? `Os bancos ${list.map((d) => d.target).join(', ')} serão APAGADOS ${where} e recriados como estavam neste backup. Tudo o que mudou neles depois do backup será perdido.`
         : `Os bancos serão criados ${where}: ${list.map((d) => `${d.source} → ${d.target}`).join(', ')}.${mode === 'new_container' ? ` O contêiner fica rodando, com os dados no volume ${nc.name}-dados${nc.port ? ` e a porta ${nc.port} publicada` : ''}: a partir daí, ele é seu (o Coruja não o administra).` : ''}`
@@ -736,13 +745,15 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
         <fieldset className="min-w-0 space-y-2" aria-label="Onde restaurar">
           <legend className="mb-1 text-xs font-medium text-muted">Onde restaurar{other ? ` em ${toName}` : ''}</legend>
           {!other && option('job', 'No servidor de banco do job', <>O contêiner ou servidor de onde o backup saiu, com as credenciais do job.</>)}
-          {option('existing', 'Em outro servidor de banco', <>Um {vEngine} que já existe {other ? `em ${toName}` : 'neste servidor'} (num contêiner ou num endereço), com usuário e senha.</>)}
-          {option('new_container', `Num ${vEngine} novo (contêiner)`, toAgent?.docker_available === false
+          {option('existing', mssql ? 'Em outra instância do SQL Server' : 'Em outro servidor de banco', mssql ? <>Uma instância do SQL Server instalada {other ? `em ${toName}` : 'nesta máquina'}, com o login do Windows ou um login SQL.</> : <>Um {vEngine} que já existe {other ? `em ${toName}` : 'neste servidor'} ({toWin ? 'num endereço, como localhost' : 'num contêiner ou num endereço'}), com usuário e senha.</>)}
+          {option('new_container', `Num ${vEngine} novo (contêiner)`, mssql
+            ? <>O SQL Server não é criado em contêiner pelo Coruja: restaure numa instância existente.</>
+            : toWin || toAgent?.docker_available === false
             ? <>{toName} não tem Docker: não dá para criar um servidor de banco nele.</>
             : !isAdmin ? <>Só administradores criam um servidor de banco novo.</>
               : <>O Coruja cria um contêiner {defaultImage(engine, contents.version)} {other ? `em ${toName}` : 'neste servidor'}, com volume de dados e reinício automático, e restaura nele. Ele fica rodando: a partir daí, é seu.</>,
-          toAgent?.docker_available !== false && isAdmin)}
-          {option('dump_dir', 'Só os arquivos do dump', <>Grava o dump de cada banco ({engine === 'postgres' ? '.dump' : engine === 'mongodb' ? '.archive.gz' : '.sql.gz'}) numa pasta, para importar onde quiser. Nenhum banco é tocado.</>)}
+          !noDocker && toAgent?.docker_available !== false && isAdmin)}
+          {option('dump_dir', 'Só os arquivos do dump', <>Grava o dump de cada banco ({engine === 'postgres' ? '.dump' : engine === 'mongodb' ? '.archive.gz' : mssql ? '.bak' : '.sql'}) numa pasta, para importar onde quiser{mssql ? ' (o .bak abre no SQL Server Management Studio)' : ''}. Nenhum banco é tocado.</>)}
         </fieldset>
 
         {mode === 'job' && (
@@ -760,12 +771,17 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
 
         {mode === 'existing' && (
           <fieldset className="min-w-0 space-y-3 rounded-lg border border-border p-3" disabled={locked}>
-            <div role="radiogroup" aria-label="Onde está o banco" className="flex flex-wrap gap-4">
+            {!noDocker && <div role="radiogroup" aria-label="Onde está o banco" className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2"><input type="radio" checked={ex.kind === 'docker'} onChange={() => setEx({ ...ex, kind: 'docker' })} /> Num contêiner de {toName}</label>
               <label className="flex items-center gap-2"><input type="radio" checked={ex.kind === 'network'} onChange={() => setEx({ ...ex, kind: 'network' })} /> Num endereço (no servidor ou na rede)</label>
-            </div>
+            </div>}
             <div className="grid gap-3 sm:grid-cols-2">
-              {ex.kind === 'docker'
+              {ex.kind === 'local'
+                ? <div className="grid grid-cols-[1fr_6rem] gap-2">
+                    <Field label="Instância" hint="vazio = a padrão (MSSQLSERVER)"><Input value={ex.host} onChange={(e) => setEx({ ...ex, host: e.target.value })} placeholder="SQLEXPRESS" /></Field>
+                    <Field label="Porta TCP" hint="opcional"><Input inputMode="numeric" value={ex.port} onChange={(e) => setEx({ ...ex, port: e.target.value.replace(/\D/g, '') })} /></Field>
+                  </div>
+                : ex.kind === 'docker'
                 ? <Field label="Contêiner" hint={containers === null ? (toAgent?.docker_available === false ? `${toName} não tem Docker` : 'carregando…') : sameEngine.length ? `${sameEngine.length} contêiner(es) de ${vEngine} em ${toName}` : `nenhum contêiner de ${vEngine} encontrado em ${toName}`}>
                     <Input list="db-containers" value={ex.container} onChange={(e) => setEx({ ...ex, container: e.target.value })} placeholder="nome do contêiner" />
                     <datalist id="db-containers">{sameEngine.map((c) => <option key={c.name} value={c.name}>{c.image}</option>)}</datalist>
@@ -775,12 +791,12 @@ function DbRestore({ me, run, agents, via }: { me: User; run: Run; agents: Agent
                     <Field label="Porta"><Input inputMode="numeric" value={ex.port} onChange={(e) => setEx({ ...ex, port: e.target.value.replace(/\D/g, '') })} placeholder={String(ENGINE_PORT[engine] ?? '')} /></Field>
                   </div>}
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Usuário"><Input value={ex.user} onChange={(e) => setEx({ ...ex, user: e.target.value })} autoComplete="off" /></Field>
+                <Field label="Usuário" hint={ex.kind === 'local' ? 'vazio = login do Windows (conta do agente)' : undefined}><Input value={ex.user} onChange={(e) => setEx({ ...ex, user: e.target.value })} autoComplete="off" /></Field>
                 <Field label="Senha"><Input type="password" value={ex.password} onChange={(e) => setEx({ ...ex, password: e.target.value })} autoComplete="new-password" /></Field>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <Button variant="ghost" disabled={probing || (ex.kind === 'docker' ? !ex.container.trim() : !ex.host.trim())} onClick={test}>{probing ? 'Conectando…' : 'Testar a conexão'}</Button>
+              <Button variant="ghost" disabled={probing || (ex.kind === 'docker' ? !ex.container.trim() : ex.kind === 'network' && !ex.host.trim())} onClick={test}>{probing ? 'Conectando…' : 'Testar a conexão'}</Button>
               {probe && <span className="text-xs">Conectado: <b>{vEngine} {probe.version}</b> · {probe.databases.length} banco(s)</span>}
             </div>
             {probe && older(contents.version, probe.version) && <p className="text-xs text-accent">⚠ O backup é de um {vEngine} {contents.version} e este servidor é {probe.version}, mais antigo: a restauração pode falhar (recursos ou collations que a versão antiga não conhece).</p>}

@@ -378,7 +378,6 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       if (!f.agent_id) return 'Escolha o agente.'
     }
     if (i === 'origem') {
-      if (f.kind === 'database' && winAgent) return 'Este agente é Windows: bancos de dados no Windows chegam numa versão seguinte. Escolha pastas e arquivos ou MikroTik.'
       if (f.kind === 'files' && f.paths.length === 0) return 'Selecione pelo menos uma pasta ou arquivo para salvar.'
       if (isGroup) { const m = stepsCheck(steps); if (m) return m }
       if (f.kind === 'mikrotik') { const m = mtCheck(mt); if (m) return m }
@@ -456,7 +455,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       ? ['Etapas', <ol className="list-decimal space-y-0.5 pl-5">{steps.map((x) => <li key={x.key}><b>{x.label}</b> <span className="font-normal text-muted">· {stepSummary(x, winAgent)}</span></li>)}</ol>]
     : f.kind === 'mikrotik'
       ? ['Roteador', `${mt.user}@${mt.host}:${mt.port || 22} · ${[mt.export && '.rsc', mt.export_sensitive && '.rsc com dados sensíveis', mt.binary && '.backup cifrado'].filter(Boolean).join(', ')}`]
-      : [f.kind === 'files' ? 'O que salvar' : 'Banco', f.kind === 'files' ? f.paths.map((p) => showPath(p, winAgent)).join(', ') : db.mode === 'docker' ? `contêiner ${db.container}` : `${db.host}${db.port ? ':' + db.port : ''}`],
+      : [f.kind === 'files' ? 'O que salvar' : 'Banco', f.kind === 'files' ? f.paths.map((p) => showPath(p, winAgent)).join(', ') : dbWhere(db)],
     ...(f.kind === 'files' && f.excludes.length ? [['Fica de fora', f.excludes.map((p) => showPath(p, winAgent)).join(', ')] as [string, ReactNode]] : []),
     ['Agenda', `${cronLabel} · ${f.timezone}`], ['Tipo de backup', inc ? (asDir ? `Pasta completa ${fullDay(f.full_weekday)}; nos outros dias, o que não mudou é link físico para a pasta anterior` : `Full ${fullDay(f.full_weekday)}, incrementais nos outros dias`) : 'Completo (full) a cada execução'],
     ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
@@ -479,16 +478,15 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
           </Field>
         </div>
         <div role="radiogroup" aria-label="O que salvar" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {([['files', 'Pastas e arquivos', 'Qualquer pasta ou arquivo do agente, com exclusões.'], ['database', 'Banco de dados', 'MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.'], ['mikrotik', 'Roteador MikroTik', 'Export .rsc e backup .backup do RouterOS, por SSH a partir do agente.'], ['group', 'Várias etapas', 'Arquivos, bancos (em contêiner ou na rede) e MikroTik no mesmo job, em sequência.']] as const).map(([k, t, d]) => (
-            <button key={k} type="button" role="radio" aria-checked={f.kind === k} disabled={(!!job && f.kind !== k) || (k === 'database' && winAgent && f.kind !== k)} onClick={() => setF({ ...f, kind: k })}
-              title={k === 'database' && winAgent ? 'Bancos de dados em agentes Windows chegam numa versão seguinte' : undefined}
+          {([['files', 'Pastas e arquivos', 'Qualquer pasta ou arquivo do agente, com exclusões.'], ['database', 'Banco de dados', winAgent ? 'SQL Server, MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.' : 'MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.'], ['mikrotik', 'Roteador MikroTik', 'Export .rsc e backup .backup do RouterOS, por SSH a partir do agente.'], ['group', 'Várias etapas', 'Arquivos, bancos (em contêiner ou na rede) e MikroTik no mesmo job, em sequência.']] as const).map(([k, t, d]) => (
+            <button key={k} type="button" role="radio" aria-checked={f.kind === k} disabled={!!job && f.kind !== k} onClick={() => setF({ ...f, kind: k })}
               className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${f.kind === k ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
               <b className="block text-sm">{t}</b><span className="mt-0.5 block text-xs text-muted">{d}</span>
             </button>
           ))}
         </div>
         {job && <p className="text-xs text-muted">O tipo do job não pode ser alterado depois de criado.</p>}
-        {winAgent && <p className="text-xs text-muted">Agente Windows: pastas e arquivos (com cópia de sombra, inclusive os abertos) e roteadores MikroTik. Bancos de dados no Windows chegam numa versão seguinte.</p>}
+        {winAgent && <p className="text-xs text-muted">Agente Windows: pastas e arquivos (com cópia de sombra, inclusive os abertos), bancos de dados instalados na máquina (SQL Server, MySQL, MariaDB, PostgreSQL, MongoDB) e roteadores MikroTik.</p>}
       </>)}
       {sid === 'origem' && (isGroup ? <StepsEditor steps={steps} setSteps={(v) => { setSteps(v); setErr('') }} agentId={Number(f.agent_id)} agentName={agentName} /> : f.kind === 'files' ? (<>
         <PathList agentId={Number(f.agent_id)} label="Pastas e arquivos a salvar" items={f.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
@@ -505,7 +503,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
             roots={['/']} initial={f.paths} initialExcludes={f.excludes.filter(isExactPath)} confirmLabel="Usar a seleção" onClose={() => setTree(null)}
             onConfirm={(paths, ex) => { setF((v) => ({ ...v, paths, excludes: [...v.excludes.filter((p) => !isExactPath(p)), ...ex] })); setTree(null) }} />
         )}
-      </>) : f.kind === 'mikrotik' ? <MikrotikSection mt={mt} setMt={(m) => { setMt(m); setErr('') }} agentId={Number(f.agent_id)} jobId={job?.id} /> : <DbSection db={db} setDb={setDb} agentId={Number(f.agent_id)} job={job} />)}
+      </>) : f.kind === 'mikrotik' ? <MikrotikSection mt={mt} setMt={(m) => { setMt(m); setErr('') }} agentId={Number(f.agent_id)} jobId={job?.id} /> : <DbSection db={db} setDb={setDb} agentId={Number(f.agent_id)} job={job} win={winAgent} />)}
       {sid === 'agenda' && (<>
         <ScheduleEditor cron={f.cron} onChange={(cron) => setF((v) => ({ ...v, cron }))} />
         <Field label="Fuso horário">
@@ -764,7 +762,7 @@ function stepsInitial(children: Job[]): StepState[] {
 
 function stepSummary(s: StepState, win = false): string {
   if (s.kind === 'files') return s.paths.length ? s.paths.map((p) => showPath(p, win)).join(', ') : 'nada selecionado'
-  if (s.kind === 'database') return `${ENGINE_LABEL[s.db.engine] ?? s.db.engine} · ${s.db.mode === 'docker' ? `contêiner ${s.db.container || '?'}` : `${s.db.host || '?'}${s.db.port ? ':' + s.db.port : ''} (rede)`}`
+  if (s.kind === 'database') return `${ENGINE_LABEL[s.db.engine] ?? s.db.engine} · ${dbWhere(s.db)}`
   return `${s.mt.host || '?'}:${s.mt.port || 22}`
 }
 
@@ -808,7 +806,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
     setSteps([...steps.map((s) => ({ ...s, open: false })), { key: `n${Date.now()}`, label, kind, paths: [], excludes: [], db: dbInitial(null), mt: mtInitial(null), job: null, open: true, store: blankStore() }])
   }
   const cur = steps.find((s) => s.key === tree)
-  const win = isWinAgent(agentId) // Windows: bancos de dados chegam numa versão seguinte
+  const win = isWinAgent(agentId)
   return (
     <div className="space-y-3">
       {steps.length === 0 && <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">Nenhuma etapa ainda. Adicione abaixo o que este job salva.</p>}
@@ -843,7 +841,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
                   onChange={(pats) => upd(s.key, { excludes: [...pats, ...s.excludes.filter(isExactPath)] })}
                   hint={<><code>*.log</code>: arquivos por nome · <code>cache/</code>: pastas com esse nome, em qualquer lugar.</>} />
               </>)}
-              {s.kind === 'database' && <DbSection db={s.db} setDb={(db) => upd(s.key, { db })} agentId={agentId} job={s.job} />}
+              {s.kind === 'database' && <DbSection db={s.db} setDb={(db) => upd(s.key, { db })} agentId={agentId} job={s.job} win={win} />}
               {s.kind === 'mikrotik' && <MikrotikSection mt={s.mt} setMt={(mt) => upd(s.key, { mt })} agentId={agentId} jobId={s.job?.id} />}
             </div>
           )}
@@ -851,7 +849,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
       ))}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">Adicionar etapa:</span>
-        {(Object.keys(STEP_KIND) as StepKind[]).filter((k) => !(win && k === 'database')).map((k) => <Button key={k} type="button" variant="ghost" onClick={() => add(k)}><Icon name="mais" size={16} />{STEP_KIND[k].label}</Button>)}
+        {(Object.keys(STEP_KIND) as StepKind[]).map((k) => <Button key={k} type="button" variant="ghost" onClick={() => add(k)}><Icon name="mais" size={16} />{STEP_KIND[k].label}</Button>)}
       </div>
       <p className="text-xs text-muted">As etapas rodam em sequência, cada uma com o seu arquivo de backup e o seu histórico; a agenda, o storage e a retenção são os do job. Se uma etapa falhar, as outras continuam. Bancos em contêiner usam o acesso ao Docker do agente {agentName}; na rede, o agente precisa alcançar o servidor do banco.</p>
       {tree && cur && (
@@ -863,6 +861,13 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
   )
 }
 
+/** dbWhere: onde está o banco, para os resumos. */
+function dbWhere(d: { mode: string; container: string; host: string; port: number }): string {
+  if (d.mode === 'docker') return `contêiner ${d.container || '?'}`
+  if (d.mode === 'local') return `nesta máquina, instância ${d.host.trim() || 'padrão'}${d.port ? ` (porta ${d.port})` : ''}`
+  return `${d.host || '?'}${d.port ? ':' + d.port : ''} (rede)`
+}
+
 function dbPayload(d: { [k: string]: any }) {
   const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
   return { engine: d.engine, mode: d.mode, container: d.container, host: d.host, port: Number(d.port) || 0, user: d.user, password: d.password, auth_db: d.auth_db,
@@ -871,13 +876,21 @@ function dbPayload(d: { [k: string]: any }) {
 
 type DbState = { engine: string; mode: string; container: string; host: string; port: number; user: string; password: string; auth_db: string; databases: string; exclude_databases: string; ssl_skip_verify: boolean; restore_test: string; restore_image: string }
 
-function DbSection({ db, setDb, agentId, job }: { db: DbState; setDb: (d: DbState) => void; agentId: number; job: Job | null }) {
+function DbSection({ db, setDb, agentId, job, win }: { db: DbState; setDb: (d: DbState) => void; agentId: number; job: Job | null; win: boolean }) {
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null)
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const sel = 'w-full rounded-lg border border-border bg-surface px-3 py-2'
   const upd = (p: Partial<DbState>) => setDb({ ...db, ...p })
+  // agente Windows (0.0.92): sem Docker; os bancos da máquina vão pelo modo rede em localhost, o SQL Server pelo modo local
+  const modeFor = (engine: string) => (engine === 'sqlserver' ? 'local' : win ? 'network' : db.mode === 'local' ? 'docker' : db.mode)
+  useEffect(() => {
+    const m = modeFor(db.engine)
+    if (m !== db.mode) setDb({ ...db, mode: m, host: m === 'network' && win && !db.host ? 'localhost' : m === 'local' ? '' : db.host, container: '' })
+  }, [win, db.engine]) // eslint-disable-line react-hooks/exhaustive-deps
+  const mssql = db.engine === 'sqlserver'
+  const engines = Object.entries(ENGINE_LABEL).filter(([k]) => win || k !== 'sqlserver')
 
   async function loadContainers() {
     setErr(''); setBusy(true)
@@ -887,8 +900,10 @@ function DbSection({ db, setDb, agentId, job }: { db: DbState; setDb: (d: DbStat
   async function test() {
     setErr(''); setNote(''); setBusy(true)
     try {
-      const r = await api<{ databases: string[]; version: string; where: string; user: string }>('POST', `/api/agents/${agentId}/db-test`, { db: dbPayload(db), job_id: job?.id ?? 0 })
-      setNote(`Conexão ok em ${r.where} (usuário ${r.user || '—'}, versão ${r.version}). Bancos que serão salvos: ${r.databases.join(', ') || 'nenhum'}.`)
+      const r = await api<{ databases: string[]; version: string; where: string; user: string; instances?: string[] }>('POST', `/api/agents/${agentId}/db-test`, { db: dbPayload(db), job_id: job?.id ?? 0 })
+      const who = mssql && !r.user ? 'login do Windows, conta do agente' : `usuário ${r.user || '—'}`
+      const inst = r.instances?.length ? ` Instâncias nesta máquina: ${r.instances.join(', ')}.` : ''
+      setNote(`Conexão ok em ${r.where} (${who}, versão ${r.version}). Bancos que serão salvos: ${r.databases.join(', ') || 'nenhum'}.${inst}`)
     } catch (x) { setErr((x as ApiError).message) } finally { setBusy(false) }
   }
   const isDocker = db.mode === 'docker'
@@ -898,17 +913,32 @@ function DbSection({ db, setDb, agentId, job }: { db: DbState; setDb: (d: DbStat
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Tipo de banco">
           <select className={sel} value={db.engine} onChange={(e) => upd({ engine: e.target.value, port: 0 })}>
-            {Object.entries(ENGINE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {engines.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
-        <Field label="Como o agente acessa" hint={isDocker ? 'Recomendado: executa o dump dentro do contêiner (usa as ferramentas na versão certa).' : 'Usa as ferramentas de cliente do agente; o servidor de banco precisa estar acessível pela rede.'}>
-          <select className={sel} value={db.mode} onChange={(e) => upd({ mode: e.target.value })}>
-            <option value="docker">Contêiner Docker (via docker.sock)</option>
-            <option value="network">Rede (host e porta)</option>
-          </select>
-        </Field>
+        {mssql ? (
+          <Field label="Como o agente acessa" hint="Backup nativo do SQL Server (cópia avulsa, sem mexer na sequência de backups que a instância já tenha), conferido pelo próprio SQL Server.">
+            <div className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-muted">Instância nesta máquina</div>
+          </Field>
+        ) : win ? (
+          <Field label="Como o agente acessa" hint="Usa os programas do banco instalados nesta máquina (mysqldump, pg_dump...), achados sozinhos nas pastas de instalação.">
+            <div className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-muted">Pela rede (localhost para o banco desta máquina)</div>
+          </Field>
+        ) : (
+          <Field label="Como o agente acessa" hint={isDocker ? 'Recomendado: executa o dump dentro do contêiner (usa as ferramentas na versão certa).' : 'Usa as ferramentas de cliente do agente; o servidor de banco precisa estar acessível pela rede.'}>
+            <select className={sel} value={db.mode} onChange={(e) => upd({ mode: e.target.value })}>
+              <option value="docker">Contêiner Docker (via docker.sock)</option>
+              <option value="network">Rede (host e porta)</option>
+            </select>
+          </Field>
+        )}
       </div>
-      {isDocker ? (
+      {mssql ? (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="sm:col-span-2"><Field label="Instância" hint="Vazio = a instância padrão (MSSQLSERVER). O Testar conexão mostra as instâncias desta máquina."><Input value={db.host} onChange={(e) => upd({ host: e.target.value })} placeholder="SQLEXPRESS" /></Field></div>
+          <Field label="Porta TCP (opcional)" hint="Vazio = memória compartilhada (recomendado)."><Input type="number" min={0} max={65535} value={db.port || ''} onChange={(e) => upd({ port: Number(e.target.value) })} /></Field>
+        </div>
+      ) : isDocker ? (
         <Field label="Contêiner do banco" hint="Precisa do /var/run/docker.sock montado no agente.">
           <div className="flex gap-2">
             {containers ? (
@@ -927,27 +957,27 @@ function DbSection({ db, setDb, agentId, job }: { db: DbState; setDb: (d: DbStat
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Usuário" hint={isDocker ? 'Vazio = o usuário administrador configurado no próprio contêiner (ex.: root, postgres).' : undefined}><Input value={db.user} onChange={(e) => upd({ user: e.target.value })} autoComplete="off" /></Field>
+        <Field label="Usuário" hint={mssql ? 'Vazio = login do Windows com a conta do agente (Sistema Local). Ou um login SQL (ex.: sa) com permissão de backup.' : isDocker ? 'Vazio = o usuário administrador configurado no próprio contêiner (ex.: root, postgres).' : undefined}><Input value={db.user} onChange={(e) => upd({ user: e.target.value })} autoComplete="off" /></Field>
         <Field label="Senha" hint={isDocker ? 'Vazia = usa a senha do ambiente do contêiner (MYSQL_ROOT_PASSWORD, POSTGRES_PASSWORD...).' : job?.db?.password_set ? 'Já cadastrada: deixe vazio para manter.' : undefined}>
           <Input type="password" autoComplete="new-password" value={db.password} placeholder={job?.db?.password_set ? '•••••••• (mantida)' : ''} onChange={(e) => upd({ password: e.target.value })} />
         </Field>
       </div>
       {db.engine === 'mongodb' && <Field label="Banco de autenticação" hint="Padrão: admin."><Input value={db.auth_db} onChange={(e) => upd({ auth_db: e.target.value })} placeholder="admin" /></Field>}
-      {!isDocker && (db.engine === 'mysql' || db.engine === 'mariadb' || db.engine === 'postgres') && (
+      {db.mode === 'network' && (db.engine === 'mysql' || db.engine === 'mariadb' || db.engine === 'postgres') && (
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={db.ssl_skip_verify} onChange={(e) => upd({ ssl_skip_verify: e.target.checked })} /> Exigir TLS sem validar o certificado (servidores com certificado autoassinado)</label>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bancos a salvar" hint="Um por linha. Vazio = todos."><textarea className={`${sel} font-mono text-xs`} rows={3} value={db.databases} onChange={(e) => upd({ databases: e.target.value })} /></Field>
-        <Field label="Bancos a ignorar" hint="Um por linha. Já ignorados: information_schema, performance_schema, sys (MySQL) e local, config (MongoDB)."><textarea className={`${sel} font-mono text-xs`} rows={3} value={db.exclude_databases} onChange={(e) => upd({ exclude_databases: e.target.value })} /></Field>
+        <Field label="Bancos a ignorar" hint={mssql ? 'Um por linha. Já ignorados: master, model, msdb e tempdb (os de sistema podem ser escolhidos em "Bancos a salvar").' : 'Um por linha. Já ignorados: information_schema, performance_schema, sys (MySQL) e local, config (MongoDB).'}><textarea className={`${sel} font-mono text-xs`} rows={3} value={db.exclude_databases} onChange={(e) => upd({ exclude_databases: e.target.value })} /></Field>
       </div>
-      <Field label="Teste de restauração" hint={db.restore_test === 'full' ? 'Restaura o backup num servidor de banco descartável (sem rede, apagado em seguida) e compara o número de tabelas com a origem. Exige Docker no agente e usa alguns minutos e ~1 GiB de memória.' : db.restore_test === 'structural' ? 'Confere a integridade do arquivo e a estrutura do dump, sem restaurar.' : 'Nenhuma conferência além do próprio dump.'}>
+      <Field label="Teste de restauração" hint={db.restore_test === 'full' ? (win || mssql ? 'Restaura cada banco num banco temporário da própria instância (coruja_teste_…), compara o número de tabelas com a origem e o apaga. Precisa de espaço livre do tamanho do maior banco.' : 'Restaura o backup num servidor de banco descartável (sem rede, apagado em seguida) e compara o número de tabelas com a origem. Exige Docker no agente e usa alguns minutos e ~1 GiB de memória.') : db.restore_test === 'structural' ? (mssql ? 'O SQL Server confere o backup (RESTORE VERIFYONLY com CHECKSUM), sem restaurar.' : 'Confere a integridade do arquivo e a estrutura do dump, sem restaurar.') : 'Nenhuma conferência além do próprio dump.'}>
         <select className={sel} value={db.restore_test} onChange={(e) => upd({ restore_test: e.target.value })}>
           <option value="full">Restauração real (recomendado)</option>
           <option value="structural">Só estrutura</option>
           <option value="none">Nenhum</option>
         </select>
       </Field>
-      {db.restore_test === 'full' && <Field label="Imagem do servidor de banco descartável (opcional)" hint="Vazio = a mesma imagem do contêiner de origem (ou a versão equivalente, no modo rede)."><Input value={db.restore_image} onChange={(e) => upd({ restore_image: e.target.value })} placeholder="mysql:8.0" /></Field>}
+      {db.restore_test === 'full' && !win && !mssql && <Field label="Imagem do servidor de banco descartável (opcional)" hint="Vazio = a mesma imagem do contêiner de origem (ou a versão equivalente, no modo rede)."><Input value={db.restore_image} onChange={(e) => upd({ restore_image: e.target.value })} placeholder="mysql:8.0" /></Field>}
       <div className="flex items-center gap-3">
         <Button type="button" variant="ghost" onClick={test} disabled={busy || !agentId}>Testar conexão</Button>
         {busy && <span className="text-sm text-muted">Consultando o agente…</span>}

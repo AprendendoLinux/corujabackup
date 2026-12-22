@@ -60,7 +60,7 @@
 - [x] **Equipe que limita e dispositivo confiável (0.0.89):** marcar a pessoa na equipe já a limita; senha digitada duas vezes; 2FA com "confiar neste dispositivo por 30 dias".
 - [x] **Notificações por equipe (0.0.90):** cada equipe com os próprios remetentes, destinatários e resumos; a equipe sem remetente usa o padrão do sistema sem ver a configuração; o administrador vê tudo.
 - [x] **Agente para Windows (0.0.91):** instalador .exe com assistente (Windows 10, 11 e Server 2016+), serviço, cópia de sombra (VSS) para arquivos abertos, caminhos `C:\` no painel e ícone de estado perto do relógio. Porta do agente liberada no firewall para qualquer origem, também no pacote Linux.
-- [ ] **Bancos de dados no Windows (0.0.92):** SQL Server, MySQL e PostgreSQL instalados direto na máquina.
+- [x] **Bancos de dados no Windows (0.0.92):** SQL Server (backup nativo em cópia avulsa, conferido e testado numa restauração real na própria instância), MySQL, MariaDB, PostgreSQL e MongoDB instalados direto na máquina; ícone da coruja em Programas e Recursos.
 - [x] **Fase 12 – Em produção:** faz os backups de um ambiente real desde 7/12/2026 (servidores Linux, bancos MySQL/MariaDB, roteadores MikroTik, storages NFS e SFTP). Telegram, AD FS, Microsoft Entra ID e Google (login, grupos, nome e e-mail pelo token) validados em produção. O site deixou de dizer "em desenvolvimento" e ganhou o guia de uso (site 1.13.0).
 
 Decisões: formato próprio (compatível com `tar -xzf`) em vez de restic; NFS por cliente NFSv3 embutido no agente (sem privilégios) e iSCSI como "pasta local" num disco já montado no host; aplicativos OAuth registrados pelo mantenedor (pessoa física).

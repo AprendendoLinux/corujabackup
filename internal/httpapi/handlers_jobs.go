@@ -85,6 +85,27 @@ var (
 	imageRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,200}$`)
 )
 
+// windowsDBAgent: a versão do agente Windows que salva bancos de dados (0.0.92).
+var windowsDBAgent = [3]int{0, 0, 92}
+
+// dbOnAgent confere se o agente salva (ou restaura) esse banco: o SQL Server só num agente Windows, na própria máquina;
+// num agente Windows não há Docker (os bancos vão pelo modo rede, inclusive os instalados na máquina, em localhost).
+func dbOnAgent(a *store.Agent, c *store.DBConfig) string {
+	if a == nil || c == nil {
+		return ""
+	}
+	win := a.OS == "windows"
+	switch {
+	case c.Engine == "sqlserver" && !win:
+		return "o SQL Server é salvo por um agente Windows instalado na mesma máquina da instância; " + a.Name + " não é Windows"
+	case win && c.Mode == "docker":
+		return "o agente " + a.Name + " é Windows e não usa Docker: para um banco instalado na máquina, use o modo rede com o endereço localhost"
+	case win && a.AgentVersion != "" && !versionAtLeast(a.AgentVersion, windowsDBAgent):
+		return "o agente " + a.Name + " (versão " + a.AgentVersion + ") não salva bancos de dados: atualize-o para a versão 0.0.92 ou mais nova"
+	}
+	return ""
+}
+
 // buildDB valida a configuração de banco e a mescla com a anterior (para não exigir a senha a cada edição).
 func buildDB(in *dbIn, old *store.DBConfig) (*store.DBConfig, string) {
 	c := &store.DBConfig{}
@@ -98,10 +119,25 @@ func buildDB(in *dbIn, old *store.DBConfig) (*store.DBConfig, string) {
 	}
 	switch c.Engine {
 	case "mysql", "mariadb", "postgres", "mongodb":
+	case "sqlserver": // 0.0.92: só a instância da própria máquina de um agente Windows
+		c.Mode = "local"
 	default:
-		return nil, "motor de banco inválido (mysql, mariadb, postgres ou mongodb)"
+		return nil, "motor de banco inválido (mysql, mariadb, postgres, mongodb ou sqlserver)"
 	}
 	switch c.Mode {
+	case "local":
+		if c.Engine != "sqlserver" {
+			return nil, "o modo local é só do SQL Server"
+		}
+		inst, ok := dbdump.SQLServerInstance(c.Host)
+		if !ok {
+			return nil, "instância do SQL Server inválida: informe só o nome da instância desta máquina (ex.: SQLEXPRESS) ou deixe vazio para a padrão"
+		}
+		c.Host = inst // grava o nome como o Windows o mostra (".\\sqlexpress" vira SQLEXPRESS; a padrão fica vazia)
+		if c.Port < 0 || c.Port > 65535 {
+			return nil, "porta inválida"
+		}
+		c.Container, c.AuthDB, c.SSLSkipVerify, c.RestoreImage = "", "", false, ""
 	case "docker":
 		if !containerRE.MatchString(c.Container) {
 			return nil, "informe o nome do contêiner do banco"
@@ -251,9 +287,6 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 			return msg
 		}
 	} else if j.Kind == "database" {
-		if a.OS == "windows" { // 0.0.91: o agente para Windows ainda não faz dumps (chega numa versão seguinte)
-			return "o agente " + a.Name + " é Windows: bancos de dados no Windows chegam numa versão seguinte (por enquanto, pastas e arquivos e MikroTik)"
-		}
 		var old *store.DBConfig
 		if j.DBSealed != "" && s.Box != nil {
 			old, _ = j.OpenDB(s.Box)
@@ -267,6 +300,9 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 			}
 			cfg, msg := buildDB(in.DB, old)
 			if msg != "" {
+				return msg
+			}
+			if msg := dbOnAgent(a, cfg); msg != "" {
 				return msg
 			}
 			sealed, err := cfg.Seal(s.Box)
@@ -1079,6 +1115,12 @@ func (s *Server) dbTest(w http.ResponseWriter, r *http.Request, _ *ctxUser) {
 	if msg != "" {
 		writeErr(w, 400, msg)
 		return
+	}
+	if a, err := s.Store.AgentByID(r.Context(), id); err == nil {
+		if msg := dbOnAgent(a, cfg); msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
 	}
 	payload, _ := json.Marshal(cfg)
 	s.agentCall(w, r, id, "db_test", payload, 70*time.Second)

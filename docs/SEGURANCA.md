@@ -104,6 +104,8 @@ Desde a 0.0.17 é o Server quem abre a conexão TCP com cada agente, no IP e na 
 - **Firewall:** o instalador libera a porta do agente para qualquer origem, como o pacote Linux: a conexão continua exigindo o certificado do Server fixado no token (TLS 1.3). Para restringir, `coruja-agent firewall liberar <porta> <IP do Server>`.
 - **Instalador sem assinatura digital:** por enquanto o `.exe` não é assinado, e o Windows avisa ao abrir. Baixe só da página de releases do projeto e confira o SHA-256 no `SHA256SUMS` da release.
 - **Liberar permissões numa restauração:** no Windows, dá controle total aos Usuários autenticados da máquina no que foi restaurado (a lista de acesso vale para o que está dentro).
+- **SQL Server (0.0.92):** quem grava e lê o `.bak` é o serviço do SQL Server, não o agente. Por isso, durante o backup e a restauração, a pasta temporária do trabalho (dentro da pasta fechada do agente) ganha uma permissão para a conta do serviço da instância (`NT SERVICE\MSSQL$NOME` ou `NT SERVICE\MSSQLSERVER`, e a conta configurada no serviço, se for outra), e a pasta é apagada no fim. Nenhuma outra pasta do agente é aberta.
+- **Login do SQL Server:** com o usuário vazio, o agente entra como a conta dele (Sistema Local), que precisa ser `sysadmin` para salvar todos os bancos. Quem preferir não dar esse papel ao Sistema Local pode usar um login SQL só para o backup (`db_backupoperator` em cada banco e `dbcreator` para os testes de restauração). A senha fica cifrada no Server, como as dos outros bancos. A conexão local usa a memória compartilhada; com a porta TCP, vai criptografada para `127.0.0.1`.
 
 ## Login pelo Active Directory
 

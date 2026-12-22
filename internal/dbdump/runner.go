@@ -58,13 +58,15 @@ type LocalRunner struct{}
 func (LocalRunner) Where() string { return "agente (modo rede)" }
 
 func (LocalRunner) Run(ctx context.Context, c Cmd) (int, string, error) {
-	cmd := exec.CommandContext(ctx, c.Args[0], c.Args[1:]...)
-	cmd.Env = append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}, c.Env...)
+	cmd, err := localCommand(ctx, c)
+	if err != nil {
+		return 127, err.Error(), nil
+	}
 	cmd.Stdin = c.Stdin
 	cmd.Stdout = c.Stdout
 	tb := &tailBuffer{max: 8192}
 	cmd.Stderr = tb
-	err := cmd.Run()
+	err = cmd.Run()
 	if err == nil {
 		return 0, tb.String(), nil
 	}

@@ -491,6 +491,9 @@ type StatusFile struct {
 }
 
 func publishStatus(ctx context.Context, core *agentcore.Core, listen string) {
+	if !isService() {
+		return // só o serviço fala com o ícone: um agente rodado à mão (testes) não mexe no estado dele
+	}
 	_ = os.MkdirAll(statusDir, 0o755)
 	if sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FR;;;BU)"); err == nil {
 		if dacl, _, err := sd.DACL(); err == nil {

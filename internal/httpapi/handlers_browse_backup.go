@@ -584,12 +584,29 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 			writeErr(w, 400, msg)
 			return
 		}
+		if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil {
+			if msg := dbOnAgent(a, cfg); msg != "" {
+				writeErr(w, 400, msg)
+				return
+			}
+		}
 		act.DbTarget = &pb.DbTarget{Mode: mode, Db: &pb.DbSpec{Engine: cfg.Engine, Mode: cfg.Mode, Container: cfg.Container, Host: cfg.Host, Port: int32(cfg.Port),
 			User: cfg.User, Password: cfg.Password, AuthDb: cfg.AuthDB, SslSkipVerify: cfg.SSLSkipVerify}}
 		dest = "banco em " + cfg.Container + cfg.Host
+		if cfg.Mode == "local" {
+			inst := cfg.Host
+			if inst == "" {
+				inst = "padrão"
+			}
+			dest = "instância " + inst + " do SQL Server"
+		}
 	case "new_container":
 		if cu.User.Role != "admin" {
 			writeErr(w, 403, "só administradores criam um servidor de banco novo")
+			return
+		}
+		if a, err := s.Store.AgentByID(r.Context(), t.agent); err == nil && a.OS == "windows" {
+			writeErr(w, 400, "o agente "+a.Name+" é Windows e não usa Docker: restaure num servidor de banco existente ou grave os arquivos do dump")
 			return
 		}
 		d := in.Dest

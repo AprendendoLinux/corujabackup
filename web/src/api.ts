@@ -100,8 +100,8 @@ export type DbView = {
   auth_db: string; databases: string[]; exclude_databases: string[]; ssl_skip_verify: boolean; restore_test: 'none' | 'structural' | 'full'; restore_image: string
 }
 export type ContainerInfo = { name: string; image: string; status: string; engine: string }
-export const ENGINE_LABEL: Record<string, string> = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mongodb: 'MongoDB' }
-export const ENGINE_PORT: Record<string, number> = { mysql: 3306, mariadb: 3306, postgres: 5432, mongodb: 27017 }
+export const ENGINE_LABEL: Record<string, string> = { mysql: 'MySQL', mariadb: 'MariaDB', postgres: 'PostgreSQL', mongodb: 'MongoDB', sqlserver: 'SQL Server' }
+export const ENGINE_PORT: Record<string, number> = { mysql: 3306, mariadb: 3306, postgres: 5432, mongodb: 27017, sqlserver: 1433 }
 
 export type CloudAccount = {
   id: number; name: string; type: 'onedrive' | 'gdrive' | 'dropbox' | 'sftp' | 'ftp' | 'smb' | 'nfs' | 'local' | 's3'; popup?: boolean; status: 'pending' | 'connected' | 'error'; account_label: string

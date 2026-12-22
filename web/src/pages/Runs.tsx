@@ -479,6 +479,13 @@ mongorestore --archive=/restaurar/*/NOME_DO_BANCO.archive.gz --gzip --drop
 # em contêiner:  docker exec -i NOME_DO_CONTEINER mongorestore --archive --gzip --drop < arquivo.archive.gz`,
   }
   dbs.mariadb = dbs.mysql
+  // SQL Server (0.0.92): o .bak nativo; no Windows 10+ o tar já vem no sistema
+  dbs.sqlserver = `# PowerShell: extraia numa pasta que o serviço do SQL Server consiga ler
+mkdir C:\\restaurar; tar -xzf ${f} -C C:\\restaurar
+# veja os arquivos de dados e de log dentro do backup (sqlcmd ou SQL Server Management Studio):
+sqlcmd -S .\\SQLEXPRESS -E -Q "RESTORE FILELISTONLY FROM DISK = N'C:\\restaurar\\${prefixOf(f)}\\NOME_DO_BANCO.bak'"
+# restaure com outro nome, movendo os arquivos (troque os nomes lógicos pelos da lista acima):
+sqlcmd -S .\\SQLEXPRESS -E -Q "RESTORE DATABASE [NOME_NOVO] FROM DISK = N'C:\\restaurar\\${prefixOf(f)}\\NOME_DO_BANCO.bak' WITH MOVE N'NOME_LOGICO' TO N'C:\\Dados\\NOME_NOVO.mdf', MOVE N'NOME_LOGICO_log' TO N'C:\\Dados\\NOME_NOVO_log.ldf', RECOVERY"`
   const pre = prefixOf(f)
   const novo = f.includes('_inc.tar.gz') // nome novo: _AAAA-MM-DD_HHh-MMm-SSs_inc
   const incr = `# Backup INCREMENTAL: ele só tem o que mudou. Restaure a semana EM ORDEM:

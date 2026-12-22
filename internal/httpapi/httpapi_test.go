@@ -593,16 +593,46 @@ func TestJobsCRUDValidacoesEPush(t *testing.T) {
 		t.Fatal("exclusão não aplicada")
 	}
 
-	// 0.0.91: agente Windows salva pastas (C:\ chega como /C) e MikroTik, mas ainda não bancos de dados
+	// 0.0.91: agente Windows salva pastas (C:\ chega como /C) e MikroTik; bancos de dados só a partir do agente 0.0.92
 	w := newAgent(t, e, "win-1")
-	if err := e.api.Store.TouchAgent(context.Background(), w.ID, "PC-ANA", "windows", "amd64", "0.0.91", false, "10.0.0.2"); err != nil {
-		t.Fatal(err)
+	touch := func(os, ver string) {
+		t.Helper()
+		if err := e.api.Store.TouchAgent(context.Background(), w.ID, "PC-ANA", os, "amd64", ver, false, "10.0.0.2"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	dbJob := map[string]any{"name": "Banco no Windows", "agent_id": w.ID, "kind": "database", "cron": "10 0 * * *", "keep": 5,
-		"db": map[string]any{"engine": "mysql", "mode": "network", "host": "127.0.0.1", "user": "root", "password": "x", "databases": []string{"app"}}}
-	if code, body := c.do("POST", "/api/jobs", dbJob); code != 400 || !strings.Contains(fmt.Sprint(body), "Windows") {
-		t.Fatalf("banco em agente Windows: %d %v", code, body)
+	touch("windows", "0.0.91")
+	dbJob := func(db map[string]any) map[string]any {
+		return map[string]any{"name": "Banco no Windows", "agent_id": w.ID, "kind": "database", "cron": "10 0 * * *", "keep": 5, "db": db}
 	}
+	mysqlNet := map[string]any{"engine": "mysql", "mode": "network", "host": "127.0.0.1", "user": "root", "password": "x", "databases": []string{"app"}}
+	mssql := map[string]any{"engine": "sqlserver", "mode": "local", "host": "sqlexpress"}
+	if code, body := c.do("POST", "/api/jobs", dbJob(mysqlNet)); code != 400 || !strings.Contains(fmt.Sprint(body), "0.0.92") {
+		t.Fatalf("banco em agente Windows antigo: %d %v", code, body)
+	}
+	touch("windows", "0.0.92")
+	if code, body := c.do("POST", "/api/jobs", dbJob(map[string]any{"engine": "mysql", "mode": "docker", "container": "db"})); code != 400 || !strings.Contains(fmt.Sprint(body), "Docker") {
+		t.Fatalf("Docker em agente Windows: %d %v", code, body)
+	}
+	if code, body := c.do("POST", "/api/jobs", dbJob(map[string]any{"engine": "sqlserver", "mode": "local", "host": "srv-sql\\SQLEXPRESS"})); code != 400 {
+		t.Fatalf("SQL Server de outra máquina: %d %v", code, body)
+	}
+	for _, db := range []map[string]any{mysqlNet, mssql} {
+		id := int(c.mustOK("POST", "/api/jobs", dbJob(db))["id"].(float64))
+		for _, j := range c.mustOK("GET", "/api/jobs", nil)["jobs"].([]any) {
+			if jm := j.(map[string]any); int(jm["id"].(float64)) == id && db["engine"] == "sqlserver" {
+				if got, _ := jm["db"].(map[string]any); got == nil || got["mode"] != "local" || got["host"] != "SQLEXPRESS" {
+					t.Fatalf("SQL Server gravado: %v", jm["db"])
+				}
+			}
+		}
+		c.mustOK("DELETE", "/api/jobs/"+itoa(id), nil)
+	}
+	touch("linux", "0.0.92")
+	if code, body := c.do("POST", "/api/jobs", dbJob(mssql)); code != 400 || !strings.Contains(fmt.Sprint(body), "Windows") {
+		t.Fatalf("SQL Server em agente Linux: %d %v", code, body)
+	}
+	touch("windows", "0.0.92")
 	wr := c.mustOK("POST", "/api/jobs", map[string]any{"name": "Documentos", "agent_id": w.ID, "paths": []string{"/C/Users/ana/Documents"}, "excludes": []string{`C:\Users\*\AppData\`}, "cron": "10 0 * * *", "keep": 5})
 	c.mustOK("DELETE", "/api/jobs/"+itoa(int(wr["id"].(float64))), nil)
 }

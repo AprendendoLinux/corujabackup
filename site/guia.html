@@ -209,7 +209,7 @@ header.top nav a{padding:10px 12px}
 <li><b>Arquivos abertos:</b> o agente lê cada backup de pastas de uma <b>cópia de sombra</b> do Windows, criada no início e apagada no fim. Planilhas abertas e o arquivo do Outlook entram inteiros.</li>
 <li><b>Caminhos:</b> na árvore de pastas, a raiz são as unidades (<code>C:</code>, <code>D:</code>), e os caminhos aparecem como <code>C:\Users\ana</code>. As exclusões aceitam <code>C:\Users\*\AppData\Local\Temp\</code> e não diferenciam maiúsculas de minúsculas.</li>
 <li><b>A coruja perto do relógio:</b> <b>verde</b>, conectado ao Server; <b>azul</b>, backup ou restauração em andamento; <b>amarela</b>, esperando o Server conectar; <b>vermelha</b>, serviço parado. Clique nela para ver o que está rodando, abrir o log ou reiniciar o agente.</li>
-<li><b>Bancos de dados</b> instalados no Windows chegam numa versão seguinte: por enquanto, um agente Windows salva pastas, arquivos e roteadores MikroTik.</li>
+<li><b>Bancos de dados:</b> o <b>SQL Server</b> da própria máquina (do 2012 ao 2025, inclusive o Express), pelo login do Windows ou por um login SQL, com o backup nativo do SQL Server; e MySQL, MariaDB, PostgreSQL e MongoDB instalados no Windows, pelo endereço <code>localhost</code>. O agente acha sozinho os programas de cada banco. O teste de restauração restaura cada banco num banco temporário da própria instância e o apaga.</li>
 <li><b>Restaurar entre Windows e Linux:</b> escolha uma pasta do agente de destino; o local original só vale entre máquinas do mesmo sistema.</li>
 </ul>
 <h3>No dia a dia</h3>
@@ -264,7 +264,7 @@ header.top nav a{padding:10px 12px}
 <li><b>Gravar direto no storage</b> (storages de rede): o <code>.tar.gz</code> vai em fluxo para o storage, sem ocupar espaço no agente.</li>
 </ul>
 <h3>Banco de dados</h3>
-<p>MySQL, MariaDB, PostgreSQL e MongoDB, dentro de um contêiner Docker da máquina ou pela rede. Escolha os bancos (ou todos) e informe o usuário. O <b>Teste de restauração</b> vem ligado: a cada backup, o dump é restaurado num servidor de banco descartável, sem rede e apagado em seguida, e o número de tabelas é comparado com a origem (exige Docker na máquina do agente). Cada banco é salvo por conta própria: um banco com problema não impede os outros.</p>
+<p>MySQL, MariaDB, PostgreSQL e MongoDB, dentro de um contêiner Docker da máquina ou pela rede, e o <b>SQL Server</b> instalado numa máquina Windows (no agente Windows). Escolha os bancos (ou todos) e informe o usuário. O <b>Teste de restauração</b> vem ligado: a cada backup, o dump é restaurado num servidor de banco descartável, sem rede e apagado em seguida, e o número de tabelas é comparado com a origem (exige Docker na máquina do agente; no Windows, a restauração é feita num banco temporário da própria instância). No SQL Server, se faltar permissão ao login, o <b>Testar conexão</b> mostra o comando para dar a ela. Cada banco é salvo por conta própria: um banco com problema não impede os outros.</p>
 <h3 id="mikrotik">Roteador MikroTik</h3>
 <p>O agente acessa o roteador por SSH. Antes, crie no roteador um usuário só para o backup:</p>
 <pre>/user group add name=coruja-backup policy=ssh,ftp,read,write,policy,test,sensitive
@@ -381,7 +381,7 @@ docker compose -f docker-compose.server.yml up -d</pre>
 <tr><td>Muitas execuções <b>Puladas</b></td><td>Um backup grande atravessa o horário seguinte: espace os horários do job.</td></tr></table></div>
 <p>Não achou? Abra uma <a href="https://github.com/AprendendoLinux/corujabackup/issues" target="_blank" rel="noopener noreferrer">issue no GitHub</a>. Os problemas já encontrados no uso real, com a causa e a correção, estão nas <a href="/correcoes">correções</a>.</p>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.91 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.92 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

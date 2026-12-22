@@ -149,7 +149,7 @@ Invoke-WebRequest https://github.com/AprendendoLinux/corujabackup/releases/lates
 
 `/SEMFIREWALL` não cria a regra do firewall. Numa atualização, basta `/VERYSILENT` (token, porta e matrícula ficam).
 
-- **O que ele salva:** pastas e arquivos de qualquer unidade (`C:`, `D:`...) e roteadores MikroTik da rede. Bancos de dados no Windows (SQL Server, MySQL e PostgreSQL instalados direto na máquina) chegam numa versão seguinte: até lá, o painel não deixa criar um job de banco num agente Windows.
+- **O que ele salva:** pastas e arquivos de qualquer unidade (`C:`, `D:`...), bancos de dados instalados na máquina (0.0.92: **SQL Server**, MySQL, MariaDB, PostgreSQL e MongoDB) e roteadores MikroTik da rede. Veja [Bancos de dados no Windows](#bancos-de-dados-no-windows-0092).
 - **Arquivos abertos:** no início de cada backup de pastas, o agente cria uma **cópia de sombra (VSS)** de cada unidade das origens e lê tudo dela, como estava naquele instante. Assim entram inteiros arquivos em uso (o `.pst` do Outlook, planilhas abertas, bancos de aplicativos). No fim, a cópia é apagada (e, se o agente cair no meio, ele a apaga quando voltar). Sem a cópia de sombra (serviço VSS desativado, unidade FAT/exFAT, sem espaço para ela), o backup segue lendo direto do disco, com aviso no log: um arquivo travado fica de fora, com o motivo. `CORUJA_VSS=0` na configuração desliga a cópia de sombra.
 - **Caminhos:** no painel, os caminhos aparecem como no Windows (`C:\Users\ana`); a raiz da árvore são as unidades. Os padrões de exclusão aceitam `C:\Users\*\AppData\Local\Temp\` e `*.tmp`, sem diferenciar maiúsculas de minúsculas, como o próprio Windows. Ficam de fora sozinhos: `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `System Volume Information`, `$Recycle.Bin` e os atalhos de pasta (junções) e arquivos só na nuvem (OneDrive "sob demanda"). Dentro do backup, `C:\Users\ana` fica como `C/Users/ana`.
 - **Pasta do backup local:** qualquer pasta de qualquer unidade, menos `C:\Windows` e `C:\Program Files`. Restaurar no local original continua valendo para elas.
@@ -160,6 +160,31 @@ Invoke-WebRequest https://github.com/AprendendoLinux/corujabackup/releases/lates
 - **Atualizar:** rode o instalador novo por cima (ou `/VERYSILENT`). Com backup ou restauração em andamento, ele espera terminar antes de trocar o agente.
 - **Remover:** em **Configurações › Aplicativos** (ou Painel de Controle), **Coruja Backup - Agente**. O serviço, a regra do firewall e o ícone saem; o desinstalador pergunta se apaga também a configuração, a matrícula, o log e os backups locais (sem perguntar, como no `/VERYSILENT`, eles ficam).
 - **Restaurar de Linux para Windows (e o contrário):** escolha uma pasta do agente de destino; o local original só vale entre máquinas do mesmo sistema.
+
+### Bancos de dados no Windows (0.0.92)
+
+Com o agente Windows na 0.0.92 ou mais novo, os jobs de banco (e as etapas de banco de um job com várias etapas) funcionam na própria máquina, sem Docker.
+
+**SQL Server** (2012 a 2025; Express, Standard, Enterprise ou Developer). No job, escolha o tipo **SQL Server** e informe:
+
+- **Instância:** só o nome, como em `.\SQLEXPRESS` → `SQLEXPRESS`. Vazio = a instância padrão (`MSSQLSERVER`). O **Testar conexão** lista as instâncias da máquina. Uma instância de outra máquina não vale: o `.bak` é gravado pelo serviço do SQL Server no disco dele, e o agente precisa estar na mesma máquina.
+- **Porta TCP (opcional):** vazio = memória compartilhada, sem rede e sem certificado (recomendado). Com a porta, o agente conecta por `127.0.0.1` com criptografia e aceita o certificado autoassinado do SQL Server.
+- **Usuário e senha:** vazios = **login do Windows** com a conta do agente (Sistema Local, que o SQL Server chama de `AUTORIDADE NT\SISTEMA` no Windows em português e `NT AUTHORITY\SYSTEM` em inglês). Ou um **login SQL**, como o `sa`, com a autenticação mista ligada na instância.
+
+O login precisa ser **sysadmin**, ou ter **db_backupoperator** em cada banco salvo e **dbcreator** para o teste de restauração e as restaurações. Para o login do Windows do agente, como administrador, no SQL Server Management Studio ou no `sqlcmd -S .\SQLEXPRESS -E`:
+
+```sql
+IF SUSER_ID(N'AUTORIDADE NT\SISTEMA') IS NULL CREATE LOGIN [AUTORIDADE NT\SISTEMA] FROM WINDOWS;
+ALTER SERVER ROLE sysadmin ADD MEMBER [AUTORIDADE NT\SISTEMA];
+```
+
+(Num Windows em inglês, troque por `NT AUTHORITY\SYSTEM`. O Testar conexão mostra o nome certo quando falta a permissão.)
+
+O backup é o nativo (`BACKUP DATABASE ... WITH COPY_ONLY, CHECKSUM`): não interfere em planos de manutenção nem na sequência de backups de log da instância. O teste de restauração real restaura cada banco num banco temporário `coruja_teste_...` da própria instância e o apaga; ele precisa de espaço livre do tamanho do maior banco. Com **Só estrutura**, só o `.bak` é conferido.
+
+**MySQL, MariaDB, PostgreSQL e MongoDB** instalados no Windows: use o modo **rede**, com o endereço `localhost` (ou o de outra máquina), usuário e senha, como no Linux. O agente encontra sozinho os programas do banco (`mysqldump`, `mariadb-dump`, `pg_dump`, `pg_restore`, `psql`, `mongodump`, `mongorestore`) em `C:\Program Files` (MySQL Server, MariaDB, PostgreSQL, MongoDB Tools e Server), no XAMPP, no WampServer e no Laragon, sempre a versão mais nova, ou no `PATH`. No MongoDB, instale também as [MongoDB Database Tools](https://www.mongodb.com/try/download/database-tools). O teste de restauração real usa um banco temporário na própria instância, como no SQL Server.
+
+O modo contêiner e "Num banco novo (contêiner)", na restauração, não existem no Windows.
 
 ## 3. Primeiros passos
 1. **Nuvem** (opcional): no **Google Drive** das imagens oficiais não há nada a registrar: escolha o provedor, abra o link e digite o código (o aplicativo padrão do Coruja só acessa os arquivos que ele mesmo cria). Para OneDrive, ou para usar o seu próprio aplicativo do Google, registre um aplicativo no provedor e informe o Client ID (a tela explica o passo a passo).

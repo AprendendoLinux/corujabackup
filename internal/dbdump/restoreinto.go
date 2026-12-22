@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -119,13 +120,26 @@ func RestoreInto(ctx context.Context, r Runner, cfg Config, f DumpFile, target s
 // restaura): o dono original costuma ter permissão só no banco original, e o MySQL recusaria as views no banco novo
 // (erro 1356). Só as linhas de definição (começando por "/*!" ou "CREATE ") são tocadas, nunca as de dados; owned conta
 // as trocas. Com o mesmo nome, o dump é restaurado como está.
+//
+// Trigger, rotina ou evento com ";" no fim do corpo (0.0.92): criados por um conector ou por um arquivo de migração
+// ("... SET MESSAGE_TEXT='x'; -- comentário"), o MySQL guarda o ";" no corpo, e o mysqldump o escreve antes do fim do
+// bloco versionado ("...='x'; */;;"); restaurar esse dump falha com o erro 1064 "near ' */'". Dentro dos blocos
+// DELIMITER ;; (só definições, nunca dados), esse ";" sai: o corpo continua o mesmo.
 func renameMySQLDump(in io.Reader, out io.Writer, from, to string, owned *int) error {
 	br := bufio.NewReaderSize(in, 1<<20)
 	bw := bufio.NewWriterSize(out, 1<<20)
 	oldQ, newQ := "`"+from+"`", "`"+to+"`"
-	skipGTID := false
+	skipGTID, routines := false, false
 	for {
 		line, err := br.ReadString('\n')
+		switch {
+		case strings.HasPrefix(line, "DELIMITER ;;"):
+			routines = true
+		case strings.HasPrefix(line, "DELIMITER ;"):
+			routines = false
+		case routines:
+			line = fixBodySemicolon(line)
+		}
 		// GTID (0.0.60): o dump de um servidor com GTID traz SET @@GLOBAL.GTID_PURGED, que só pode ser aplicado num servidor
 		// sem GTIDs executados: o segundo banco restaurado no mesmo servidor falharia (erro 3546). A linha não tem dados
 		// do banco: fica de fora (ela pode continuar nas linhas seguintes, até o ";").
@@ -159,6 +173,17 @@ func renameMySQLDump(in io.Reader, out io.Writer, from, to string, owned *int) e
 			return err
 		}
 	}
+}
+
+// bodyEndRE acha o fim de uma definição com ";" sobrando no corpo: "...; */;;" (ou "...; */ ;;", nos eventos).
+var bodyEndRE = regexp.MustCompile(`;\s*\*/(\s*;;\s*)$`)
+
+// fixBodySemicolon tira o ";" sobrando no fim do corpo de uma definição (veja renameMySQLDump).
+func fixBodySemicolon(line string) string {
+	if !strings.Contains(line, "*/") {
+		return line
+	}
+	return bodyEndRE.ReplaceAllString(line, " */$1")
 }
 
 // progressReader conta o que foi lido e informa a cada 1 MiB.

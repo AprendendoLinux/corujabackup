@@ -1,7 +1,7 @@
 # Instalação
 
 ## Requisitos
-- Docker 24+ com Compose v2 no servidor do **Server**. Nos **agentes**, Docker (imagem) **ou** o pacote `.deb`/`.rpm`, sem Docker (veja [Agente sem Docker](#agente-sem-docker-pacote-deb-ou-rpm)).
+- Docker 24+ com Compose v2 no servidor do **Server**. Nos **agentes**, Docker (imagem), o pacote `.deb`/`.rpm`, sem Docker (veja [Agente sem Docker](#agente-sem-docker-pacote-deb-ou-rpm)), ou o **instalador para Windows** (veja [Agente no Windows](#agente-no-windows)).
 - O Server precisa de um MySQL 8.x (o compose já traz um). O **Server precisa alcançar cada agente** na porta dele (padrão `23847`).
 - Arquiteturas: `amd64` e `arm64`.
 
@@ -100,7 +100,7 @@ docker run -d --name corujabackup-agent --restart always -p 23847:23847 \
 - `/host-rw` permite escolher no painel a **pasta do backup local** em qualquer disco do servidor, vendo o espaço livre. Ele dá ao agente permissão de gravação no servidor (veja [Segurança](SEGURANCA.md)). `/backups` é a pasta padrão do agente.
 - **Docker socket** (`-v /var/run/docker.sock:/var/run/docker.sock`): **obrigatório no contêiner** desde a 0.0.33; sem ele o agente da imagem não sobe (no pacote `.deb`/`.rpm` ele é opcional). Permite o dump dentro dos contêineres de banco e o teste de restauração em contêineres descartáveis. Dá ao agente controle total do Docker do servidor: restrinja com `CORUJA_ALLOWED_CONTAINERS`.
 - **Restrinja o agente** (recomendado): `CORUJA_ALLOWED_PATHS=/etc,/srv,/home` e `CORUJA_ALLOWED_CONTAINERS=db-*,mongo`.
-- **Firewall:** libere a porta publicada (`23847` no exemplo) **só para o IP do Server**.
+- **Firewall:** libere a porta publicada (`23847` no exemplo) no firewall da máquina (e no redirecionamento de portas, se houver). A conexão é protegida pela matrícula e pela criptografia (TLS 1.3 com o certificado do Server fixado no token).
 - O arquivo `deploy/docker-compose.agent.yml` traz tudo isso, com `cap_drop: ALL` e só as capacidades necessárias.
 
 ### Agente sem Docker (pacote .deb ou .rpm)
@@ -125,13 +125,41 @@ sudo systemctl restart coruja-agent
 - **Sem o repositório**, dá para instalar o pacote direto da release: `curl -fLo /tmp/coruja-agent.deb https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent_$(dpkg --print-architecture).deb && sudo apt-get install -y /tmp/coruja-agent.deb`, ou `sudo yum install -y https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent.$(uname -m).rpm`.
 
 - **Distribuições testadas:** instalação, subida do agente e remoção em Debian 10, 11, 12 e 13; Ubuntu 18.04, 20.04, 22.04 e 24.04; Linux Mint 22; CentOS 7; Oracle Linux 7, 8 e 9; Rocky Linux 8 e 9; AlmaLinux 8, 9 e 10. O ciclo completo com systemd (matrícula, backup full e incremental, restauração, banco pela rede, atualização do pacote) foi testado em AlmaLinux 9 e Debian 12. Precisa do **systemd** e de kernel **3.2+** (o CentOS/RHEL 6 e mais antigos ficam de fora). `amd64` e `arm64`. O binário é estático: o pacote não instala dependências.
-- **Firewall:** libere a porta (`23847`) **só para o IP do Server**. firewalld: `sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept' && sudo firewall-cmd --reload`; ufw: `sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp`.
+- **Firewall** (0.0.91): na instalação, o pacote **libera a porta** do agente (a do `PORTA`, padrão `23847`) no **firewalld** ou no **ufw**, se um deles estiver ativo, para qualquer origem. Com outro firewall (ou um redirecionamento de portas no caminho), libere-a nele. Mudou a porta depois? firewalld: `sudo firewall-cmd --permanent --add-port=PORTA/tcp && sudo firewall-cmd --reload`; ufw: `sudo ufw allow PORTA/tcp`. Para restringir a quem pode conectar, troque por uma regra só para o IP de saída do Server.
 - **Configuração:** `/etc/coruja-agent/coruja-agent.conf`, no formato `CHAVE=valor`: `TOKEN` (o token de matrícula gerado no painel) e `PORTA` (onde o agente espera o Server; padrão `23847`, a mesma cadastrada no painel), mais as opções avançadas com os nomes da tabela abaixo (pastas e restrições). Depois de editar: `sudo systemctl restart coruja-agent`. Enquanto o agente não está matriculado, ele relê o arquivo e usa o token assim que ele aparecer. O arquivo é só do root (`600`); uma variável definida no ambiente vale mais que o arquivo. Log: `sudo journalctl -u coruja-agent -f`.
 - **Pastas:** credencial e fila em `/var/lib/coruja-agent`; backups locais em `/var/backups/coruja-agent` (ou na pasta escolhida no job). O agente roda como **root** e enxerga a máquina inteira (como o `/host` da imagem).
 - **Bancos:** sem Docker, bancos **em contêiner** e o **teste de restauração real** ficam indisponíveis (use o modo **rede** e a conferência estrutural). O modo rede usa os clientes instalados na máquina: `mysqldump`/`mariadb-dump` (pacote `mariadb-client`, `default-mysql-client` ou `mysql`), `pg_dump` (`postgresql-client`) e `mongodump` (`mongodb-database-tools`). Sem o cliente, a execução diz qual instalar. Com o Docker instalado na máquina, o agente o usa normalmente.
 - **SELinux** (RHEL e derivados): o serviço roda sem confinamento próprio (`unconfined_service_t`, o padrão dos serviços instalados por pacote), então não deve precisar de ajustes; ainda não foi testado numa máquina com SELinux em `enforcing`.
 - **Atualizar:** pelo gerenciador de pacotes (com o repositório: `sudo apt-get update && sudo apt-get install --only-upgrade -y coruja-agent` ou `sudo yum clean expire-cache && sudo yum update -y coruja-agent`) ou rodando de novo a instalação do pacote. O `.repo` publicado renova a lista de pacotes a cada 5 minutos; um baixado antes de 3/12/2026 usa o cache padrão do `yum` (de 6 a 48 horas), então baixe-o de novo uma vez com o `curl` acima. o serviço reinicia na versão nova e continua matriculado. **Remover:** `sudo apt remove coruja-agent` / `sudo yum remove coruja-agent`. Os backups **nunca** são apagados; `sudo apt purge coruja-agent` apaga também a configuração e a credencial (o agente precisa ser matriculado de novo).
 - **Gerar os pacotes** a partir do código: `scripts/build-packages.sh 0.0.36` (em contêineres; saem em `dist/`).
+
+### Agente no Windows
+Para computadores e servidores Windows (0.0.91): **Windows 10, 11 e Windows Server 2016 ou mais novo**, 64 bits. Em **Agentes > Novo agente**, escolha **Windows**: o painel mostra o link do instalador e o token.
+
+1. Baixe o instalador `coruja-agent-setup.exe` (link fixo da versão mais nova: `https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent-setup.exe`) e abra como administrador. Ele ainda não é assinado digitalmente: se o Windows avisar que o aplicativo não é reconhecido, clique em **Mais informações › Executar assim mesmo**.
+2. No assistente: boas-vindas, licença, **token de matrícula** e **porta** (a mesma cadastrada no painel; padrão `23847`), **Firewall do Windows** (a caixa já vem marcada e cria a regra "Coruja Backup - Agente" liberando a porta para qualquer origem), pasta de instalação e pronto.
+3. O agente já fica rodando como o serviço **Coruja Backup - Agente** (`CorujaBackupAgente`, Sistema Local, início automático; se cair, o Windows o sobe de novo). O Server conecta sozinho.
+
+Instalar sem perguntas (PowerShell como administrador, para várias máquinas):
+
+```powershell
+Invoke-WebRequest https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent-setup.exe -OutFile $env:TEMP\coruja-agent-setup.exe
+& $env:TEMP\coruja-agent-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /TOKEN=cb1.... /PORTA=23847
+```
+
+`/SEMFIREWALL` não cria a regra do firewall. Numa atualização, basta `/VERYSILENT` (token, porta e matrícula ficam).
+
+- **O que ele salva:** pastas e arquivos de qualquer unidade (`C:`, `D:`...) e roteadores MikroTik da rede. Bancos de dados no Windows (SQL Server, MySQL e PostgreSQL instalados direto na máquina) chegam numa versão seguinte: até lá, o painel não deixa criar um job de banco num agente Windows.
+- **Arquivos abertos:** no início de cada backup de pastas, o agente cria uma **cópia de sombra (VSS)** de cada unidade das origens e lê tudo dela, como estava naquele instante. Assim entram inteiros arquivos em uso (o `.pst` do Outlook, planilhas abertas, bancos de aplicativos). No fim, a cópia é apagada (e, se o agente cair no meio, ele a apaga quando voltar). Sem a cópia de sombra (serviço VSS desativado, unidade FAT/exFAT, sem espaço para ela), o backup segue lendo direto do disco, com aviso no log: um arquivo travado fica de fora, com o motivo. `CORUJA_VSS=0` na configuração desliga a cópia de sombra.
+- **Caminhos:** no painel, os caminhos aparecem como no Windows (`C:\Users\ana`); a raiz da árvore são as unidades. Os padrões de exclusão aceitam `C:\Users\*\AppData\Local\Temp\` e `*.tmp`, sem diferenciar maiúsculas de minúsculas, como o próprio Windows. Ficam de fora sozinhos: `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`, `System Volume Information`, `$Recycle.Bin` e os atalhos de pasta (junções) e arquivos só na nuvem (OneDrive "sob demanda"). Dentro do backup, `C:\Users\ana` fica como `C/Users/ana`.
+- **Pasta do backup local:** qualquer pasta de qualquer unidade, menos `C:\Windows` e `C:\Program Files`. Restaurar no local original continua valendo para elas.
+- **Incremental:** igual ao Linux; o arquivo é identificado pelo tamanho, pela data de modificação e pela data de criação (o Windows não tem inode).
+- **Pastas:** o programa fica em `C:\Program Files\Coruja Backup\Agente`; a configuração (`coruja-agent.conf`, com `TOKEN` e `PORTA`, no mesmo formato do pacote Linux), a credencial, os backups locais e o log (`logs\coruja-agent.log`, até 10 MiB, com uma cópia anterior) ficam em `C:\ProgramData\Coruja Backup\Agente`, que só o Sistema e os Administradores abrem.
+- **Ícone perto do relógio:** a coruja na bandeja do Windows mostra o estado do agente: **verde** (conectado ao Server), **azul** (backup ou restauração em andamento), **amarelo** (rodando, esperando o Server) e **vermelho** (parado). O menu abre o log e a pasta do agente e reinicia o serviço (pedindo a confirmação de administrador). Ele abre no login de cada usuário e volta sozinho depois de uma atualização; fechar o ícone não para o agente.
+- **Comandos** (PowerShell como administrador, em `C:\Program Files\Coruja Backup\Agente`): `.\coruja-agent.exe servico iniciar|parar|reiniciar`, `.\coruja-agent.exe configurar <token> [porta]` (grava o token novo; não precisa reiniciar) e `.\coruja-agent.exe firewall liberar <porta> [origens]` (com origens, só elas entram: IPs ou redes separados por vírgula).
+- **Atualizar:** rode o instalador novo por cima (ou `/VERYSILENT`). Com backup ou restauração em andamento, ele espera terminar antes de trocar o agente.
+- **Remover:** em **Configurações › Aplicativos** (ou Painel de Controle), **Coruja Backup - Agente**. O serviço, a regra do firewall e o ícone saem; o desinstalador pergunta se apaga também a configuração, a matrícula, o log e os backups locais (sem perguntar, como no `/VERYSILENT`, eles ficam).
+- **Restaurar de Linux para Windows (e o contrário):** escolha uma pasta do agente de destino; o local original só vale entre máquinas do mesmo sistema.
 
 ## 3. Primeiros passos
 1. **Nuvem** (opcional): no **Google Drive** das imagens oficiais não há nada a registrar: escolha o provedor, abra o link e digite o código (o aplicativo padrão do Coruja só acessa os arquivos que ele mesmo cria). Para OneDrive, ou para usar o seu próprio aplicativo do Google, registre um aplicativo no provedor e informe o Client ID (a tela explica o passo a passo).

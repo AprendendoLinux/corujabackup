@@ -26,7 +26,26 @@ if [ -d /run/systemd/system ]; then
 		systemctl restart coruja-agent.service >/dev/null 2>&1 || true
 	fi
 fi
+# firewall (0.0.91): abre a porta do agente para qualquer origem (o Server conecta nela), como o instalador do Windows.
+# Só mexe no firewalld ou no ufw se estiverem ativos; a conexão é protegida pela matrícula e pela criptografia.
+port=$(sed -n 's/^[[:space:]]*PORTA[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' /etc/coruja-agent/coruja-agent.conf 2>/dev/null | tail -n 1)
+[ -n "$port" ] || port=23847
+opened=""
+if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+	if firewall-cmd --permanent --add-port="$port/tcp" >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1; then
+		opened="firewalld"
+	fi
+elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then
+	if ufw allow "$port/tcp" comment "Coruja Backup - Agente" >/dev/null 2>&1; then
+		opened="ufw"
+	fi
+fi
 if [ "$first" = 1 ]; then
+	if [ -n "$opened" ]; then
+		fw="  2) Firewall: a porta $port/tcp já foi liberada no $opened. Se houver outro firewall no caminho, libere-a nele também."
+	else
+		fw="  2) Firewall: se a máquina tiver um, libere a porta $port/tcp (é por ela que o Server conecta no agente)."
+	fi
 	cat <<'MSG'
 
 Coruja Backup: agente instalado (serviço coruja-agent).
@@ -35,11 +54,9 @@ Coruja Backup: agente instalado (serviço coruja-agent).
        TOKEN=cb1....
        PORTA=23847
      e reinicie: sudo systemctl restart coruja-agent
-  2) Libere a porta para o IP do Server:
-       firewalld: sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=IP_DO_SERVER port port=23847 protocol=tcp accept' && sudo firewall-cmd --reload
-       ufw:       sudo ufw allow from IP_DO_SERVER to any port 23847 proto tcp
-  O Server conecta sozinho em seguida. Acompanhe: sudo journalctl -u coruja-agent -f
-
 MSG
+	echo "$fw"
+	echo "  O Server conecta sozinho em seguida. Acompanhe: sudo journalctl -u coruja-agent -f"
+	echo
 fi
 exit 0

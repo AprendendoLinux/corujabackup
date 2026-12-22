@@ -29,10 +29,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
+	"github.com/AprendendoLinux/corujabackup/internal/diskspace"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/klauspost/compress/gzip"
@@ -370,8 +370,8 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		rel := strings.TrimPrefix(logical, "/")
 		mode := info.Mode()
 		meta := metaOf(info)
-		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-			meta.U, meta.G = int(sys.Uid), int(sys.Gid)
+		if sys := sysOf(info); sys.Owner {
+			meta.U, meta.G = sys.Uid, sys.Gid
 		}
 		record := func() {
 			mu.Lock()
@@ -685,20 +685,21 @@ func (c *Core) runDirJob(ctx context.Context, spec *pb.JobSpec, job FilesJob, lo
 			return Result{}, err
 		}
 		if strings.HasPrefix(job.Subdir, "/") {
-			h.log("info", "pasta do backup local: %s", job.Subdir)
+			h.log("info", "pasta do backup local: %s", ShowPath(job.Subdir))
 		}
 		if dt.t, err = netdest.LocalTarget(dest); err != nil {
 			return Result{}, err
 		}
-		var st syscall.Statfs_t
-		if syscall.Statfs(dest, &st) == nil {
-			h.log("info", "espaço livre no destino: %s", HumanBytes(int64(st.Bavail)*int64(st.Bsize)))
+		if u, err := diskspace.Of(dest); err == nil {
+			h.log("info", "espaço livre no destino: %s", HumanBytes(u.Free))
 		}
 		dt.dest = dest
 	}
 	defer dt.t.Close()
 	job.DestPath, job.Artifacts, job.OwnDirs = dt.dest, c.artifactDirs(), c.ownDirs()
-	return RunDir(ctx, job, dt, c.cfg.HostRoot, c.cfg.BackupDir, loc, started, h)
+	base, release := c.sourceBase(ctx, job.Paths, h) // Windows: cópia de sombra das unidades (VSS)
+	defer release()
+	return RunDir(ctx, job, dt, base, c.cfg.BackupDir, loc, started, h)
 }
 
 // ---------------------------------------------------------------- leitura (restauração e download)

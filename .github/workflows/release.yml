@@ -1,6 +1,7 @@
 name: Release
 # Ao criar uma tag vX.Y.Z: publica as imagens multi-arquitetura no GitHub Packages (com SBOM e proveniência) e anexa
-# os binários (linux amd64/arm64), os pacotes .deb/.rpm do agente e as somas de verificação à release.
+# os binários (linux amd64/arm64), os pacotes .deb/.rpm do agente, o instalador do agente para Windows
+# (coruja-agent-setup.exe, nome fixo: …/releases/latest/download/coruja-agent-setup.exe) e as somas de verificação à release.
 on:
   push:
     tags: ["v*"]
@@ -55,7 +56,25 @@ jobs:
           tags: |
             ghcr.io/${{ steps.v.outputs.owner }}/corujabackup-agent:${{ steps.v.outputs.version }}
             ghcr.io/${{ steps.v.outputs.owner }}/corujabackup-agent:latest
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", check-latest: true }
+      - name: Agente e instalador para Windows
+        shell: pwsh
+        run: |
+          ./packaging/windows/build.ps1 -Version ("$env:GITHUB_REF_NAME" -replace '^v','')
+          Copy-Item dist\windows\coruja-agent.exe dist\coruja-agent-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/coruja-agent-setup.exe
+            dist/coruja-agent-windows-amd64.exe
   binaries:
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +116,8 @@ jobs:
           # usado pelo assistente de instalação do painel
           for arch in amd64 arm64; do cp dist/coruja-agent_*_${arch}.deb "dist/coruja-agent_${arch}.deb"; done
           for arch in x86_64 aarch64; do cp dist/coruja-agent-*.${arch}.rpm "dist/coruja-agent.${arch}.rpm"; done
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: dist }
       - name: Somas de verificação
         run: cd dist && sha256sum coruja-* > SHA256SUMS
       - name: Anexar à release (cria a release se ainda não existir)

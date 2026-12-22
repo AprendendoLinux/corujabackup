@@ -1,3 +1,4 @@
+import { rememberAgents } from './paths'
 import type { CustomTheme, ThemeMode } from './themes'
 export class ApiError extends Error {
   status: number
@@ -21,6 +22,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     if (data?.code === '2fa_required') { flags.needs2FA = true; if (window.location.hash !== '#/conta') window.location.hash = '#/conta' }
     throw new ApiError(res.status, data?.error ?? `Erro ${res.status}`, data?.code)
   }
+  if (path === '/api/agents' && method === 'GET' && Array.isArray(data?.agents)) rememberAgents(data.agents) // caminhos do Windows (0.0.91)
   return data as T
 }
 

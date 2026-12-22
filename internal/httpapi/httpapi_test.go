@@ -592,6 +592,19 @@ func TestJobsCRUDValidacoesEPush(t *testing.T) {
 	if len(c.mustOK("GET", "/api/jobs", nil)["jobs"].([]any)) != 0 || e.hub.pushes != 3 {
 		t.Fatal("exclusão não aplicada")
 	}
+
+	// 0.0.91: agente Windows salva pastas (C:\ chega como /C) e MikroTik, mas ainda não bancos de dados
+	w := newAgent(t, e, "win-1")
+	if err := e.api.Store.TouchAgent(context.Background(), w.ID, "PC-ANA", "windows", "amd64", "0.0.91", false, "10.0.0.2"); err != nil {
+		t.Fatal(err)
+	}
+	dbJob := map[string]any{"name": "Banco no Windows", "agent_id": w.ID, "kind": "database", "cron": "10 0 * * *", "keep": 5,
+		"db": map[string]any{"engine": "mysql", "mode": "network", "host": "127.0.0.1", "user": "root", "password": "x", "databases": []string{"app"}}}
+	if code, body := c.do("POST", "/api/jobs", dbJob); code != 400 || !strings.Contains(fmt.Sprint(body), "Windows") {
+		t.Fatalf("banco em agente Windows: %d %v", code, body)
+	}
+	wr := c.mustOK("POST", "/api/jobs", map[string]any{"name": "Documentos", "agent_id": w.ID, "paths": []string{"/C/Users/ana/Documents"}, "excludes": []string{`C:\Users\*\AppData\`}, "cron": "10 0 * * *", "keep": 5})
+	c.mustOK("DELETE", "/api/jobs/"+itoa(int(wr["id"].(float64))), nil)
 }
 
 func TestExecucaoManualRelatoriosEPermissoes(t *testing.T) {

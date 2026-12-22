@@ -10,13 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/AprendendoLinux/corujabackup/internal/bkname"
+	"github.com/AprendendoLinux/corujabackup/internal/diskspace"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/pb"
 	"github.com/AprendendoLinux/corujabackup/internal/slug"
@@ -144,9 +145,8 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		if err := os.MkdirAll(dest, 0o750); err != nil {
 			return res, fmt.Errorf("não foi possível criar a pasta de destino: %w", err)
 		}
-		var st syscall.Statfs_t
-		if syscall.Statfs(dest, &st) == nil {
-			h.log("info", "espaço livre no destino: %s", HumanBytes(int64(st.Bavail)*int64(st.Bsize)))
+		if u, err := diskspace.Of(dest); err == nil {
+			h.log("info", "espaço livre no destino: %s", HumanBytes(u.Free))
 		}
 		out = &localOut{dest: dest}
 	}
@@ -235,8 +235,8 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 		if mode.IsDir() {
 			hdr.Name += "/"
 		}
-		if sys, ok := info.Sys().(*syscall.Stat_t); ok {
-			hdr.Uid, hdr.Gid = int(sys.Uid), int(sys.Gid)
+		if sys := sysOf(info); sys.Owner {
+			hdr.Uid, hdr.Gid = sys.Uid, sys.Gid
 		}
 		hdr.Uname, hdr.Gname = "", ""
 		if mode.IsRegular() {
@@ -410,35 +410,36 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 		if ctx.Err() != nil {
 			return ErrCanceled
 		}
-		real := filepath.Join(hostRoot, p)
+		real := rootJoin(hostRoot, p)
+		live := rootJoin(liveBase(hostRoot), p) // fora da cópia de sombra (Windows): onde ficam as pastas do agente
 		if _, err := os.Lstat(real); err != nil {
 			// sem aviso, uma pasta movida deixaria de ser salva em silêncio (e os backups antigos dela sairiam pela retenção)
 			if errors.Is(err, fs.ErrNotExist) {
-				h.log("warn", "origem não encontrada (apagada, renomeada ou movida?): %s — ficou fora deste backup; se ela mudou de lugar, atualize as origens do job", p)
+				h.log("warn", "origem não encontrada (apagada, renomeada ou movida?): %s — ficou fora deste backup; se ela mudou de lugar, atualize as origens do job", ShowPath(p))
 			} else {
-				h.log("warn", "origem inacessível: %s (%v) — ficou fora deste backup", p, err)
+				h.log("warn", "origem inacessível: %s (%v) — ficou fora deste backup", ShowPath(p), err)
 			}
 			res.Warnings++
 			continue
 		}
 		// a origem escolhida está dentro de uma pasta do agente: avisa, em vez de simplesmente não salvar nada
-		top := hostRoot
+		top := liveBase(hostRoot)
 		if top == "" {
 			top = "/"
 		}
-		if own.contains(real, top) {
-			h.log("warn", "origem ignorada: %s fica dentro de uma pasta do próprio agente (o que é do agente não entra no backup)", p)
+		if own.contains(live, ownTop(top)) {
+			h.log("warn", "origem ignorada: %s fica dentro de uma pasta do próprio agente (o que é do agente não entra no backup)", ShowPath(p))
 			res.Warnings++
 			continue
 		}
-		h.log("info", "%s %s", verb, p)
+		h.log("info", "%s %s", verb, ShowPath(p))
 		walkErr := filepath.WalkDir(real, func(cur string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ErrCanceled
 			}
-			logical := "/" + strings.TrimPrefix(strings.TrimPrefix(cur, hostRoot), "/")
-			if hostRoot == "/" || hostRoot == "" {
-				logical = cur
+			logical := p
+			if rel, rerr := filepath.Rel(real, cur); rerr == nil && rel != "." {
+				logical = path.Join(p, filepath.ToSlash(rel))
 			}
 			if err != nil {
 				h.log("warn", "sem acesso a %s: %v", logical, err)
@@ -460,8 +461,25 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 				res.Warnings++
 				return nil
 			}
-			if d.IsDir() && own.is(info) {
-				h.log("info", "pasta do próprio agente deixada de fora: %s", logical)
+			// as pastas do agente e as de backup local são reconhecidas pela identidade no disco; lendo de uma cópia de
+			// sombra (Windows), a identidade é a da pasta de verdade
+			idInfo := info
+			if d.IsDir() && live != real {
+				if li, err := os.Stat(rootJoin(liveBase(hostRoot), logical)); err == nil {
+					idInfo = li
+				}
+			}
+			if skip, why := systemEntry(logical, info); skip {
+				if why != "" {
+					h.log("info", "%s deixado de fora: %s", why, ShowPath(logical))
+				}
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() && own.is(idInfo) {
+				h.log("info", "pasta do próprio agente deixada de fora: %s", ShowPath(logical))
 				return fs.SkipDir
 			}
 			for _, re := range skipInDir[filepath.Dir(cur)] {
@@ -475,7 +493,7 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 			// a pasta virtual entra vazia (para a restauração ter o ponto de montagem), sem o conteúdo
 			var after error
 			if d.IsDir() {
-				if p := generated.patterns(info); p != nil {
+				if p := generated.patterns(idInfo); p != nil {
 					skipInDir[cur] = p
 				}
 				if typ, ok := virtual[cur]; ok {

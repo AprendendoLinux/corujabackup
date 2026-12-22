@@ -125,7 +125,7 @@ export default function Agents({ me }: { me: User }) {
                   {!a.online && !a.revoked_at && !a.paused_at && a.offline_alert !== false && <div className="mt-1 max-w-56">{a.address ? <LinkInfo link={a.link} /> : <span className="text-xs text-danger">sem endereço: cadastre o IP e a porta</span>}</div>}
                 </td>
                 <td className="p-3 font-mono text-xs">{a.address ? <Wrap port text={a.address} /> : '—'}</td>
-                <td className="p-3 text-muted">{a.hostname ? <Wrap text={a.hostname} /> : '—'}<div className="text-xs">{a.os}/{a.arch}</div></td>
+                <td className="p-3 text-muted">{a.hostname ? <Wrap text={a.hostname} /> : '—'}<div className="text-xs">{osLabel(a.os)}/{a.arch}</div></td>
                 <td className="p-3 text-muted">{a.agent_version || '—'}</td>
                 <td className="p-3 text-right whitespace-nowrap">
                   {canEdit && <Actions>
@@ -328,7 +328,7 @@ function AgentWizard({ teams, me, onChange, onClose }: { teams: Team[]; me: User
           <div className="flex flex-col items-center gap-3 py-6 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ok/15 text-2xl text-ok">✓</span>
             <b className="text-lg">{online.name} está conectado!</b>
-            <p className="text-sm text-muted">{online.hostname} · {online.os}/{online.arch} · versão {online.agent_version}{online.docker_available ? ' · Docker disponível' : ''}</p>
+            <p className="text-sm text-muted">{online.hostname} · {osLabel(online.os)}/{online.arch} · versão {online.agent_version}{online.docker_available ? ' · Docker disponível' : ''}</p>
             <p className="text-sm text-muted">Agora crie um job para ele em <b>Jobs</b>.</p>
           </div>
         ) : (
@@ -336,7 +336,7 @@ function AgentWizard({ teams, me, onChange, onClose }: { teams: Team[]; me: User
             <Spinner className="h-10 w-10 text-primary" />
             <b>Conectando em {created.address}…</b>
             {link?.state === 'error' && <p className="max-w-md rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">Última tentativa: {link.error}</p>}
-            <p className="max-w-md text-sm text-muted">Confira se a stack está no ar (<code>docker logs corujabackup-agent</code>) e se a porta {splitAddress(created.address).port} da máquina do agente aceita conexões vindas do Server. Você pode fechar e voltar depois: o token vale até {fmtDate(created.expires_at)}.</p>
+            <p className="max-w-md text-sm text-muted">Confira se o agente está no ar (Docker: <code>docker logs corujabackup-agent</code>; Windows: o serviço <b>Coruja Backup - Agente</b> e o log em <code>C:\ProgramData\Coruja Backup\Agente\logs</code>) e se a porta {splitAddress(created.address).port} da máquina do agente aceita conexões vindas do Server. Você pode fechar e voltar depois: o token vale até {fmtDate(created.expires_at)}.</p>
           </div>
         )
       )}
@@ -344,7 +344,13 @@ function AgentWizard({ teams, me, onChange, onClose }: { teams: Team[]; me: User
   )
 }
 
-type Method = 'compose' | 'run' | 'pkg'
+/** Sistema do agente como as pessoas conhecem: Linux, Windows. */
+const osLabel = (os = '') => ({ linux: 'Linux', windows: 'Windows', darwin: 'macOS' } as Record<string, string>)[os] ?? os
+
+type Method = 'compose' | 'run' | 'pkg' | 'win'
+
+/** Instalador do agente para Windows (nome fixo na release mais nova). */
+const SETUP_WIN = 'https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent-setup.exe'
 
 /** Como instalar o pacote .deb/.rpm (repositório APT/YUM): o assistente só configura o token e a porta. */
 const GUIA_PACOTE = 'https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md#agente-sem-docker-pacote-deb-ou-rpm'
@@ -387,13 +393,20 @@ function Created({ c }: { c: NewAgent }) {
   ].join('\n')
   // pacote (sem Docker): com ele instalado, só o token e a porta no /etc/coruja-agent/coruja-agent.conf e o reinício
   const pkgCmd = `sudo sed -i -e 's|^TOKEN=.*|TOKEN=${c.token}|' -e 's|^PORTA=.*|PORTA=${port}|' /etc/coruja-agent/coruja-agent.conf
-sudo systemctl restart coruja-agent`
-  const text: Record<Method, string> = { compose, run, pkg: pkgCmd }
+sudo systemctl restart coruja-agent
+# firewall (se a máquina usar firewalld ou ufw): libera a porta do agente
+if sudo firewall-cmd --state >/dev/null 2>&1; then sudo firewall-cmd --permanent --add-port=${port}/tcp && sudo firewall-cmd --reload; elif sudo env LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then sudo ufw allow ${port}/tcp; fi`
+  // Windows: o mesmo instalador, sem perguntas (PowerShell como administrador)
+  const winCmd = `Invoke-WebRequest ${SETUP_WIN} -OutFile $env:TEMP\\coruja-agent-setup.exe
+& $env:TEMP\\coruja-agent-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /TOKEN=${c.token} /PORTA=${port}`
+  const text: Record<Method, string> = { compose, run, pkg: pkgCmd, win: winCmd }
   const pkg = method === 'pkg'
+  const win = method === 'win'
   const options: { id: Method; title: string; text: string }[] = [
     { id: 'compose', title: 'docker-compose.yml', text: 'Para colar como stack no Portainer ou subir com docker compose up -d. Mais fácil de atualizar depois.' },
     { id: 'run', title: 'docker run', text: 'Um único comando no terminal da máquina, sem arquivo de configuração.' },
     { id: 'pkg', title: 'pacote .deb ou .rpm', text: 'Sem Docker (Debian, Ubuntu, Mint, Oracle Linux, AlmaLinux, Rocky, CentOS e derivados): com o pacote instalado, configura o token e a porta.' },
+    { id: 'win', title: 'Windows', text: 'Instalador .exe (Windows 10, 11 e Windows Server 2016 ou mais novo): avançar, avançar, concluir. O agente roda como serviço.' },
   ]
   return (
     <div className="space-y-4 text-sm">
@@ -411,20 +424,37 @@ sudo systemctl restart coruja-agent`
           ))}
         </div>
       </div>
-      {method && (<>
+      {win && (<>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>Na máquina Windows, baixe o instalador: <a className="font-medium text-primary hover:underline" href={SETUP_WIN}>coruja-agent-setup.exe</a> (abra como administrador; se o Windows avisar que o aplicativo não é reconhecido, clique em <b>Mais informações › Executar assim mesmo</b>).</li>
+          <li>No assistente, cole o <b>token</b> e confira a porta <b>{port}</b>:<div className="mt-1.5"><CopyBox text={c.token} /></div></li>
+          <li>Deixe marcada a regra do <b>Firewall do Windows</b>: ela libera a porta <b>{port}</b> para o Server conectar. Se houver outro firewall ou um redirecionamento de porta no caminho, libere a porta nele também.</li>
+          <li>Concluído o assistente, o agente já está rodando: avance aqui para conectar.</li>
+        </ol>
+        <details className="text-muted">
+          <summary className="cursor-pointer select-none">Instalar sem perguntas (PowerShell como administrador, para várias máquinas)</summary>
+          <div className="mt-2"><CopyBox text={winCmd} /></div>
+          <p className="mt-1 text-xs">Acrescente <code>/SEMFIREWALL</code> para não criar a regra no Firewall do Windows.</p>
+        </details>
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>O agente salva pastas e arquivos (inclusive os abertos, pela <b>cópia de sombra</b> do Windows) e roteadores MikroTik. Bancos de dados no Windows chegam numa versão seguinte.</li>
+          <li>Configuração, backups locais e log ficam em <code>C:\ProgramData\Coruja Backup\Agente</code>. O serviço é o <b>Coruja Backup - Agente</b>.</li>
+        </ul>
+      </>)}
+      {method && !win && (<>
         <div>
           <div className="mb-1 font-medium">{method === 'compose' ? 'Cole esta stack no Portainer (ou salve como docker-compose.yml e rode docker compose up -d)' : pkg ? 'Com o pacote coruja-agent instalado, rode na máquina do agente:' : 'Rode este comando na máquina do agente'}</div>
           <CopyBox text={text[method]} />
         </div>
         {pkg ? (<>
-        <p className="rounded-lg border border-accent/50 bg-accent/10 px-3 py-2">⚠ Lembrete: libere a porta <b>{port}/tcp</b> no firewall desta máquina, só para o IP do Server: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</p>
+        <p className="rounded-lg border border-accent/50 bg-accent/10 px-3 py-2">⚠ O comando acima já libera a porta <b>{port}/tcp</b> no firewalld ou no ufw. Se houver outro firewall ou um redirecionamento de porta no caminho, libere-a nele também: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</p>
         <ul className="list-disc space-y-1 pl-5 text-muted">
           <li>Ainda não instalou o pacote? Veja como no <a className="text-primary hover:underline" href={GUIA_PACOTE} target="_blank" rel="noopener noreferrer">guia de instalação</a> (repositório APT e YUM: <code>apt-get install coruja-agent</code> / <code>yum install coruja-agent</code>).</li>
           <li><b>Sem Docker</b>, bancos em contêiner e o teste de restauração real ficam indisponíveis. Bancos <b>pela rede</b> usam os clientes instalados na máquina (<code>mysqldump</code>, <code>pg_dump</code> ou <code>mongodump</code>). Log: <code>sudo journalctl -u coruja-agent -f</code>.</li>
         </ul>
         </>        ) : (
         <ul className="list-disc space-y-1 pl-5 text-muted">
-          <li>Libere a porta <b>{port}</b> desta máquina <b>só para o IP do Server</b>: é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</li>
+          <li>Libere a porta <b>{port}</b> desta máquina no firewall (e no redirecionamento de portas, se houver): é por ela que o Server conecta em <span className="font-mono">{c.address}</span>.</li>
           <li>O agente lê os arquivos em <code>/host</code> (somente leitura). <code>/host-rw</code> só é usado para gravar o backup local na pasta escolhida no job.</li>
           <li>Os backups locais ficam em <code>/srv/coruja-backups</code> (pode trocar a pasta antes de subir).</li>
           <li>O acesso ao Docker (<code>/var/run/docker.sock</code>) é <b>obrigatório</b>: sem ele o agente não sobe. Ele permite o dump dentro dos contêineres de banco e o teste de restauração.</li>

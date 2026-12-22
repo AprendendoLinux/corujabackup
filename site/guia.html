@@ -199,18 +199,26 @@ header.top nav a{padding:10px 12px}
 <h3>Cadastrar uma máquina</h3>
 <ol class="passos">
 <li>Em <b>Agentes › Novo agente</b>, informe o nome, o IP da máquina e a <b>porta</b> do agente (padrão <code>23847</code>). Quem é de várias equipes escolhe a equipe da máquina.</li>
-<li>O painel gera um <b>token de uso único</b> e mostra o que rodar na máquina: a stack <b>docker-compose.yml</b> (também serve no Portainer), o <b>docker run</b>, ou os comandos do pacote <b>.deb</b> (Debian, Ubuntu, Mint) ou <b>.rpm</b> (Oracle Linux, AlmaLinux, Rocky, CentOS 7 em diante) para máquinas sem Docker.</li>
-<li>Libere a porta do agente no firewall da máquina <b>só para o IP do Server</b>. É o Server que conecta no agente; o agente recusa qualquer conexão que não seja do seu Server.</li>
+<li>O painel gera um <b>token de uso único</b> e mostra o que rodar na máquina: a stack <b>docker-compose.yml</b> (também serve no Portainer), o <b>docker run</b>, ou os comandos do pacote <b>.deb</b> (Debian, Ubuntu, Mint) ou <b>.rpm</b> (Oracle Linux, AlmaLinux, Rocky, CentOS 7 em diante) para máquinas sem Docker, ou o instalador <b>Windows</b> (Windows 10, 11 e Server 2016 ou mais novo: avançar, avançar, concluir).</li>
+<li>Libere a porta do agente no firewall da máquina (o instalador do Windows e o pacote .deb/.rpm já fazem isso). É o Server que conecta no agente; o agente recusa qualquer conexão que não seja do seu Server.</li>
 <li>Em segundos, o agente aparece <b>online</b>, com a versão e o sistema.</li>
 </ol>
 <p>Detalhes de cada forma de instalar estão na <a href="/instalacao">instalação</a>.</p>
+<h3>Máquinas Windows</h3>
+<ul>
+<li><b>Arquivos abertos:</b> o agente lê cada backup de pastas de uma <b>cópia de sombra</b> do Windows, criada no início e apagada no fim. Planilhas abertas e o arquivo do Outlook entram inteiros.</li>
+<li><b>Caminhos:</b> na árvore de pastas, a raiz são as unidades (<code>C:</code>, <code>D:</code>), e os caminhos aparecem como <code>C:\Users\ana</code>. As exclusões aceitam <code>C:\Users\*\AppData\Local\Temp\</code> e não diferenciam maiúsculas de minúsculas.</li>
+<li><b>A coruja perto do relógio:</b> <b>verde</b>, conectado ao Server; <b>azul</b>, backup ou restauração em andamento; <b>amarela</b>, esperando o Server conectar; <b>vermelha</b>, serviço parado. Clique nela para ver o que está rodando, abrir o log ou reiniciar o agente.</li>
+<li><b>Bancos de dados</b> instalados no Windows chegam numa versão seguinte: por enquanto, um agente Windows salva pastas, arquivos e roteadores MikroTik.</li>
+<li><b>Restaurar entre Windows e Linux:</b> escolha uma pasta do agente de destino; o local original só vale entre máquinas do mesmo sistema.</li>
+</ul>
 <h3>No dia a dia</h3>
 <ul>
 <li><b>Endereço:</b> o IP ou a porta mudou? Use o ícone de endereço da linha do agente. O Server volta a conectar em segundos.</li>
 <li><b>Pausar e Retomar:</b> pause a máquina que vai entrar em manutenção. Os backups automáticos dela não rodam (e não viram falha), e ela não gera aviso de offline. Retome quando terminar.</li>
 <li><b>Responsáveis (o sino):</b> quem recebe o aviso quando a máquina fica offline (depois de 15 minutos sem sinal) e quando volta, e tem essa máquina nos resumos dele. No mesmo sino, desmarque <b>Avisar quando este agente ficar offline</b> numa máquina desligada de propósito. Máquinas sem ninguém aparecem com <b>🔕 sem responsável</b>.</li>
 <li><b>Equipe:</b> o administrador move a máquina de equipe pelo botão de equipe. Os jobs e o histórico dela vão junto; os responsáveis e os avisos da equipe antiga saem (o painel avisa antes de salvar).</li>
-<li><b>Atualizar:</b> no Docker, baixe a imagem de novo e recrie o contêiner (as stacks usam a tag <code>:latest</code>); no pacote, <code>apt</code> ou <code>yum</code>. O agente do pacote nunca é reiniciado no meio de um backup: ele passa para a versão nova quando termina. Atualize sempre o Server antes dos agentes.</li>
+<li><b>Atualizar:</b> no Docker, baixe a imagem de novo e recrie o contêiner (as stacks usam a tag <code>:latest</code>); no pacote, <code>apt</code> ou <code>yum</code>; no Windows, o instalador novo por cima. O agente do pacote nunca é reiniciado no meio de um backup: ele passa para a versão nova quando termina. Atualize sempre o Server antes dos agentes.</li>
 <li><b>Matricular de novo:</b> se o agente foi excluído no painel, ou o Server foi reinstalado, gere um <b>Novo agente</b> e entregue o token novo à máquina (troque o <code>CORUJA_TOKEN</code> da stack ou o <code>TOKEN</code> do <code>/etc/coruja-agent/coruja-agent.conf</code>). O agente se matricula sozinho.</li>
 </ul>
 
@@ -359,7 +367,7 @@ docker compose -f docker-compose.server.yml up -d</pre>
 
 <h2 id="problemas">12. Problemas comuns</h2>
 <div class="tabela"><table><tr><th>O que aparece</th><th>O que fazer</th></tr>
-<tr><td>Agente offline, com <b>tempo esgotado</b></td><td>Libere a porta do agente para o IP do Server no firewall e confira o endereço do agente na página Agentes.</td></tr>
+<tr><td>Agente offline, com <b>tempo esgotado</b></td><td>Libere a porta do agente no firewall da máquina (e no redirecionamento de portas, se houver) e confira o endereço do agente na página Agentes.</td></tr>
 <tr><td>Agente offline, com <b>conexão recusada</b></td><td>O agente não está rodando ou a porta não foi publicada. Veja <code>docker logs corujabackup-agent</code> ou <code>journalctl -u coruja-agent</code>.</td></tr>
 <tr><td>"o certificado do Server não confere" ou "o Server recusou a credencial"</td><td>Gere um <b>Novo agente</b> e entregue o token novo à máquina: ela se matricula de novo sozinha.</td></tr>
 <tr><td>Backup <b>com aviso</b>: "falhou a cópia em …"</td><td>O principal está bom. Corrija o storage da cópia e use <b>Reenviar à cópia</b> no detalhe da execução.</td></tr>
@@ -373,7 +381,7 @@ docker compose -f docker-compose.server.yml up -d</pre>
 <tr><td>Muitas execuções <b>Puladas</b></td><td>Um backup grande atravessa o horário seguinte: espace os horários do job.</td></tr></table></div>
 <p>Não achou? Abra uma <a href="https://github.com/AprendendoLinux/corujabackup/issues" target="_blank" rel="noopener noreferrer">issue no GitHub</a>. Os problemas já encontrados no uso real, com a causa e a correção, estão nas <a href="/correcoes">correções</a>.</p>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.90 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.91 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -68,9 +67,8 @@ func sameVersion(a, b fileMeta) bool {
 
 func metaOf(info fs.FileInfo) fileMeta {
 	m := fileMeta{Size: info.Size(), MTime: info.ModTime().UnixNano(), Mode: uint32(info.Mode())}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		m.Ino, m.Dev = st.Ino, uint64(st.Dev)
-		m.CTime = time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec)).UnixNano()
+	if st := sysOf(info); st.Have {
+		m.Ino, m.Dev, m.CTime = st.Ino, st.Dev, st.CTime
 	}
 	if info.IsDir() {
 		m.Size = 0

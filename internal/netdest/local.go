@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/AprendendoLinux/corujabackup/internal/diskspace"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -51,12 +51,11 @@ func openLocal(c Config, env Env) (Conn, error) {
 
 // Space devolve o espaço total e o livre do disco da pasta.
 func (l *localConn) Space() (total, free int64, err error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(l.dir, &st); err != nil {
+	u, err := diskspace.Of(l.dir)
+	if err != nil {
 		return 0, 0, err
 	}
-	bs := int64(st.Bsize)
-	return int64(st.Blocks) * bs, int64(st.Bavail) * bs, nil
+	return u.Total, u.Free, nil
 }
 
 func (l *localConn) p(parts ...string) string {

@@ -215,8 +215,10 @@ Nos jobs de banco, cada banco é independente: um banco que falha não impede qu
 ## Solução de problemas
 | Sintoma | Causa provável | O que fazer |
 | :--- | :--- | :--- |
-| Agente "offline" com **tempo esgotado** | firewall bloqueando a porta do agente, IP errado ou máquina desligada | libere a porta do agente para o IP do Server; confira o endereço em **Agentes** (ícone de endereço) |
+| Agente "offline" com **tempo esgotado** | firewall bloqueando a porta do agente, IP errado ou máquina desligada | libere a porta do agente no firewall da máquina (e no redirecionamento de portas, se houver); confira o endereço em **Agentes** (ícone de endereço) |
 | Agente "offline" com **conexão recusada** | o agente não está rodando ou a porta não foi publicada na stack | `docker ps`, `docker logs corujabackup-agent`; confira o `ports:` da stack |
+| Agente Windows "offline" com **tempo esgotado** | a regra do Firewall do Windows foi desmarcada na instalação, ou falta o redirecionamento da porta no roteador | no agente, como administrador: `& "C:\Program Files\Coruja Backup\Agente\coruja-agent.exe" firewall liberar 23847`; confira o redirecionamento; a coruja perto do relógio fica amarela enquanto o Server não conecta |
+| Agente Windows: "não foi possível criar a cópia de sombra (VSS)" | serviço **Cópias de Sombra de Volume** desativado, unidade FAT/exFAT ou sem espaço para a cópia | o backup segue lendo direto do disco (arquivos travados ficam de fora, com o motivo no log); reative o serviço (`services.msc`) ou libere espaço na unidade |
 | "o agente aceitou a conexão, mas não concluiu a autenticação" | token errado ou já usado, ou o certificado do Server mudou (pasta `/data` recriada) | gere um novo agente na interface e entregue o token novo ao agente: na 0.0.59 ele se matricula de novo sozinho; num agente antigo, apague o `agent.json` dele antes ([Matricular o agente de novo](INSTALACAO.md#matricular-o-agente-de-novo)) |
 | "etapa X: sem storage, o backup fica só no agente; em Cópia local, mantenha pelo menos 1 cópia" | uma etapa sem storage (própria ou o padrão "Nenhum") num job com 0 cópias no agente | no passo **Cópia local**, mantenha pelo menos 1 cópia, ou dê um storage à etapa |
 | "cópia N: a etapa X não tem storage" / "é em pasta" / "grava direto no storage" | a cópia inclui uma etapa que não pode ter cópia | desmarque a etapa em **Etapas copiadas** ou mude o storage, o formato ou o modo de gravação dela |
@@ -244,6 +246,12 @@ Nos jobs de banco, cada banco é independente: um banco que falha não impede qu
 | Usuário do login federado sem nome ou com e-mail errado (ex.: `usuario@empresa.intra`) | o provedor não manda o nome nem o e-mail (AD FS, por padrão: só `upn` e `group`) | recomendado: no AD FS, acrescente à aplicação do Coruja a regra "Send LDAP Attributes as Claims" com Display-Name → Name (ou Given-Name → Given Name e Surname → Surname) e E-Mail-Addresses → E-Mail Address; vale no próximo login. Plano B: configure a conexão em **Usuários › Active Directory** (o login pelo AD pode ficar desligado) e o Coruja busca no AD só o que faltar |
 | Código do 2FA por e-mail não chega | remetente de e-mail com problema ou o código caiu no spam | **Reenviar o código** (uma vez por minuto); teste o remetente em **Notificações › Remetentes**; em último caso, entre com um código de recuperação |
 | Server não inicia: "banco ... MAIS NOVA" | binário mais antigo que o banco | use a versão correta ou restaure o dump |
+
+## Agente no Windows (0.0.91)
+- **Instalar, atualizar e remover:** veja [Instalação](INSTALACAO.md#agente-no-windows). Atualizar é rodar o instalador novo por cima; com backup ou restauração em andamento, ele espera terminar.
+- **Estado:** a coruja perto do relógio (verde, azul, amarelo ou vermelho) e o serviço **Coruja Backup - Agente** em `services.msc`. Log: `C:\ProgramData\Coruja Backup\Agente\logs\coruja-agent.log` (pelo menu da coruja, com a confirmação de administrador).
+- **Cópia de sombra:** cada backup de pastas cria e apaga uma cópia de sombra por unidade; ela não aparece em **Versões anteriores** do Explorer e não ocupa espaço depois do backup. Para conferir que nenhuma ficou: `vssadmin list shadows` (como administrador).
+- **Trocar o token:** `.\coruja-agent.exe configurar cb1....` (na pasta do programa, como administrador). O agente usa o token novo na próxima conexão do Server, sem reiniciar.
 
 ## Pastas do agente fora do backup
 Os sistemas de arquivos virtuais (`/proc`, `/sys`, `/dev` e semelhantes) entram como pastas vazias, para que o `/` inteiro possa ser selecionado.

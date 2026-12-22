@@ -251,6 +251,9 @@ func (s *Server) applyJobIn(ctx context.Context, j *store.Job, in jobIn) string 
 			return msg
 		}
 	} else if j.Kind == "database" {
+		if a.OS == "windows" { // 0.0.91: o agente para Windows ainda não faz dumps (chega numa versão seguinte)
+			return "o agente " + a.Name + " é Windows: bancos de dados no Windows chegam numa versão seguinte (por enquanto, pastas e arquivos e MikroTik)"
+		}
 		var old *store.DBConfig
 		if j.DBSealed != "" && s.Box != nil {
 			old, _ = j.OpenDB(s.Box)

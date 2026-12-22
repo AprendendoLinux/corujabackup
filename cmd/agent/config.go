@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// DefaultConfig é o arquivo de configuração do pacote .deb/.rpm.
-const DefaultConfig = "/etc/coruja-agent/coruja-agent.conf"
+// DefaultConfig é o arquivo de configuração do pacote .deb/.rpm (no Windows, o do instalador: veja platform_windows.go).
+var DefaultConfig = platformConfig
 
 // configPath devolve o arquivo de configuração a usar ("" = nenhum): CORUJA_CONFIG ou, se existir, o padrão do pacote.
 func configPath() string {

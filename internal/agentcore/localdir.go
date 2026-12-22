@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"github.com/AprendendoLinux/corujabackup/internal/diskspace"
 	"io"
 	"io/fs"
 	"os"
@@ -16,7 +17,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 // pastas virtuais ou voláteis do sistema, onde um backup não pode ser gravado
@@ -61,18 +61,18 @@ func (c *Core) writeRoot() (string, error) {
 // noLinks confere que nenhum trecho existente de rel (dentro de root) é link simbólico ou arquivo: um atalho absoluto do
 // servidor apontaria, dentro do contêiner, para outro lugar, e o backup se perderia.
 func noLinks(root, rel string) error {
-	cur := root
+	logical := ""
 	for _, seg := range strings.Split(strings.Trim(rel, "/"), "/") {
-		cur = filepath.Join(cur, seg)
-		st, err := os.Lstat(cur)
+		logical += "/" + seg
+		st, err := os.Lstat(rootJoin(root, logical))
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil // daqui em diante será criado
 		}
 		if err != nil {
-			return fmt.Errorf("sem acesso a %s", strings.TrimPrefix(cur, strings.TrimSuffix(root, "/")))
+			return fmt.Errorf("sem acesso a %s", ShowPath(logical))
 		}
 		if !st.IsDir() {
-			return fmt.Errorf("%s não é uma pasta (atalhos não são aceitos)", "/"+strings.TrimPrefix(strings.TrimPrefix(cur, root), "/"))
+			return fmt.Errorf("%s não é uma pasta (atalhos não são aceitos)", ShowPath(logical))
 		}
 	}
 	return nil
@@ -96,6 +96,9 @@ func (c *Core) localDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if systemDir(clean) { // C:\Windows, C:\Program Files...: a restauração no local original pode, o backup não
+		return "", fmt.Errorf("%s é uma pasta do sistema e não pode receber backups", ShowPath(clean))
+	}
 	if !PathAllowed(c.cfg.BackupRoots, clean) {
 		return "", fmt.Errorf("este agente não permite gravar backups em %s (CORUJA_BACKUP_ROOTS)", clean)
 	}
@@ -106,19 +109,17 @@ func (c *Core) localDir(dir string) (string, error) {
 	if err := noLinks(root, clean); err != nil {
 		return "", err
 	}
-	return filepath.Join(root, clean), nil
+	return rootJoin(root, clean), nil
 }
 
 // diskSpace devolve o espaço livre (para usuários) e total do sistema de arquivos de p, e se ele está somente leitura.
 // used é o ocupado de fato (sem o espaço reservado ao root), como o df: o percentual em uso é used/(used+free).
 func diskSpace(p string) (free, total, used int64, readOnly bool, err error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(p, &st); err != nil {
+	u, err := diskspace.Of(p)
+	if err != nil {
 		return 0, 0, 0, false, err
 	}
-	const stReadOnly = 0x1
-	bs := int64(st.Bsize)
-	return int64(st.Bavail) * bs, int64(st.Blocks) * bs, int64(st.Blocks-st.Bfree) * bs, st.Flags&stReadOnly != 0, nil
+	return u.Free, u.Total, u.Used, u.ReadOnly, nil
 }
 
 // BrowseDisk lista as pastas do servidor para a escolha da pasta do backup local, com o espaço disponível. Uma pasta que
@@ -140,14 +141,24 @@ func BrowseDisk(root, p string, allowed []string) (BrowseResult, error) {
 			return res, err
 		}
 	}
+	if IsWindows && logical == "/" { // a raiz do Windows: escolha uma unidade
+		res.Disks = windowsDisks()
+		res.Blocked = "Escolha uma unidade e, nela, uma pasta."
+		for _, d := range res.Disks {
+			if leadsToAllowed(allowed, d.Path) {
+				res.Entries = append(res.Entries, BrowseEntry{Name: strings.TrimPrefix(d.Path, "/"), Dir: true})
+			}
+		}
+		return res, nil
+	}
 	existing := logical
-	for existing != "/" {
-		if _, err := os.Lstat(filepath.Join(root, existing)); !errors.Is(err, fs.ErrNotExist) {
+	for existing != "/" && !(IsWindows && path.Dir(existing) == "/") {
+		if _, err := os.Lstat(rootJoin(root, existing)); !errors.Is(err, fs.ErrNotExist) {
 			break
 		}
 		existing, res.Exists = path.Dir(existing), false
 	}
-	free, total, used, readOnly, err := diskSpace(filepath.Join(root, existing))
+	free, total, used, readOnly, err := diskSpace(rootJoin(root, existing))
 	if err != nil {
 		return res, fmt.Errorf("não foi possível medir o espaço em %s", existing)
 	}
@@ -159,10 +170,24 @@ func BrowseDisk(root, p string, allowed []string) (BrowseResult, error) {
 		res.Blocked = "Este agente não permite gravar aqui (CORUJA_BACKUP_ROOTS)."
 	case readOnly:
 		res.Blocked = "Este disco está montado somente leitura."
+	case systemDir(logical):
+		res.Blocked = "Esta é uma pasta do sistema e não pode receber backups."
 	}
-	mounts := readMountInfo()
-	res.Disks = listDisks(root, mounts)
-	res.Mount, res.FS = mountOf(root, existing, mounts)
+	if IsWindows {
+		res.Disks = windowsDisks()
+		if d, _, ok := strings.Cut(strings.TrimPrefix(existing, "/"), "/"); ok || d != "" {
+			res.Mount = "/" + d
+			for _, x := range res.Disks {
+				if x.Path == res.Mount {
+					res.FS = x.FS
+				}
+			}
+		}
+	} else {
+		mounts := readMountInfo()
+		res.Disks = listDisks(root, mounts)
+		res.Mount, res.FS = mountOf(root, existing, mounts)
+	}
 	if !res.Exists {
 		return res, nil
 	}

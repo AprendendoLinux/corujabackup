@@ -24,6 +24,23 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -p 1 ./...
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", check-latest: true }
+      - name: Vet e testes do agente no Windows (caminhos, VSS, navegação, restauração)
+        run: |
+          go vet ./cmd/agent ./internal/agentcore ./internal/diskspace ./internal/netdest
+          go test -count=1 -run "Windows" -v ./internal/agentcore
+          go test -count=1 ./cmd/agent ./internal/diskspace
+      - name: Instalador
+        shell: pwsh
+        run: ./packaging/windows/build.ps1 -Version 0.0.0
+      - name: Instalar, atualizar e desinstalar
+        shell: pwsh
+        run: ./packaging/windows/smoke.ps1
   web:
     runs-on: ubuntu-latest
     steps:

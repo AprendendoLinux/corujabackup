@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -120,27 +119,33 @@ func Browse(base string, req BrowseRequest, allowed []string) (BrowseResult, err
 	if !leadsToAllowed(allowed, logical) {
 		return res, fmt.Errorf("o caminho %q não é permitido por este agente (CORUJA_ALLOWED_PATHS)", logical)
 	}
-	root, err := os.OpenRoot(base) // nada abaixo daqui consegue sair da raiz
+	if IsWindows && machineRoot(base) && logical == "/" { // a raiz do Windows: as unidades
+		for _, d := range listDrives() {
+			if leadsToAllowed(allowed, "/"+d) {
+				res.Entries = append(res.Entries, BrowseEntry{Name: d, Dir: true})
+			}
+		}
+		return res, nil
+	}
+	root, rel, _, err := openLogical(base, logical) // nada abaixo daqui consegue sair da raiz
 	if err != nil {
-		return res, fmt.Errorf("não foi possível abrir a pasta base do agente: %w", err)
+		return res, fmt.Errorf("não foi possível abrir %s: %w", ShowPath(logical), err)
 	}
 	defer root.Close()
-	rel := "."
-	if logical != "/" {
-		rel = strings.TrimPrefix(logical, "/")
+	if rel != "." {
 		// nenhum trecho pode ser link: um atalho dentro de uma pasta permitida não pode revelar o que está fora dela
 		cur := ""
 		for _, seg := range strings.Split(rel, "/") {
 			cur = path.Join(cur, seg)
 			st, err := root.Lstat(cur)
 			if errors.Is(err, fs.ErrNotExist) {
-				return res, fmt.Errorf("a pasta %s não existe no agente", logical)
+				return res, fmt.Errorf("a pasta %s não existe no agente", ShowPath(logical))
 			}
 			if err != nil {
-				return res, fmt.Errorf("sem acesso a %s", logical)
+				return res, fmt.Errorf("sem acesso a %s", ShowPath(logical))
 			}
 			if !st.IsDir() {
-				return res, fmt.Errorf("%s não é uma pasta", logical)
+				return res, fmt.Errorf("%s não é uma pasta", ShowPath(logical))
 			}
 		}
 	}
@@ -157,6 +162,13 @@ func Browse(base string, req BrowseRequest, allowed []string) (BrowseResult, err
 		full := path.Join(logical, it.Name())
 		if !leadsToAllowed(allowed, full) {
 			continue
+		}
+		if IsWindows { // o que nunca entra num backup (pagefile.sys, junções...) nem aparece para escolher
+			if info, err := it.Info(); err == nil {
+				if skip, _ := systemEntry(full, info); skip {
+					continue
+				}
+			}
 		}
 		e := BrowseEntry{Name: it.Name(), Dir: it.IsDir(), Link: it.Type()&fs.ModeSymlink != 0}
 		if req.Area == BrowseDiskArea {

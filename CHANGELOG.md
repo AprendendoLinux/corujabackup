@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.93] - em desenvolvimento
+- **Andamento claro no incremental em pasta:** durante a cópia de um incremental em pasta, a barra passa a dizer **"Conferindo os arquivos (incremental)"** e mostra, separados, quanto da origem já foi conferido e quanto é **novo de verdade** ("164 GiB de 770 GiB conferidos · 2,1 GiB novos copiados"). Antes, a barra contava a origem inteira como "Copiando os arquivos", como se o incremental copiasse tudo: os arquivos sem mudança só são ligados ao backup anterior (link físico), sem cópia. Na lista de Jobs, o que é novo vem primeiro.
+- **Sem estimativa enganosa no incremental:** o "faltam ~N min" desse caso misturava a velocidade dos arquivos só ligados (centenas de MB/s) com a dos copiados (a do storage), e ia e voltava. No incremental em pasta, ele dá lugar a "rodando há N min". O backup completo e as outras fases continuam com a estimativa.
+- Só o Server muda: os agentes já mandam o tipo do backup e os bytes copiados desde a 0.0.77.
+
 ## [0.0.92] - Bancos de dados no Windows: SQL Server, MySQL, MariaDB, PostgreSQL e MongoDB
 - **SQL Server no agente Windows:** novo tipo de banco **SQL Server**, só para agentes Windows, que salva os bancos de uma instância instalada na própria máquina (Express, Standard, Enterprise ou Developer; do 2012 ao 2025). O backup é o **nativo do SQL Server** (`BACKUP DATABASE ... WITH COPY_ONLY, CHECKSUM`): uma cópia avulsa, que não mexe na sequência de backups (diferencial e de log) que a instância já tenha. Cada `.bak` é conferido pelo próprio SQL Server (`RESTORE VERIFYONLY WITH CHECKSUM`) antes de entrar no arquivo do backup, e o andamento aparece em porcentagem.
 - **Como o agente entra no SQL Server:** pela **memória compartilhada** (sem rede e sem certificado), com o **login do Windows** da conta do agente (Sistema Local) ou com um **login SQL** (usuário e senha, como o `sa`). Com uma **porta TCP** preenchida, ele conecta por `127.0.0.1` com criptografia, aceitando o certificado autoassinado que o SQL Server cria sozinho. Os bancos de sistema (`master`, `model`, `msdb` e `tempdb`) ficam de fora, a não ser que sejam escolhidos em "Bancos a salvar".

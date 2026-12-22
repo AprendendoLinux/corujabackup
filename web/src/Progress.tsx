@@ -3,7 +3,7 @@ import { fmtBytes } from './api'
 /** Andamento detalhado de uma execução (0.0.60). total 0 = ainda sem total; unit diz o que done/total contam. */
 export type RunProgressData = { done: number; total: number; unit?: 'bytes' | 'items' | 'steps' | 'seconds' | ''; detail?: string; rate?: number; eta?: number; step?: number; steps?: number }
 
-type RunLike = { status: string; phase: string; progress_pct: number; progress?: RunProgressData; cancel_requested?: boolean }
+type RunLike = { status: string; phase: string; progress_pct: number; progress?: RunProgressData; cancel_requested?: boolean; backup_kind?: string; bytes_source?: number; started_at?: string | null }
 
 /** O que cada fase significa, do jeito que aparece na tela. */
 export const PHASES: Record<string, string> = {
@@ -65,6 +65,14 @@ function fmtRate(n: number, unit?: string) {
   return `${n.toLocaleString('pt-BR')}/s`
 }
 
+/** Tempo decorrido, curto: "45 s", "12 min", "2h 05min". */
+function fmtElapsed(s: number) {
+  if (s < 60) return `${Math.round(s)} s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} min`
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}min`
+}
+
 export function fmtEta(s?: number) {
   if (!s || s <= 0) return ''
   if (s < 60) return 'menos de 1 min'
@@ -79,13 +87,22 @@ export function RunProgress({ run, size = 'md' }: { run: RunLike; size?: 'sm' | 
   if (run.status === 'queued') return <div className="text-xs text-muted">aguardando o agente</div>
   const p = run.progress
   const pct = runPct(run)
-  const label = PHASES[run.phase] ?? (run.phase ? run.phase : 'Iniciando')
+  // incremental em pasta (0.0.93): o que não mudou só é ligado ao backup anterior, sem cópia; a barra conta a origem
+  // inteira (o que já foi conferido) e o que é novo de verdade vem à parte, para não parecer que copia tudo
+  const incDir = run.phase === 'copying_files' && run.backup_kind === 'incremental' && p?.unit === 'bytes'
+  const label = incDir ? (size === 'sm' ? 'Conferindo (incremental)' : 'Conferindo os arquivos (incremental)') : PHASES[run.phase] ?? (run.phase ? run.phase : 'Iniciando')
   const step = p?.steps ? `Etapa ${p.step} de ${p.steps} · ` : ''
-  const qty = p ? fmtDone(p) : ''
+  const checked = incDir && p.total > 0 ? `${fmtBytes(Math.min(p.done, p.total))} de ${fmtBytes(p.total)} conferidos` : ''
+  const fresh = incDir ? `${fmtBytes(run.bytes_source ?? 0)} novos copiados` : ''
+  // na lista (compacta), o que é novo vem primeiro: é o que diz se o incremental está copiando pouco
+  const qty = !p ? '' : checked ? (size === 'sm' ? `${fresh} · ${checked}` : `${checked} · ${fresh}`) : fmtDone(p)
   const timed = p?.unit === 'steps' || p?.unit === 'seconds' // sem velocidade nem estimativa: não fazem sentido
   const sm = size === 'sm'
   // na versão compacta (listas), o tempo que falta vem antes da velocidade, que é cortada quando não cabe
-  const eta = !timed && p?.eta ? `faltam ${fmtEta(p.eta)}` : ''
+  // no incremental em pasta, o tempo que falta não tem como ser previsto (os arquivos sem mudança são só ligados, num
+  // instante; os novos são copiados na velocidade do storage, e não se sabe quantos faltam): mostra há quanto tempo roda
+  const since = incDir && run.started_at ? (Date.now() - new Date(run.started_at).getTime()) / 1000 : 0
+  const eta = incDir ? (since > 0 ? `rodando há ${fmtElapsed(since)}` : '') : !timed && p?.eta ? `faltam ${fmtEta(p.eta)}` : ''
   const rate = timed ? '' : fmtRate(p?.rate ?? 0, p?.unit)
   const facts = (sm ? [qty, eta, rate] : [qty, rate, eta]).filter(Boolean).join(' · ')
   return (
@@ -100,7 +117,7 @@ export function RunProgress({ run, size = 'md' }: { run: RunLike; size?: 'sm' | 
           ? <div className="h-full rounded-full bg-primary transition-[width] duration-700" style={{ width: `${Math.max(pct, 1)}%` }} />
           : <div className="progresso-indeterminado h-full w-1/3 rounded-full bg-primary/70" />}
       </div>
-      {facts && <div className={`text-xs tabular-nums text-muted ${sm ? 'mt-0.5 truncate' : ''}`}>{facts}</div>}
+      {facts && <div className={`text-xs tabular-nums text-muted ${sm ? 'mt-0.5 truncate' : ''}`} title={sm ? facts : undefined}>{facts}</div>}
     </div>
   )
 }

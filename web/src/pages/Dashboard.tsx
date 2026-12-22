@@ -225,15 +225,14 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
             <div className="flex items-baseline justify-between px-5 pt-5"><h2 className="font-semibold">Saúde dos jobs</h2><span className="text-xs text-muted">sucesso no período ({label})</span></div>
             {jobs.length === 0 ? <p className="p-5 text-sm text-muted">Nenhum job cadastrado. Crie o primeiro em <a className="text-primary underline" href="#/jobs">Jobs</a>.</p> : (
               <table className="tabela-cards mt-3 w-full text-sm">
-                <thead className="border-y border-border text-left text-xs text-muted"><tr><th className="px-5 py-2">Job</th><th className="px-3 py-2">Última</th><th className="px-3 py-2">Sucesso</th><th className="px-3 py-2 text-right">Tamanho</th><th className="px-3 py-2 text-right">Duração</th><th className="px-5 py-2">Storage</th></tr></thead>
+                <thead className="border-y border-border text-left text-xs text-muted"><tr><th className="px-5 py-2">Job</th><th className="px-3 py-2">Última</th><th className="px-3 py-2">Sucesso</th><th className="px-3 py-2 text-right">Tamanho</th><th className="px-5 py-2 text-right">Duração</th></tr></thead>
                 <tbody>{jobs.map((j) => (
                   <tr key={j.id} className="border-b border-border last:border-0">
-                    <td className="px-5 py-2.5"><div className="font-medium">{j.name}</div><div className="text-xs text-muted">{j.agent}{!j.enabled && ' · pausado'}</div></td>
+                    <td className="px-5 py-2.5"><div className="whitespace-nowrap font-medium">{j.name}</div><div className="text-xs text-muted">{j.agent}{!j.enabled && ' · pausado'}<span> · {j.storage || 'só local'}</span></div></td>
                     <td className="px-3 py-2.5">{j.last ? <div className="space-y-0.5"><Badge tone={STATUS[j.last]?.tone ?? 'off'}>{STATUS[j.last]?.label ?? j.last}</Badge><div className="text-xs text-muted">{ago(j.last_at)}</div></div> : <span className="text-xs text-muted">nunca rodou</span>}</td>
                     <td className="px-3 py-2.5"><RateBar good={j.good} runs={j.runs} /></td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{fmtBytes(j.last_size)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{dur(j.last_secs)}</td>
-                    <td className="px-5 py-2.5 text-xs text-muted">{j.storage || 'só local'}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{fmtBytes(j.last_size)}</td>
+                    <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums">{dur(j.last_secs)}</td>
                   </tr>))}
                 </tbody>
               </table>

@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.0.93] - em desenvolvimento
+## [0.0.93] - Incremental em pasta mais claro e sockets/pipes sem aviso falso
 - **Andamento claro no incremental em pasta:** durante a cópia de um incremental em pasta, a barra passa a dizer **"Conferindo os arquivos (incremental)"** e mostra, separados, quanto da origem já foi conferido e quanto é **novo de verdade** ("164 GiB de 770 GiB conferidos · 2,1 GiB novos copiados"). Antes, a barra contava a origem inteira como "Copiando os arquivos", como se o incremental copiasse tudo: os arquivos sem mudança só são ligados ao backup anterior (link físico), sem cópia. Na lista de Jobs, o que é novo vem primeiro.
 - **Sem estimativa enganosa no incremental:** o "faltam ~N min" desse caso misturava a velocidade dos arquivos só ligados (centenas de MB/s) com a dos copiados (a do storage), e ia e voltava. No incremental em pasta, ele dá lugar a "rodando há N min". O backup completo e as outras fases continuam com a estimativa.
 - **Sockets e pipes sem aviso falso:** sockets (como o `mysqld.sock` e os do Postfix e do Rspamd no Mailcow) deixam de gerar um aviso cada e de deixar o job amarelo. Eles não guardam dados: são pontos de conversa de programas em execução, que os recriam ao iniciar. Agora ficam numa só linha informativa ("N socket(s) deixado(s) de fora…"). Os **pipes (fifo)**, como os da fila do Postfix, passam a entrar no backup (no `.tar.gz` e no catálogo do backup em pasta) e a **restauração os recria** com dono, permissões e data originais. Arquivos de dispositivo continuam como aviso.

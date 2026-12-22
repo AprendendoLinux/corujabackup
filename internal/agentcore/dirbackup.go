@@ -159,11 +159,11 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 	symlinks, _ := conn.(netdest.Symlinker)
 	full := t.FullVerify()
 	var (
-		mu                    sync.Mutex
-		linked, copied        int
-		linkWarned, slInfoned bool
-		reused, recopied      int
-		changed               = map[string]bool{} // gravados, mas mudaram durante a leitura (fora do catálogo)
+		mu                                 sync.Mutex
+		linked, copied                     int
+		linkWarned, slInfoned, pipeInfoned bool
+		reused, recopied                   int
+		changed                            = map[string]bool{} // gravados, mas mudaram durante a leitura (fora do catálogo)
 	)
 	warn := func(f string, a ...any) {
 		h.log("warn", f, a...)
@@ -408,6 +408,13 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			} else if !slInfoned {
 				slInfoned = true
 				h.log("info", "este storage não guarda links simbólicos: eles ficam no catálogo, e a restauração pelo Coruja os recria")
+			}
+			record()
+		case mode&fs.ModeNamedPipe != 0:
+			// pipe (fifo): não tem conteúdo; fica no catálogo, e a restauração pelo Coruja o recria com dono e permissões
+			if !pipeInfoned {
+				pipeInfoned = true
+				h.log("info", "pipes (fifo) ficam no catálogo, sem conteúdo: a restauração pelo Coruja os recria")
 			}
 			record()
 		default:
@@ -759,6 +766,8 @@ func dirHeader(rel string, m fileMeta) *tar.Header {
 		h.Typeflag, h.Size = tar.TypeDir, 0
 	case mode&fs.ModeSymlink != 0:
 		h.Typeflag, h.Linkname, h.Size = tar.TypeSymlink, m.L, 0
+	case mode&fs.ModeNamedPipe != 0:
+		h.Typeflag, h.Size = tar.TypeFifo, 0
 	}
 	return h
 }

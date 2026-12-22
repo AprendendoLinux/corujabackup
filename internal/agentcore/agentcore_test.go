@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -80,6 +81,8 @@ func listTar(t *testing.T, path string) map[string]string {
 		b, _ := io.ReadAll(tr)
 		if h.Typeflag == tar.TypeSymlink {
 			out[h.Name] = "-> " + h.Linkname
+		} else if h.Typeflag == tar.TypeFifo {
+			out[h.Name] = fmt.Sprintf("|fifo %o", h.Mode&0o777)
 		} else {
 			out[h.Name] = string(b)
 		}
@@ -101,6 +104,7 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 	if err := mkfifo(filepath.Join(root, "srv/app/fila")); err != nil {
 		t.Fatal(err)
 	}
+	sock := mksocket(t, filepath.Join(root, "srv/app/s.sock"))
 	var logs []string
 	h := Hooks{Logf: func(l, f string, a ...any) { logs = append(logs, l+": "+fmt.Sprintf(f, a...)) }}
 	job := FilesJob{Name: "Meu Backup", Paths: []string{"/srv/app", "/etc", "/nao/existe"}, Excludes: []string{"*/data/cache/*", "*/data/logs/*", "*.tmp"}, Subdir: "grupo/job", Keep: 2}
@@ -113,8 +117,15 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 		}
 		if i == 3 {
 			names = append(names, res.OutputName)
-			if res.Warnings != 2 || res.Files == 0 || res.SHA256 == "" || res.BytesOutput == 0 {
-				t.Fatalf("resultado inesperado: %+v (origem inexistente e fifo deveriam gerar 2 avisos)", res)
+			if res.Warnings != 1 || res.Files == 0 || res.SHA256 == "" || res.BytesOutput == 0 {
+				t.Fatalf("resultado inesperado: %+v (só a origem inexistente é aviso; pipe entra e socket é informação)", res)
+			}
+			all := strings.Join(logs, "\n")
+			if sock && !strings.Contains(all, "info: 1 socket(s) deixado(s) de fora (não guardam dados; o programa que os usa os recria ao iniciar): /srv/app/s.sock") {
+				t.Fatalf("socket deveria virar uma linha informativa: %v", logs)
+			}
+			if strings.Contains(all, "não suportado") {
+				t.Fatalf("pipe e socket não são mais aviso: %v", logs)
 			}
 			// a origem que sumiu é dita com o que fazer (pasta movida não pode deixar de ser salva em silêncio)
 			if !strings.Contains(strings.Join(logs, "\n"), "warn: origem não encontrada (apagada, renomeada ou movida?): /nao/existe — ficou fora deste backup; se ela mudou de lugar, atualize as origens do job") {
@@ -133,12 +144,13 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 		t.Fatalf("retenção deveria manter só as 2 mais novas: %v", got)
 	}
 	content := listTar(t, filepath.Join(dir, got[1]))
-	if content["srv/app/index.html"] != "ola" || content["etc/conf"] != "conf" || content["srv/app/atalho"] != "-> index.html" {
+	if content["srv/app/index.html"] != "ola" || content["etc/conf"] != "conf" || content["srv/app/atalho"] != "-> index.html" ||
+		content["srv/app/fila"] != "|fifo 644" {
 		t.Fatalf("conteúdo inesperado: %v", content)
 	}
 	for k := range content {
 		// a pasta "cache/" em si pode aparecer (vazia), como no tar --exclude; o conteúdo, não
-		if strings.Contains(k, "c.bin") || strings.Contains(k, "l.txt") || strings.HasSuffix(k, ".tmp") || strings.HasSuffix(k, "fila") {
+		if strings.Contains(k, "c.bin") || strings.Contains(k, "l.txt") || strings.HasSuffix(k, ".tmp") || strings.HasSuffix(k, ".sock") {
 			t.Fatalf("item excluído apareceu no backup: %s", k)
 		}
 	}
@@ -151,6 +163,14 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 		return false
 	}() {
 		t.Fatal("sobrou arquivo temporário")
+	}
+	// a restauração recria o pipe com as permissões originais
+	out := t.TempDir()
+	if _, _, err := ExtractArchive(context.Background(), filepath.Join(dir, got[1]), out, func(string, string, ...any) {}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(filepath.Join(out, "srv/app/fila")); err != nil || st.Mode()&fs.ModeNamedPipe == 0 || st.Mode().Perm() != 0o644 {
+		t.Fatalf("pipe não recriado na restauração: %v %v", st, err)
 	}
 }
 

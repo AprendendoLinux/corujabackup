@@ -54,7 +54,7 @@ export function ErrorBox({ message }: { message: string }) {
 
 export function Badge({ tone, children }: { tone: 'ok' | 'off' | 'warn' | 'danger'; children: ReactNode }) {
   const c = { ok: 'bg-ok/15 text-ok', off: 'bg-border text-muted', warn: 'bg-accent/20 text-text', danger: 'bg-danger/15 text-danger' }[tone]
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${c}`}>{children}</span>
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${c}`}>{children}</span>
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {

@@ -1,7 +1,7 @@
 ﻿; Instalador do agente do Coruja Backup para Windows (0.0.91), feito com o Inno Setup 6.
 ;
 ; Compilar (o workflow de release faz isso no windows-latest):
-;   iscc /DAppVersion=0.0.93 /DAgentExe=..\..\dist\windows\coruja-agent.exe packaging\windows\coruja-agent.iss
+;   iscc /DAppVersion=0.0.94 /DAgentExe=..\..\dist\windows\coruja-agent.exe packaging\windows\coruja-agent.iss
 ;
 ; Instalação sem perguntas (para instalar em várias máquinas):
 ;   coruja-agent-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /TOKEN=cb1.... /PORTA=23847

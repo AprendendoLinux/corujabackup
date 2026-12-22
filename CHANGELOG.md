@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.94] - Operador cuida do aviso de offline e da pausa dos agentes da equipe
+- **Aviso de offline e Pausar/Retomar para o operador:** o operador pode desmarcar (ou marcar) "Avisar quando este agente ficar offline" nos Responsáveis e pausar ou retomar os agentes que ele enxerga, como já podia renomear, revogar e excluir. Antes essas três ações eram só do administrador, e o operador via "sem permissão para esta ação" ao salvar os responsáveis. Fora da equipe dele, as rotas respondem 404, como as outras. O leitor continua sem essas ações.
+- Muda só no Server: não precisa atualizar os agentes.
+
 ## [0.0.93] - Incremental em pasta mais claro e sockets/pipes sem aviso falso
 - **Andamento claro no incremental em pasta:** durante a cópia de um incremental em pasta, a barra passa a dizer **"Conferindo os arquivos (incremental)"** e mostra, separados, quanto da origem já foi conferido e quanto é **novo de verdade** ("164 GiB de 770 GiB conferidos · 2,1 GiB novos copiados"). Antes, a barra contava a origem inteira como "Copiando os arquivos", como se o incremental copiasse tudo: os arquivos sem mudança só são ligados ao backup anterior (link físico), sem cópia. Na lista de Jobs, o que é novo vem primeiro.
 - **Sem estimativa enganosa no incremental:** o "faltam ~N min" desse caso misturava a velocidade dos arquivos só ligados (centenas de MB/s) com a dos copiados (a do storage), e ia e voltava. No incremental em pasta, ele dá lugar a "rodando há N min". O backup completo e as outras fases continuam com a estimativa.

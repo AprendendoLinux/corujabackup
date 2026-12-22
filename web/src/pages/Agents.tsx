@@ -132,7 +132,7 @@ export default function Agents({ me }: { me: User }) {
                     {!a.revoked_at && <IconButton icon="agentes" label="Alterar o endereço" onClick={() => readdress(a)} />}
                     {canNotify && <IconButton icon="notificacoes" label="Responsáveis por este agente" onClick={() => setNotifyOf(a)} />}
                     {isAdmin && teams.length > 0 && <IconButton icon="usuarios" label="Equipe do agente" onClick={() => setTeamOf(a)} />}
-                    {isAdmin && !a.revoked_at && (a.paused_at
+                    {!a.revoked_at && (a.paused_at
                       ? <IconButton icon="ativar" label="Retomar (tirar da manutenção)" onClick={() => resume(a)} />
                       : <IconButton icon="pausar" label="Pausar (máquina em manutenção)" onClick={() => pause(a)} />)}
                     <IconButton icon="editar" label="Renomear" onClick={() => rename(a)} />

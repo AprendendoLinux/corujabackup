@@ -259,9 +259,11 @@ func (c *Core) extract(ctx context.Context, act *pb.AgentAction, al *actionLog) 
 		}
 	}
 	if act.OpenPerms {
-		openTree(dest)
+		if err := openForAll(dest); err != nil {
+			al.logf("warn", "não foi possível liberar as permissões de %s: %v", ShowPath(dest), err)
+		}
 		c.openRestoresDir()
-		al.logf("info", "permissões liberadas: tudo em %s ficou com 777 (leitura, gravação e execução para todos)", dest)
+		al.logf("info", "permissões liberadas em %s: %s", dest, openForAllWhat)
 	}
 	al.logf("info", "extração concluída: %d itens, %s, em %s", n, HumanBytes(size), dest)
 	al.flush("ok", "extraído", func(m *pb.ActionLog) { m.Path = dest })
@@ -577,13 +579,14 @@ func (o *opener) open(p string) {
 }
 
 // openTree deixa tudo dentro de root (inclusive) com permissão 777, sem seguir links simbólicos.
-func openTree(root string) {
+func openTree(root string) error {
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type()&fs.ModeSymlink == 0 {
 			_ = os.Chmod(p, 0o777)
 		}
 		return nil
 	})
+	return nil
 }
 
 // openRestoresDir deixa a pasta restores/ atravessável (0755) por outros usuários, para chegarem à restauração aberta.

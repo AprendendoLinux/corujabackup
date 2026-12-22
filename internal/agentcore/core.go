@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,7 @@ type Core struct {
 	lastProg  map[string]Result             // último andamento de cada execução (preenche o relatório de uma falha)
 	actions   map[string]bool               // ações posteriores em andamento (tipo:run_uid)
 	send      func(*pb.AgentMessage) bool   // nil quando desconectado
+	linkSince time.Time                     // quando a conexão com o Server mudou pela última vez (ícone da bandeja)
 
 	docker  *dockerapi.Client
 	upload  UploadFn
@@ -116,7 +118,7 @@ func New(cfg Config, st *State, log *slog.Logger) *Core {
 			if chosen, err = c.localDir(job.Subdir); err != nil {
 				return Result{}, err
 			}
-			h.log("info", "pasta do backup local: %s", job.Subdir)
+			h.log("info", "pasta do backup local: %s", ShowPath(job.Subdir))
 		}
 		if job.Mikrotik != nil {
 			if chosen != "" {
@@ -131,7 +133,9 @@ func New(cfg Config, st *State, log *slog.Logger) *Core {
 			return runDatabase(ctx, job.prefix(), job.DB, job.Subdir, c.docker, c.cfg.BackupDir, loc, now, h, job.out)
 		}
 		job.DestPath, job.Artifacts, job.OwnDirs = chosen, c.artifactDirs(), c.ownDirs()
-		return RunFiles(ctx, job, c.cfg.HostRoot, c.cfg.BackupDir, loc, now, h)
+		base, release := c.sourceBase(ctx, job.Paths, h) // Windows: cópia de sombra das unidades (VSS)
+		defer release()
+		return RunFiles(ctx, job, base, c.cfg.BackupDir, loc, now, h)
 	}
 	return c
 }
@@ -149,6 +153,15 @@ func (c *Core) ownDirs() []string {
 
 // ownPaths diz onde ficam, na máquina (como o seletor de pastas mostra), as pastas do próprio agente (0.0.60).
 func (c *Core) ownPaths() []string {
+	if IsWindows { // fora de contêiner: os caminhos são os da máquina
+		var out []string
+		for _, d := range c.ownDirs() {
+			if l := logicalOf(d); l != "" && d != "" {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
 		return nil
@@ -161,8 +174,33 @@ func (c *Core) ownPaths() []string {
 // SetSender liga/desliga o canal com o Server (nil = offline: os resultados vão para a fila local).
 func (c *Core) SetSender(f func(*pb.AgentMessage) bool) {
 	c.mu.Lock()
+	if (f == nil) != (c.send == nil) || c.linkSince.IsZero() {
+		c.linkSince = time.Now()
+	}
 	c.send = f
 	c.mu.Unlock()
+}
+
+// Status é o retrato do agente para o ícone da bandeja do Windows (0.0.91): conexão com o Server e o que está rodando.
+type Status struct {
+	Connected bool      `json:"conectado"`
+	Since     time.Time `json:"desde"`                  // desde quando está conectado (ou desconectado)
+	Backups   []string  `json:"backups,omitempty"`      // jobs na fila ou rodando
+	Actions   int       `json:"restauracoes,omitempty"` // restaurações, downloads e leituras de backup em andamento
+}
+
+// Status devolve o retrato atual.
+func (c *Core) Status() Status {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := Status{Connected: c.send != nil, Since: c.linkSince, Actions: len(c.actions)}
+	for id := range c.busyJobs {
+		if j := c.jobs[id]; j != nil {
+			st.Backups = append(st.Backups, j.GetName())
+		}
+	}
+	sort.Strings(st.Backups)
+	return st
 }
 
 func (c *Core) trySend(m *pb.AgentMessage) bool {

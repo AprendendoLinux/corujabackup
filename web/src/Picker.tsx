@@ -1,6 +1,7 @@
 // "Clicar e selecionar": árvore para marcar o que salvar (ou deixar de fora) e navegador para escolher uma pasta.
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { isWinAgent, showPath, toLogical } from './paths'
 import { api, ApiError } from './api'
 import { Button, ErrorBox, Input, Modal } from './ui'
 
@@ -96,6 +97,8 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
   const [lists, setLists] = useState<Record<string, Listing>>({})
   const asked = useRef(new Set<string>())
   const { sizes, want } = useDirSizes(agentId)
+  const win = isWinAgent(agentId) // Windows: C:\Users em vez de /C/Users, e a raiz são as unidades
+  const sp = (p: string) => showPath(p, win)
   useEffect(() => {
     // a raiz da árvore e as subpastas de cada pasta aberta
     const dirs = [...roots]
@@ -158,20 +161,20 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
       <li>
         <div className="flex items-center gap-1.5 rounded-md py-1 pr-2 hover:bg-bg" style={{ paddingLeft: depth * 20 + 4 }}>
           {expandable ? (
-            <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-muted hover:text-text" aria-label={`${expanded ? 'Fechar' : 'Abrir'} ${path}`} aria-expanded={expanded} onClick={() => toggleOpen(path)}>
+            <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-muted hover:text-text" aria-label={`${expanded ? 'Fechar' : 'Abrir'} ${sp(path)}`} aria-expanded={expanded} onClick={() => toggleOpen(path)}>
               <span className={`inline-block transition-transform ${expanded ? 'rotate-90' : ''}`}>▸</span>
             </button>
           ) : <span className="w-5" />}
           {own ? (
-            <div className="flex min-w-0 flex-1 cursor-not-allowed items-center gap-2" title={`${path}: pasta do próprio agente (dados e backups). Nunca entra num backup${insideChosen ? ' e fica de fora sozinha, mesmo com a pasta de cima marcada' : ''}.`}>
-              <input type="checkbox" className="h-4 w-4" aria-label={`${path} (pasta do agente, trancada)`} checked={false} disabled readOnly />
+            <div className="flex min-w-0 flex-1 cursor-not-allowed items-center gap-2" title={`${sp(path)}: pasta do próprio agente (dados e backups). Nunca entra num backup${insideChosen ? ' e fica de fora sozinha, mesmo com a pasta de cima marcada' : ''}.`}>
+              <input type="checkbox" className="h-4 w-4" aria-label={`${sp(path)} (pasta do agente, trancada)`} checked={false} disabled readOnly />
               <LockIcon />
               <span className="truncate text-muted">{label}</span>
               <span className="shrink-0 rounded-full border border-border bg-bg px-1.5 text-[11px] leading-4 text-muted">{insideChosen ? 'pasta do agente · fica de fora' : 'pasta do agente'}</span>
             </div>
           ) : (
-          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2" title={insideChosen && !checked ? `${path} fica de fora do backup` : entry.has_own ? `${path} (a pasta do agente que está dentro dela fica de fora sozinha)` : path}>
-            <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={path} checked={checked}
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2" title={insideChosen && !checked ? `${sp(path)} fica de fora do backup` : entry.has_own ? `${sp(path)} (a pasta do agente que está dentro dela fica de fora sozinha)` : sp(path)}>
+            <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={sp(path)} checked={checked}
               ref={(el) => { if (el) el.indeterminate = partial || (checked && !!entry.has_own) }} onChange={(e) => toggle(path, e.target.checked)} />
             {isFile ? <FileIcon /> : <FolderIcon />}
             <span className={`truncate ${insideChosen && !checked ? 'text-muted line-through' : ''}`}>{label}</span>
@@ -186,7 +189,7 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
             {!list && <li className="py-1 text-xs text-muted" style={{ paddingLeft: depth * 20 + 49 }}>Consultando o agente…</li>}
             {list?.error && <li className="py-1 pr-2 text-xs text-danger" style={{ paddingLeft: depth * 20 + 49 }}>{list.error}</li>}
             {list?.entries?.length === 0 && <li className="py-1 text-xs text-muted" style={{ paddingLeft: depth * 20 + 49 }}>pasta vazia</li>}
-            {list?.entries?.map((e) => <li key={e.name}><ul>{Node({ path: join(path, e.name), label: e.name, entry: e, depth: depth + 1 })}</ul></li>)}
+            {list?.entries?.map((e) => <li key={e.name}><ul>{Node({ path: join(path, e.name), label: win && path === '/' ? `${e.name}:` : e.name, entry: e, depth: depth + 1 })}</ul></li>)}
             {list?.truncated && <li className="py-1 text-xs text-muted" style={{ paddingLeft: depth * 20 + 49 }}>Há itens demais nesta pasta: só os primeiros aparecem.</li>}
           </ul>
         )}
@@ -215,7 +218,7 @@ export function TreePicker({ title, intro, agentId, roots, initial, initialExclu
         <p className="text-muted">{intro}</p>
         <div className="scroll-fino h-[46vh] overflow-auto rounded-lg border border-border p-1.5">
           {/* Node é chamado como função, e não como componente, para a árvore não se remontar a cada clique */}
-          <ul>{roots.map((r) => <li key={r}><ul>{Node({ path: r, label: r === '/' ? '/ (tudo)' : r, entry: { name: r, dir: true }, depth: 0 })}</ul></li>)}</ul>
+          <ul>{roots.map((r) => <li key={r}><ul>{Node({ path: r, label: r === '/' ? (win ? 'Este computador (unidades)' : '/ (tudo)') : sp(r), entry: { name: r, dir: true }, depth: 0 })}</ul></li>)}</ul>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-muted">{chosen.length === 0 ? 'Nada marcado.' : <>{chosen.length} item(ns) marcado(s){outs.length ? `, ${outs.length} de fora` : ''}{total > 0 || !pending ? <> · <b className="text-text">{partial ? 'mais de ' : '~'}{size(total)}</b></> : null}{pending ? ' · calculando…' : ''}</>}</span>
@@ -547,6 +550,12 @@ function KindIcon({ kind }: { kind?: Kind }) {
 }
 
 /** Lista de itens escolhidos, com remover, o botão que abre a árvore e (recolhida) a digitação, para casos especiais. */
+/** Pasta na lista: termina com a barra do sistema (/ ou \\); "Este computador" fica como está. */
+const dirShown = (shown: string, dir: boolean, win: boolean) => {
+  const sep = win ? '\\' : '/'
+  return dir && !shown.endsWith(sep) && shown !== 'Este computador' ? shown + sep : shown
+}
+
 export function PathList({ agentId, label, hint, items, empty, pickLabel, pickDisabled, typeLabel, placeholder, onPick, onChange, except, onExceptChange }: {
   agentId: number; label: string; hint: ReactNode; items: string[]; empty: string; pickLabel?: string; pickDisabled?: string
   typeLabel: string; placeholder: string; onPick?: () => void; onChange: (items: string[]) => void
@@ -556,8 +565,9 @@ export function PathList({ agentId, label, hint, items, empty, pickLabel, pickDi
   const kinds = useKinds(agentId, [...items, ...(except ?? [])])
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
+  const win = isWinAgent(agentId)
   function add() {
-    const v = text.trim()
+    const v = toLogical(text.trim(), win) // Windows: C:\Dados vira /C/Dados, o formato do agente
     if (v && !items.includes(v)) onChange([...items, v])
     setText('')
   }
@@ -570,9 +580,9 @@ export function PathList({ agentId, label, hint, items, empty, pickLabel, pickDi
             {items.map((p) => (
               <li key={p} className="flex items-center gap-2 px-3 py-1.5" title={kinds[p] ? KIND[kinds[p]].title : undefined}>
                 <KindIcon kind={kinds[p]} />
-                <span data-path={p} className={`min-w-0 flex-1 break-all font-mono text-xs ${kinds[p] === 'dir' ? 'font-semibold' : ''} ${kinds[p] === 'own' ? 'text-muted line-through' : ''}`}>{p}{kinds[p] === 'dir' && !p.endsWith('/') ? '/' : ''}</span>
+                <span data-path={p} className={`min-w-0 flex-1 break-all font-mono text-xs ${kinds[p] === 'dir' ? 'font-semibold' : ''} ${kinds[p] === 'own' ? 'text-muted line-through' : ''}`}>{dirShown(showPath(p, win), kinds[p] === 'dir', win)}</span>
                 {kinds[p] && <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] leading-none ${KIND[kinds[p]].tag}`}>{KIND[kinds[p]].label}</span>}
-                <button type="button" aria-label={`Remover ${p}`} className="text-muted hover:text-danger" onClick={() => onChange(items.filter((x) => x !== p))}>✕</button>
+                <button type="button" aria-label={`Remover ${showPath(p, win)}`} className="text-muted hover:text-danger" onClick={() => onChange(items.filter((x) => x !== p))}>✕</button>
               </li>
             ))}
           </ul>
@@ -582,7 +592,7 @@ export function PathList({ agentId, label, hint, items, empty, pickLabel, pickDi
             {except.map((p) => (
               <li key={p} className="flex items-center gap-2 px-3 py-1.5" title="Desmarcado na árvore: fica de fora do backup">
                 <KindIcon kind={kinds[p]} />
-                <span className="min-w-0 flex-1 break-all font-mono text-xs text-muted line-through">{p}</span>
+                <span className="min-w-0 flex-1 break-all font-mono text-xs text-muted line-through">{showPath(p, win)}</span>
                 <span className="shrink-0 rounded-full border border-danger/40 bg-danger/10 px-2 py-0.5 text-[11px] leading-none text-danger">Fica de fora</span>
                 <button type="button" aria-label={`Voltar a incluir ${p}`} title="Voltar a incluir" className="text-muted hover:text-danger" onClick={() => onExceptChange?.(except.filter((x) => x !== p))}>✕</button>
               </li>

@@ -76,10 +76,14 @@
     saida.appendChild(texto('', "sudo sed -i -e 's|^TOKEN=.*|TOKEN=" + t + "|' -e 's|^PORTA=.*|PORTA=" + P + "|' /etc/coruja-agent/coruja-agent.conf"));
     saida.appendChild(document.createTextNode('\n'));
     saida.appendChild(texto('k', 'sudo systemctl restart coruja-agent'));
+    saida.appendChild(document.createTextNode('\n'));
+    saida.appendChild(texto('c', '# firewall (se a máquina usar firewalld ou ufw): libera a porta do agente'));
+    saida.appendChild(document.createTextNode('\n'));
+    saida.appendChild(texto('', 'if sudo firewall-cmd --state >/dev/null 2>&1; then sudo firewall-cmd --permanent --add-port=' + P + '/tcp && sudo firewall-cmd --reload; elif sudo env LC_ALL=C ufw status 2>/dev/null | grep -q "Status: active"; then sudo ufw allow ' + P + '/tcp; fi'));
     while (lembrete.firstChild) lembrete.removeChild(lembrete.firstChild);
-    lembrete.appendChild(texto('', '⚠ Lembrete: libere a porta '));
+    lembrete.appendChild(texto('', '⚠ O comando já libera a porta '));
     var b = document.createElement('b'); b.textContent = P + '/tcp'; lembrete.appendChild(b);
-    lembrete.appendChild(texto('', ' no firewall desta máquina, só para o IP do Server: é por ela que o Server conecta no agente.'));
+    lembrete.appendChild(texto('', ' no firewalld ou no ufw. Se houver outro firewall ou um redirecionamento de portas no caminho, libere-a nele também: é por ela que o Server conecta no agente.'));
     resultado.hidden = false;
   }
   botao.addEventListener('click', gerar);

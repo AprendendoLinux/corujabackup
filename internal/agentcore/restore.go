@@ -239,14 +239,29 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 	m.Phase(PhaseRestoring, restoredNote(0, n, 0, ""), UnitBytes, readPlan(act, cat, groups))
 	ctx = countReading(ctx)
 	fresh := !act.Original && act.DestDir == "" // pasta nova em restores/: apagada se a restauração falhar
-	root, err := extractRoot(dest)
-	if err != nil {
-		return err
+	root := dest
+	if !(IsWindows && act.Original) { // no Windows, o local original é cada unidade (C:\, D:\), já existente
+		if root, err = extractRoot(dest); err != nil {
+			return err
+		}
 	}
 	// permissões 777 (pedido na tela): na pasta nova de restores/, tudo; numa pasta escolhida ou no local original, só os
 	// itens escolhidos e o que há dentro deles (nunca as pastas acima, como /etc)
 	var op *opener
-	if act.OpenPerms {
+	var grants []string // Windows: onde liberar as permissões no fim (a lista de acesso vale para o que está dentro)
+	if act.OpenPerms && IsWindows {
+		if fresh {
+			grants = []string{root}
+		} else {
+			for _, p := range act.Paths {
+				rel := strings.TrimPrefix(path.Clean(p), "/")
+				if strip != "" {
+					rel = strings.TrimPrefix(strings.TrimPrefix(rel, strip), "/")
+				}
+				grants = append(grants, rootJoin(root, "/"+rel))
+			}
+		}
+	} else if act.OpenPerms {
 		if fresh {
 			op = newOpener(true, root)
 		} else {
@@ -271,7 +286,8 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 			rel = rel[len(strip)+1:]
 		}
 		m.Note(restoredNote(items, n, size, rel))
-		ok, k, err := writeEntryOpen(ctx, root, h, r, rel, al.logf, op)
+		wroot, wrel := splitWriteRoot(root, rel)
+		ok, k, err := writeEntryOpen(ctx, wroot, h, r, wrel, al.logf, op)
 		if ok {
 			items++
 			size += k
@@ -300,6 +316,14 @@ func (c *Core) restoreFiles(ctx context.Context, act *pb.AgentAction, al *action
 			c.openRestoresDir()
 		}
 		al.logf("info", "permissões liberadas: o que foi restaurado ficou com 777 (leitura, gravação e execução para todos)")
+	}
+	if len(grants) > 0 {
+		for _, g := range grants {
+			if err := openForAll(g); err != nil {
+				al.logf("warn", "não foi possível liberar as permissões de %s: %v", g, err)
+			}
+		}
+		al.logf("info", "permissões liberadas: %s", openForAllWhat)
 	}
 	al.logf("info", "restauração concluída: %d item(ns), %s, em %s", items, HumanBytes(size), shown)
 	al.flush("ok", fmt.Sprintf("%d item(ns) restaurado(s)", items), func(m *pb.ActionLog) {

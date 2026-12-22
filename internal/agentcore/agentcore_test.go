@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -99,7 +98,7 @@ func TestRunFilesConteudoExcludesERetencao(t *testing.T) {
 	if err := os.Symlink("index.html", filepath.Join(root, "srv/app/atalho")); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(root, "srv/app/fila"), 0o644); err != nil {
+	if err := mkfifo(filepath.Join(root, "srv/app/fila")); err != nil {
 		t.Fatal(err)
 	}
 	var logs []string

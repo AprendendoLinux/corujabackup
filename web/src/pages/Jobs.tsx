@@ -4,6 +4,7 @@ import { RunProgress } from '../Progress'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar, escolher } from '../Dialogs'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
+import { isWinAgent, showPath } from '../paths'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
 import { Step, Wizard } from '../Wizard'
 import { ScheduleEditor, describeSched, runWeekdays } from '../Schedule'
@@ -306,6 +307,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   // uma exclusão que é um caminho exato é o que foi desmarcado na árvore; padrões (*.tmp, cache/) ficam na lista de padrões
   const isExactPath = (p: string) => p.startsWith('/') && !/[*?]/.test(p)
   const agentName = agents.find((a) => a.id === Number(f.agent_id))?.name ?? 'agente'
+  const winAgent = agents.find((a) => a.id === Number(f.agent_id))?.os === 'windows'
   const agentVersion = agents.find((a) => a.id === Number(f.agent_id))?.agent_version ?? ''
   const dest = clouds.find((c) => c.id === f.cloud_account_id)
   const destIsCloud = !!dest && ['gdrive', 'onedrive', 'dropbox'].includes(dest.type)
@@ -376,6 +378,7 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
       if (!f.agent_id) return 'Escolha o agente.'
     }
     if (i === 'origem') {
+      if (f.kind === 'database' && winAgent) return 'Este agente é Windows: bancos de dados no Windows chegam numa versão seguinte. Escolha pastas e arquivos ou MikroTik.'
       if (f.kind === 'files' && f.paths.length === 0) return 'Selecione pelo menos uma pasta ou arquivo para salvar.'
       if (isGroup) { const m = stepsCheck(steps); if (m) return m }
       if (f.kind === 'mikrotik') { const m = mtCheck(mt); if (m) return m }
@@ -450,11 +453,11 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
   const review: [string, ReactNode][] = [
     ['Nome', f.name], ['Agente', agentName], ['Tipo', isGroup ? `Várias etapas (${steps.length})` : f.kind === 'files' ? 'Pastas e arquivos' : f.kind === 'mikrotik' ? 'Roteador MikroTik' : `Banco de dados · ${ENGINE_LABEL[db.engine] ?? db.engine}`],
     isGroup
-      ? ['Etapas', <ol className="list-decimal space-y-0.5 pl-5">{steps.map((x) => <li key={x.key}><b>{x.label}</b> <span className="font-normal text-muted">· {stepSummary(x)}</span></li>)}</ol>]
+      ? ['Etapas', <ol className="list-decimal space-y-0.5 pl-5">{steps.map((x) => <li key={x.key}><b>{x.label}</b> <span className="font-normal text-muted">· {stepSummary(x, winAgent)}</span></li>)}</ol>]
     : f.kind === 'mikrotik'
       ? ['Roteador', `${mt.user}@${mt.host}:${mt.port || 22} · ${[mt.export && '.rsc', mt.export_sensitive && '.rsc com dados sensíveis', mt.binary && '.backup cifrado'].filter(Boolean).join(', ')}`]
-      : [f.kind === 'files' ? 'O que salvar' : 'Banco', f.kind === 'files' ? f.paths.join(', ') : db.mode === 'docker' ? `contêiner ${db.container}` : `${db.host}${db.port ? ':' + db.port : ''}`],
-    ...(f.kind === 'files' && f.excludes.length ? [['Fica de fora', f.excludes.join(', ')] as [string, ReactNode]] : []),
+      : [f.kind === 'files' ? 'O que salvar' : 'Banco', f.kind === 'files' ? f.paths.map((p) => showPath(p, winAgent)).join(', ') : db.mode === 'docker' ? `contêiner ${db.container}` : `${db.host}${db.port ? ':' + db.port : ''}`],
+    ...(f.kind === 'files' && f.excludes.length ? [['Fica de fora', f.excludes.map((p) => showPath(p, winAgent)).join(', ')] as [string, ReactNode]] : []),
     ['Agenda', `${cronLabel} · ${f.timezone}`], ['Tipo de backup', inc ? (asDir ? `Pasta completa ${fullDay(f.full_weekday)}; nos outros dias, o que não mudou é link físico para a pasta anterior` : `Full ${fullDay(f.full_weekday)}, incrementais nos outros dias`) : 'Completo (full) a cada execução'],
     ...(filesLike ? [['Formato', asDir ? 'Pasta com os arquivos abertos (sem compactar)' : 'Compactado (.tar.gz)'] as [string, ReactNode]] : []),
     ['Backup local', direct ? 'nenhum: gravado direto no storage' : `${f.dest_subdir.startsWith('/') ? f.dest_subdir : 'pasta padrão do agente'} · ${f.keep === 0 ? 'apagado após o envio' : `mantém ${f.keep} cópia(s)`}`],
@@ -477,17 +480,19 @@ function JobForm({ job, steps: stepJobs, agents, clouds, isAdmin, onDone }: { jo
         </div>
         <div role="radiogroup" aria-label="O que salvar" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {([['files', 'Pastas e arquivos', 'Qualquer pasta ou arquivo do agente, com exclusões.'], ['database', 'Banco de dados', 'MySQL, MariaDB, PostgreSQL ou MongoDB, com teste de restauração.'], ['mikrotik', 'Roteador MikroTik', 'Export .rsc e backup .backup do RouterOS, por SSH a partir do agente.'], ['group', 'Várias etapas', 'Arquivos, bancos (em contêiner ou na rede) e MikroTik no mesmo job, em sequência.']] as const).map(([k, t, d]) => (
-            <button key={k} type="button" role="radio" aria-checked={f.kind === k} disabled={!!job && f.kind !== k} onClick={() => setF({ ...f, kind: k })}
+            <button key={k} type="button" role="radio" aria-checked={f.kind === k} disabled={(!!job && f.kind !== k) || (k === 'database' && winAgent && f.kind !== k)} onClick={() => setF({ ...f, kind: k })}
+              title={k === 'database' && winAgent ? 'Bancos de dados em agentes Windows chegam numa versão seguinte' : undefined}
               className={`rounded-xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${f.kind === k ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:border-primary/50'}`}>
               <b className="block text-sm">{t}</b><span className="mt-0.5 block text-xs text-muted">{d}</span>
             </button>
           ))}
         </div>
         {job && <p className="text-xs text-muted">O tipo do job não pode ser alterado depois de criado.</p>}
+        {winAgent && <p className="text-xs text-muted">Agente Windows: pastas e arquivos (com cópia de sombra, inclusive os abertos) e roteadores MikroTik. Bancos de dados no Windows chegam numa versão seguinte.</p>}
       </>)}
       {sid === 'origem' && (isGroup ? <StepsEditor steps={steps} setSteps={(v) => { setSteps(v); setErr('') }} agentId={Number(f.agent_id)} agentName={agentName} /> : f.kind === 'files' ? (<>
         <PathList agentId={Number(f.agent_id)} label="Pastas e arquivos a salvar" items={f.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
-          typeLabel="digitar um caminho" placeholder="/srv/dados" onPick={() => setTree('paths')}
+          typeLabel="digitar um caminho" placeholder={winAgent ? 'C:\\Dados' : '/srv/dados'} onPick={() => setTree('paths')}
           onChange={(paths) => setF((v) => ({ ...v, paths, excludes: v.excludes.filter((e) => !isExactPath(e) || paths.some((p) => e.startsWith(p === '/' ? '/' : p + '/'))) }))}
           except={f.excludes.filter(isExactPath)} onExceptChange={(ex) => setF((v) => ({ ...v, excludes: [...v.excludes.filter((p) => !isExactPath(p)), ...ex] }))}
           hint="Os caminhos são os do agente. Na árvore, desmarque uma subpasta dentro de uma pasta marcada para deixá-la de fora." />
@@ -757,8 +762,8 @@ function stepsInitial(children: Job[]): StepState[] {
       : { mode: 'own', cloud_account_id: c.cloud_account_id, cloud_folder: c.cloud_folder, cloud_keep: c.cloud_keep, cloud_keep_days: c.cloud_keep_days, dest_access_id: c.dest_access_id ?? 0, dest_share: c.dest_share ?? '', dest_base: c.dest_base ?? '' } }))
 }
 
-function stepSummary(s: StepState): string {
-  if (s.kind === 'files') return s.paths.length ? s.paths.join(', ') : 'nada selecionado'
+function stepSummary(s: StepState, win = false): string {
+  if (s.kind === 'files') return s.paths.length ? s.paths.map((p) => showPath(p, win)).join(', ') : 'nada selecionado'
   if (s.kind === 'database') return `${ENGINE_LABEL[s.db.engine] ?? s.db.engine} · ${s.db.mode === 'docker' ? `contêiner ${s.db.container || '?'}` : `${s.db.host || '?'}${s.db.port ? ':' + s.db.port : ''} (rede)`}`
   return `${s.mt.host || '?'}:${s.mt.port || 22}`
 }
@@ -803,6 +808,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
     setSteps([...steps.map((s) => ({ ...s, open: false })), { key: `n${Date.now()}`, label, kind, paths: [], excludes: [], db: dbInitial(null), mt: mtInitial(null), job: null, open: true, store: blankStore() }])
   }
   const cur = steps.find((s) => s.key === tree)
+  const win = isWinAgent(agentId) // Windows: bancos de dados chegam numa versão seguinte
   return (
     <div className="space-y-3">
       {steps.length === 0 && <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">Nenhuma etapa ainda. Adicione abaixo o que este job salva.</p>}
@@ -813,7 +819,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
             <span className="text-muted"><Icon name={STEP_KIND[s.kind].icon} size={16} /></span>
             <span className="w-44 shrink-0 sm:w-52"><Input aria-label={`Nome da etapa ${i + 1}`} className="h-9" maxLength={40} value={s.label} onChange={(e) => upd(s.key, { label: e.target.value })} /></span>
             <span className="text-xs text-muted">{STEP_KIND[s.kind].label}</span>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted" title={stepSummary(s)}>{!s.open && stepSummary(s)}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted" title={stepSummary(s, win)}>{!s.open && stepSummary(s, win)}</span>
             <span className="flex items-center gap-0.5">
               <IconButton icon="subir" label="Mover para cima" disabled={i === 0} onClick={() => move(i, -1)} />
               <IconButton icon="descer" label="Mover para baixo" disabled={i === steps.length - 1} onClick={() => move(i, 1)} />
@@ -828,7 +834,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
             <div className="space-y-4 border-t border-border p-4">
               {s.kind === 'files' && (<>
                 <PathList agentId={agentId} label="Pastas e arquivos a salvar" items={s.paths} empty="Nada selecionado ainda." pickLabel="Selecionar pastas e arquivos…"
-                  typeLabel="digitar um caminho" placeholder="/srv/dados" onPick={() => setTree(s.key)}
+                  typeLabel="digitar um caminho" placeholder={win ? 'C:\\Dados' : '/srv/dados'} onPick={() => setTree(s.key)}
                   onChange={(paths) => upd(s.key, { paths, excludes: s.excludes.filter((e) => !isExactPath(e) || paths.some((p) => e.startsWith(p === '/' ? '/' : p + '/'))) })}
                   except={s.excludes.filter(isExactPath)} onExceptChange={(ex) => upd(s.key, { excludes: [...s.excludes.filter((p) => !isExactPath(p)), ...ex] })}
                   hint="Os caminhos são os do agente. Na árvore, desmarque uma subpasta dentro de uma pasta marcada para deixá-la de fora." />
@@ -845,7 +851,7 @@ function StepsEditor({ steps, setSteps, agentId, agentName }: { steps: StepState
       ))}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">Adicionar etapa:</span>
-        {(Object.keys(STEP_KIND) as StepKind[]).map((k) => <Button key={k} type="button" variant="ghost" onClick={() => add(k)}><Icon name="mais" size={16} />{STEP_KIND[k].label}</Button>)}
+        {(Object.keys(STEP_KIND) as StepKind[]).filter((k) => !(win && k === 'database')).map((k) => <Button key={k} type="button" variant="ghost" onClick={() => add(k)}><Icon name="mais" size={16} />{STEP_KIND[k].label}</Button>)}
       </div>
       <p className="text-xs text-muted">As etapas rodam em sequência, cada uma com o seu arquivo de backup e o seu histórico; a agenda, o storage e a retenção são os do job. Se uma etapa falhar, as outras continuam. Bancos em contêiner usam o acesso ao Docker do agente {agentName}; na rede, o agente precisa alcançar o servidor do banco.</p>
       {tree && cur && (

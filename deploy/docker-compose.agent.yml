@@ -1,6 +1,6 @@
 # Coruja Backup · Agente
 # Cadastre o agente na interface (Agentes > Novo agente: nome, IP e porta). Ela gera o token (vale uma vez) e esta stack pronta.
-# O Server conecta no agente pela porta publicada abaixo: libere-a só para o IP do Server.
+# O Server conecta no agente pela porta publicada abaixo: libere-a no firewall da máquina.
 services:
   agent:
     image: ghcr.io/aprendendolinux/corujabackup-agent:latest

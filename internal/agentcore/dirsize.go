@@ -9,11 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -92,15 +90,14 @@ func walkSize(ctx context.Context, base, logical string, allowed []string) (Size
 	if skipTree[logical] {
 		return SizeResult{Path: logical, Complete: true}, nil
 	}
-	root, err := os.OpenRoot(base) // nada abaixo daqui consegue sair da raiz
+	if IsWindows && machineRoot(base) && logical == "/" {
+		return res, errors.New("escolha uma unidade (C:, D:...) para medir")
+	}
+	root, rel, prefix, err := openLogical(base, logical) // nada abaixo daqui consegue sair da raiz
 	if err != nil {
-		return res, fmt.Errorf("não foi possível abrir a pasta base do agente: %w", err)
+		return res, fmt.Errorf("não foi possível abrir %s: %w", ShowPath(logical), err)
 	}
 	defer root.Close()
-	rel := "."
-	if logical != "/" {
-		rel = strings.TrimPrefix(logical, "/")
-	}
 	st, err := root.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return res, fmt.Errorf("a pasta %s não existe no agente", logical)
@@ -131,7 +128,7 @@ func walkSize(ctx context.Context, base, logical string, allowed []string) (Size
 			if n%512 == 0 && (ctx.Err() != nil || time.Now().After(deadline)) {
 				return fs.SkipAll
 			}
-			full := path.Clean("/" + p) // caminho como o usuário vê ("." é a raiz)
+			full := joinLogical(prefix, p) // caminho como o usuário vê ("." é a raiz)
 			if p != rel && !leadsToAllowed(allowed, full) {
 				if d.IsDir() {
 					return fs.SkipDir
@@ -157,8 +154,8 @@ func walkSize(ctx context.Context, base, logical string, allowed []string) (Size
 			if err != nil {
 				return nil
 			}
-			if sys, ok := info.Sys().(*syscall.Stat_t); ok && sys.Nlink > 1 {
-				k := [2]uint64{uint64(sys.Dev), sys.Ino}
+			if sys := sysOf(info); sys.Nlink > 1 {
+				k := [2]uint64{sys.Dev, sys.Ino}
 				if seen[k] {
 					return nil
 				}
@@ -180,8 +177,5 @@ func walkSize(ctx context.Context, base, logical string, allowed []string) (Size
 }
 
 func devOf(fi fs.FileInfo) uint64 {
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Dev)
-	}
-	return 0
+	return sysOf(fi).Dev
 }

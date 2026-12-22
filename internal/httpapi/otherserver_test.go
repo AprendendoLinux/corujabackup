@@ -35,6 +35,13 @@ func TestRestaurarEmOutroServidor(t *testing.T) {
 	if want := itoa(int(dst.ID)) + ":" + itoa(int(jid)) + ":"; len(e.hub.grants) == 0 || !strings.HasPrefix(e.hub.grants[len(e.hub.grants)-1], want) {
 		t.Fatalf("autorização: %v", e.hub.grants)
 	}
+	// 0.0.91: de Linux para Windows, o local original não existe (C/... viraria /C no Linux e o contrário)
+	e.api.Store.DB.Exec("UPDATE agents SET os='windows' WHERE id=?", dst.ID)
+	if code, m := adm.do("POST", base+"/restore"+q, map[string]any{"paths": []string{"/srv"}, "original": true}); code != 400 || !strings.Contains(m["error"].(string), "Windows") {
+		t.Fatalf("local original entre Linux e Windows: %d %v", code, m)
+	}
+	adm.mustOK("POST", base+"/restore"+q, map[string]any{"paths": []string{"/srv"}, "target": "no-windows"}) // numa pasta, vale
+	e.api.Store.DB.Exec("UPDATE agents SET os='linux' WHERE id=?", dst.ID)
 	// o mesmo servidor do job: restauração normal, sem spec
 	adm.mustOK("POST", base+"/restore?agent="+itoa(int(src.ID)), map[string]any{"paths": []string{"/srv"}, "target": "normal"})
 	if e.hub.lastAct.SourceJob != nil {

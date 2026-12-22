@@ -1,3 +1,5 @@
+//go:build !windows
+
 package agentcore
 
 import "syscall"

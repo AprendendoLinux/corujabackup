@@ -2,12 +2,10 @@ package agentcore
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -42,8 +40,7 @@ func IsBusy(dir string) bool {
 	if err != nil || pid <= 0 {
 		return false
 	}
-	err = syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return processAlive(pid)
 }
 
 type exeStamp struct {
@@ -58,9 +55,7 @@ func stampOf(p string) (exeStamp, bool) {
 		return exeStamp{}, false
 	}
 	s := exeStamp{mtime: fi.ModTime().UnixNano(), size: fi.Size()}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		s.ino = uint64(st.Ino)
-	}
+	s.ino = sysOf(fi).Ino
 	return s, true
 }
 

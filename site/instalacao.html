@@ -124,8 +124,8 @@ header.top nav a{padding:10px 12px}
 <header class="top"><div class="wrap"><a class="marca" href="/"><img src="/coruja-120.png" alt="">Coruja Backup</a>
 <input type="checkbox" id="menu-abre" class="menu-chk" aria-label="Abrir o menu"><label for="menu-abre" class="menu-btn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</label>
 <nav><a href="/#recursos">Recursos</a><a href="/#telas">Telas</a><a href="/#storages">Storages</a><a href="/#como-funciona">Como funciona</a><a href="/instalacao">Instalação</a><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/#estado">Em produção</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">GitHub</a></nav></div></header>
-<main class="doc"><div class="card"><h1>Instalação</h1><p>O <b>Server</b> roda em Docker e já traz o banco e o agente da própria máquina. Os <b>agentes</b>, um em cada máquina protegida, vão em Docker ou, nas máquinas sem Docker, pelo <b>repositório de pacotes</b> (<code>apt-get install</code> / <code>yum install</code>).</p>
-<ul class="indice"><li><a href="#server">Server</a></li><li><a href="#agente-docker">Agente em Docker</a></li><li><a href="#apt">Agente: Debian e Ubuntu</a></li><li><a href="#yum">Agente: Oracle, Alma, Rocky e CentOS</a></li><li><a href="#configurar">Token e porta</a></li><li><a href="#atualizar">Atualizar, conferir e remover</a></li><li><a href="#rematricular">Matricular de novo</a></li></ul>
+<main class="doc"><div class="card"><h1>Instalação</h1><p>O <b>Server</b> roda em Docker e já traz o banco e o agente da própria máquina. Os <b>agentes</b>, um em cada máquina protegida, vão em Docker, pelo <b>repositório de pacotes</b> nas máquinas Linux sem Docker (<code>apt-get install</code> / <code>yum install</code>), ou pelo <b>instalador para Windows</b>.</p>
+<ul class="indice"><li><a href="#server">Server</a></li><li><a href="#agente-docker">Agente em Docker</a></li><li><a href="#apt">Agente: Debian e Ubuntu</a></li><li><a href="#yum">Agente: Oracle, Alma, Rocky e CentOS</a></li><li><a href="#configurar">Token e porta</a></li><li><a href="#windows">Agente no Windows</a></li><li><a href="#atualizar">Atualizar, conferir e remover</a></li><li><a href="#rematricular">Matricular de novo</a></li></ul>
 
 <h2 id="server">1. Server</h2>
 <p>Precisa de Docker com Compose v2 (amd64 ou arm64). O compose traz o MySQL e o agente da própria máquina.</p>
@@ -159,7 +159,7 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p class="dist">CentOS 7 · Oracle Linux 7, 8 e 9 · AlmaLinux e Rocky Linux 8, 9 e 10 · RHEL 7 em diante · x86_64 e aarch64. Na primeira instalação o <code>yum</code> pede para confirmar a chave do repositório.</p>
 
 <h2 id="configurar">5. Token e porta</h2>
-<p>O pacote instala o serviço <code>coruja-agent</code>, que já sobe esperando o token. O token gerado no painel e a porta vão em <code>/etc/coruja-agent/coruja-agent.conf</code>.</p>
+<p>O pacote instala o serviço <code>coruja-agent</code>, que já sobe esperando o token, e libera a porta do agente no firewalld ou no ufw, se um deles estiver ativo. O token gerado no painel e a porta vão em <code>/etc/coruja-agent/coruja-agent.conf</code>.</p>
 <div class="gerador" id="gerador" hidden>
 <h3>Gere o comando com o seu token</h3>
 <p>Com o pacote instalado (seção 3 ou 4), cole o token do painel (<b>Agentes › Novo agente</b>), confira a porta e clique em <b>Gerar comando</b>: ele sai pronto para copiar e colar na máquina do agente. O token fica só no seu navegador; nada é enviado.</p>
@@ -174,10 +174,22 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <p class="lembrete" id="g-lembrete"></p>
 </div>
 </div>
-<p class="lembrete">⚠ Lembrete: libere a porta do agente (<b>23847/tcp</b>, ou a que você escolheu) no firewall da máquina, só para o IP do Server: é por ela que o Server conecta no agente.</p>
+<p class="lembrete">⚠ Lembrete: libere a porta do agente (<b>23847/tcp</b>, ou a que você escolheu) no firewall da máquina (o pacote .deb/.rpm já faz isso no firewalld e no ufw): é por ela que o Server conecta no agente.</p>
 <p>Acompanhe com <code>sudo journalctl -u coruja-agent -f</code>. Sem Docker na máquina, bancos em contêiner e o teste de restauração real ficam indisponíveis; bancos pela rede usam os clientes instalados (<code>mysqldump</code>, <code>pg_dump</code>, <code>mongodump</code>).</p>
 
-<h2 id="atualizar">6. Atualizar e remover</h2>
+<h2 id="windows">6. Agente no Windows</h2>
+<p>Para computadores e servidores <b>Windows 10, 11 e Windows Server 2016 ou mais novo</b> (64 bits). No painel, em <b>Agentes › Novo agente</b>, escolha <b>Windows</b>: ele mostra o link do instalador e o token.</p>
+<ol class="passos">
+<li>Baixe o <a href="https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent-setup.exe"><b>coruja-agent-setup.exe</b></a> e abra como administrador. Ele ainda não tem assinatura digital: se o Windows avisar que o aplicativo não é reconhecido, clique em <b>Mais informações › Executar assim mesmo</b>.</li>
+<li>No assistente, cole o <b>token</b>, confira a <b>porta</b> e deixe marcada a regra do <b>Firewall do Windows</b>, que libera a porta para o Server conectar.</li>
+<li>Concluído o assistente, o agente já está rodando como o serviço <b>Coruja Backup - Agente</b>, e a coruja aparece perto do relógio: <b>verde</b> quando o Server conecta.</li>
+</ol>
+<p>Para instalar sem perguntas em várias máquinas (PowerShell como administrador):</p>
+<pre>Invoke-WebRequest https://github.com/AprendendoLinux/corujabackup/releases/latest/download/coruja-agent-setup.exe -OutFile $env:TEMP\coruja-agent-setup.exe
+<span class="k">&amp; $env:TEMP\coruja-agent-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /TOKEN=</span><span class="c">cb1....</span><span class="k"> /PORTA=23847</span></pre>
+<p>O agente para Windows salva pastas e arquivos de qualquer unidade, inclusive os que estiverem abertos (ele lê de uma <b>cópia de sombra</b> do Windows, criada no início de cada backup e apagada no fim), e roteadores MikroTik. Bancos de dados instalados no Windows chegam numa versão seguinte. Para atualizar, rode o instalador novo por cima: o token e a matrícula ficam. Para remover, use <b>Configurações › Aplicativos</b>.</p>
+
+<h2 id="atualizar">7. Atualizar e remover</h2>
 <p>Atualizar não apaga nada: os agentes continuam matriculados, os jobs, o histórico e os backups ficam como estão.</p>
 
 <h3 id="tags">As imagens e a tag <code>:latest</code></h3>
@@ -186,7 +198,7 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <thead><tr><th>Tag</th><th>O que é</th><th>Quando usar</th></tr></thead>
 <tbody>
 <tr><td><code>:latest</code></td><td>Sempre a versão mais nova</td><td>O padrão. Para atualizar: baixar a imagem de novo e recriar o contêiner, sem editar a stack</td></tr>
-<tr><td><code>:0.0.90</code></td><td>Uma versão exata, que nunca muda</td><td>Para controlar a versão de cada máquina, ou para voltar a uma versão anterior</td></tr>
+<tr><td><code>:0.0.91</code></td><td>Uma versão exata, que nunca muda</td><td>Para controlar a versão de cada máquina, ou para voltar a uma versão anterior</td></tr>
 </tbody>
 </table></div>
 <p>Imagens: <code>ghcr.io/aprendendolinux/corujabackup-server</code> e <code>ghcr.io/aprendendolinux/corujabackup-agent</code>, para amd64 e arm64. O que mudou em cada versão está no <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">CHANGELOG</a>.</p>
@@ -251,7 +263,7 @@ echo "deb [signed-by=/usr/share/keyrings/coruja-backup.gpg] https://aprendendoli
 <pre>sudo yum remove -y coruja-agent</pre>
 <p>Prefere baixar o pacote? Os <code>.deb</code> e <code>.rpm</code> estão em cada <a href="https://github.com/AprendendoLinux/corujabackup/releases" target="_blank" rel="noopener noreferrer">release</a>. Guia completo, com todas as opções: <a href="https://github.com/AprendendoLinux/corujabackup/blob/main/docs/INSTALACAO.md" target="_blank" rel="noopener noreferrer">docs/INSTALACAO.md</a>.</p>
 
-<h2 id="rematricular">7. Matricular o agente de novo</h2>
+<h2 id="rematricular">8. Matricular o agente de novo</h2>
 <p>Excluiu o agente no painel e cadastrou de novo, o Server foi reinstalado ou o agente veio de outro Server (de testes, por exemplo)? Desde a versão 0.0.59, <b>o agente se matricula de novo sozinho</b>: gere o agente em <b>Agentes › Novo agente</b> e entregue o token novo a ele.</p>
 <p>Agente em Docker: troque o <code>CORUJA_TOKEN</code> da stack pelo token novo e recrie o contêiner.</p>
 <pre>docker compose up -d</pre>
@@ -277,7 +289,7 @@ sudo rm /var/lib/coruja-agent/agent.json
 sudo sed -i 's|^TOKEN=.*|TOKEN=cb1....|' /etc/coruja-agent/coruja-agent.conf
 sudo systemctl start coruja-agent</pre>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.90 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.91 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

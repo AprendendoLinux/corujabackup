@@ -95,8 +95,15 @@ Isso vale só para essa pasta. Um backup de pastas do sistema continua levando o
 Desde a 0.0.17 é o Server quem abre a conexão TCP com cada agente, no IP e na porta cadastrados na interface. O resto não mudou:
 - **O agente confere o Server primeiro:** antes de qualquer outra coisa, ele faz o handshake TLS 1.3 como cliente e exige o certificado cuja impressão digital veio no token de matrícula. Quem não tiver a chave privada do Server não passa daí (testado com um "Server" impostor). Um ataque de interceptação na rede também não.
 - **O Server confere o agente:** na primeira conexão, pelo token de uso único; depois, pela credencial do agente (o Server guarda só o hash).
-- **Porta aberta no agente:** é uma superfície nova. O agente limita os handshakes simultâneos, derruba conexões que não concluem o TLS em 15 s e não registra no log cada tentativa estranha. Mesmo assim, **libere a porta só para o IP do Server**.
+- **Porta aberta no agente:** é uma superfície nova. O agente limita os handshakes simultâneos, derruba conexões que não concluem o TLS em 15 s e não registra no log cada tentativa estranha. Desde a 0.0.91, o instalador do Windows e o pacote .deb/.rpm liberam a porta no firewall da máquina para **qualquer origem** (o padrão escolhido para a instalação funcionar de primeira): quem não for o Server não passa do TLS. Para reduzir a superfície, restrinja a regra ao IP de saída do Server (no Windows, `coruja-agent firewall liberar <porta> <IP>`; no Linux, uma regra do firewalld ou do ufw só para esse IP).
 - **Quem cadastra o endereço:** Operador ou Administrador. O Server só tenta um handshake TLS nesse endereço; não envia dados a quem não for o agente.
+
+## Agente no Windows (0.0.91)
+- **Serviço como Sistema Local:** o agente precisa ler qualquer arquivo das unidades (inclusive os de outros usuários) e criar cópias de sombra, o que só o Sistema e os administradores podem. É o equivalente ao root do agente Linux; as restrições `CORUJA_ALLOWED_PATHS` e `CORUJA_BACKUP_ROOTS` valem igual (aceitam `C:\Dados`).
+- **Pasta do agente fechada:** `C:\ProgramData\Coruja Backup\Agente` (configuração com o token, credencial, senhas dos jobs, backups locais e log) fica só para o Sistema e os Administradores, sem herdar as permissões do `ProgramData` (onde qualquer usuário lê). O ícone da bandeja lê só o estado do agente, numa pasta separada (`C:\ProgramData\Coruja Backup\Estado`), sem segredos; ele roda como o usuário, sem privilégios, e o que precisa de administrador (abrir o log, reiniciar o serviço) passa pela confirmação do Windows.
+- **Firewall:** o instalador libera a porta do agente para qualquer origem, como o pacote Linux: a conexão continua exigindo o certificado do Server fixado no token (TLS 1.3). Para restringir, `coruja-agent firewall liberar <porta> <IP do Server>`.
+- **Instalador sem assinatura digital:** por enquanto o `.exe` não é assinado, e o Windows avisa ao abrir. Baixe só da página de releases do projeto e confira o SHA-256 no `SHA256SUMS` da release.
+- **Liberar permissões numa restauração:** no Windows, dá controle total aos Usuários autenticados da máquina no que foi restaurado (a lista de acesso vale para o que está dentro).
 
 ## Login pelo Active Directory
 

@@ -234,6 +234,14 @@ func (s *Server) restoreRun(w http.ResponseWriter, r *http.Request, cu *ctxUser)
 		writeErr(w, 403, "só administradores restauram no local original (sobrescreve arquivos do servidor)")
 		return
 	}
+	if in.Original && t.agent != job.AgentID { // outro servidor (0.0.65): o local original só existe no mesmo sistema
+		src, err1 := s.Store.AgentByID(r.Context(), job.AgentID)
+		dst, err2 := s.Store.AgentByID(r.Context(), t.agent)
+		if err1 == nil && err2 == nil && (src.OS == "windows") != (dst.OS == "windows") {
+			writeErr(w, 400, "o backup é de um "+osName(src.OS)+" e o agente de destino é "+osName(dst.OS)+": restaure numa pasta escolhida (o local original só vale entre máquinas do mesmo sistema)")
+			return
+		}
+	}
 	in.Target, in.Dest = strings.TrimSpace(in.Target), strings.TrimSpace(in.Dest)
 	if in.Dest != "" {
 		if in.Original {
@@ -684,4 +692,12 @@ func (s *Server) restoreDatabases(w http.ResponseWriter, r *http.Request, cu *ct
 	}
 	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.restore_db", fmt.Sprintf("%s / %s (%s, %s)%s: %s", run.JobName, run.OutputName, how, dest, t.where(), strings.Join(desc, ", ")), s.clientIP(r))
 	writeJSON(w, 202, map[string]any{"ok": true, "folder": act.Target, "dir": act.DestDir, "restore_id": x.ID})
+}
+
+// osName é o sistema do agente como as pessoas conhecem.
+func osName(os string) string {
+	if os == "windows" {
+		return "Windows"
+	}
+	return "Linux"
 }

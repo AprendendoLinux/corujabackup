@@ -20,7 +20,7 @@ type Excluder struct {
 func NewExcluder(patterns []string) *Excluder {
 	e := &Excluder{}
 	for _, p := range patterns {
-		p = strings.TrimSpace(p)
+		p = winPattern(strings.TrimSpace(p))
 		if p == "" {
 			continue
 		}
@@ -48,6 +48,9 @@ func NewExcluder(patterns []string) *Excluder {
 
 func compileGlob(p string) *regexp.Regexp {
 	var b strings.Builder
+	if IsWindows {
+		b.WriteString("(?i)") // o NTFS não diferencia maiúsculas
+	}
 	b.WriteString("^")
 	for _, r := range p {
 		switch r {
@@ -100,4 +103,27 @@ func (e *Excluder) MatchEntry(fullPath string, isDir bool) bool {
 		}
 	}
 	return false
+}
+
+// winPattern aceita, no Windows, padrões escritos do jeito do Windows: C:\Users\*\AppData\Local\Temp\ vira
+// /C/Users/*/AppData/Local/Temp/ (o caminho lógico). No Linux, o padrão fica como está.
+func winPattern(p string) string {
+	if !IsWindows {
+		return p
+	}
+	p = strings.ReplaceAll(p, `\`, "/")
+	if len(p) >= 2 && p[1] == ':' && (p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z') && (len(p) == 2 || p[2] == '/') {
+		p = "/" + strings.ToUpper(p[:1]) + p[2:]
+	}
+	return p
+}
+
+// HostPaths converte uma lista de caminhos escritos na configuração do agente para caminhos lógicos (no Windows,
+// C:\Dados vira /C/Dados; no Linux, nada muda).
+func HostPaths(list []string) []string {
+	out := make([]string, 0, len(list))
+	for _, p := range list {
+		out = append(out, winPattern(p))
+	}
+	return out
 }

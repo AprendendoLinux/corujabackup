@@ -1,6 +1,6 @@
 # Perguntas frequentes
 
-**Preciso abrir portas nos servidores com agente?** Sim, uma: a porta do agente (padrão `23847`), **só para o IP do Server**. É o Server quem conecta no agente. O agente recusa qualquer conexão que não prove ser o seu Server (o certificado do Server é fixado no token de matrícula). Agentes atrás de NAT precisam de um redirecionamento dessa porta ou de uma VPN até o Server.
+**Preciso abrir portas nos servidores com agente?** Sim, uma: a porta do agente (padrão `23847`). O instalador do Windows e o pacote .deb/.rpm já a liberam no firewall da máquina (Firewall do Windows, firewalld ou ufw), para qualquer origem. É o Server quem conecta no agente. O agente recusa qualquer conexão que não prove ser o seu Server (o certificado do Server é fixado no token de matrícula). Agentes atrás de NAT precisam de um redirecionamento dessa porta ou de uma VPN até o Server.
 
 **O arquivo de backup passa pelo Server?** Não. O agente envia direto à nuvem por uma sessão emitida pelo Server; as credenciais da nuvem ficam só no Server.
 
@@ -96,3 +96,12 @@
 **Por que não consigo marcar a pasta `/srv/coruja-agente` no seletor?** É a pasta de dados do agente (com a credencial dele e as senhas dos jobs), que nunca entra num backup. Ela aparece trancada desde a 0.0.60, assim como a pasta de backups. Marque a pasta de cima normalmente: as do agente ficam de fora sozinhas.
 
 **Por que o caminho no storage é `Coruja Backup/<agente>/<job>/<agente>_<job>_<data>`? Não é repetido?** É a pasta automática do job, pensada para um storage que recebe backups de várias máquinas e jobs: cada job tem a sua pasta, e a retenção e os incrementais nunca se misturam. O nome de cada backup repete o agente e o job para continuar identificável quando é copiado para outro lugar. Se o compartilhamento já é exclusivo de uma máquina, a pasta do job pode ser só `Coruja Backup`. Antes de mudar a de um job com backups, veja [Onde os backups ficam](DESTINOS.md#onde-os-backups-ficam-a-pasta-do-job-no-storage).
+
+**O agente funciona no Windows?** Sim (0.0.91), no Windows 10, 11 e no Windows Server 2016 ou mais novo. Em **Agentes › Novo agente**, escolha **Windows**: baixe o `coruja-agent-setup.exe`, cole o token e avance até o fim. Ele salva pastas e arquivos (inclusive os que estiverem abertos, pela cópia de sombra do Windows) e roteadores MikroTik. Bancos de dados instalados no Windows chegam numa versão seguinte. Veja [Agente no Windows](INSTALACAO.md#agente-no-windows).
+
+**O Windows avisou que o instalador "não é reconhecido". É seguro?** O instalador ainda não tem assinatura digital, e o Windows avisa em todo programa assim. Baixe só da página de releases do projeto (ou pelo link do painel), confira o SHA-256 no `SHA256SUMS` da release se quiser, e clique em **Mais informações › Executar assim mesmo**.
+
+**O que a coruja perto do relógio quer dizer?** É o estado do agente no Windows: **verde**, conectado ao Server; **azul**, backup ou restauração em andamento; **amarela**, rodando e esperando o Server conectar (confira a porta no firewall e o redirecionamento); **vermelha**, o serviço está parado. Clique nela para ver os detalhes, abrir o log ou reiniciar o agente.
+
+**Dá para restaurar o backup de um servidor Linux num Windows (ou o contrário)?** Dá, numa pasta escolhida do agente de destino. O "local original" só vale entre máquinas do mesmo sistema (`/srv/app` não existe no Windows, e `C:\Users` não existe no Linux).
+

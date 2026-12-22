@@ -3,6 +3,7 @@
 package agentcore
 
 import (
+	"errors"
 	"io/fs"
 	"syscall"
 
@@ -61,3 +62,6 @@ func openForAll(root string) error {
 }
 
 const openForAllWhat = "os Usuários autenticados desta máquina ganharam controle total do que foi restaurado"
+
+// makeFifo: o Windows não tem pipe (fifo) em disco; a restauração avisa e segue com o resto.
+func makeFifo(string, uint32) error { return errors.New("o Windows não tem pipe (fifo) em disco") }

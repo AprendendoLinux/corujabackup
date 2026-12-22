@@ -406,6 +406,8 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 	virtual := readVirtualMounts()
 	ex := NewExcluder(job.Excludes)
 	own := findOwnDirs(append([]string{backupDir}, job.OwnDirs...)...)
+	var sockets []string
+	defer func() { logSockets(h, sockets) }()
 	for _, p := range job.Paths {
 		if ctx.Err() != nil {
 			return ErrCanceled
@@ -502,7 +504,12 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 				}
 			}
 			mode := info.Mode()
-			if !(mode.IsRegular() || mode.IsDir() || mode&fs.ModeSymlink != 0) {
+			if mode&fs.ModeSocket != 0 {
+				// socket: ponto de conversa de um programa em execução, sem conteúdo; o programa o recria ao iniciar
+				sockets = append(sockets, logical)
+				return nil
+			}
+			if !(mode.IsRegular() || mode.IsDir() || mode&fs.ModeSymlink != 0 || mode&fs.ModeNamedPipe != 0) {
 				h.log("warn", "tipo de arquivo não suportado, ignorado: %s (%s)", logical, mode.Type())
 				res.Warnings++
 				return nil
@@ -525,6 +532,27 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 		}
 	}
 	return nil
+}
+
+// logSockets resume numa linha informativa os sockets deixados de fora (não são aviso: não guardam dados).
+func logSockets(h Hooks, sockets []string) {
+	if len(sockets) == 0 {
+		return
+	}
+	shown := sockets
+	if len(shown) > 5 {
+		shown = shown[:5]
+	}
+	list := make([]string, len(shown))
+	for i, s := range shown {
+		list[i] = ShowPath(s)
+	}
+	more := ""
+	if n := len(sockets) - len(shown); n > 0 {
+		more = fmt.Sprintf(" e mais %d", n)
+	}
+	h.log("info", "%d socket(s) deixado(s) de fora (não guardam dados; o programa que os usa os recria ao iniciar): %s%s",
+		len(sockets), strings.Join(list, ", "), more)
 }
 
 type zeroReader struct{}

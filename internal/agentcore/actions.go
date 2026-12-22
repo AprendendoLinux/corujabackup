@@ -527,6 +527,24 @@ func writeEntryOpen(ctx context.Context, root string, h *tar.Header, r io.Reader
 			logf("warn", "link não criado (%s): %v", h.Name, err)
 			return false, 0, nil
 		}
+	case tar.TypeFifo:
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			return false, 0, err
+		}
+		if real, err := filepath.EvalSymlinks(filepath.Dir(target)); err != nil || !within(root, real) {
+			logf("warn", "item ignorado (pasta aponta para fora do destino): %s", h.Name)
+			return false, 0, nil
+		}
+		_ = os.Remove(target)
+		if err := makeFifo(target, uint32(h.Mode)&0o777); err != nil {
+			logf("warn", "pipe (fifo) não recriado (%s): %v", h.Name, err)
+			return false, 0, nil
+		}
+		_ = os.Chmod(target, os.FileMode(h.Mode)&0o777) // o umask não pode cortar as permissões originais
+		_ = os.Chtimes(target, h.ModTime, h.ModTime)
+		if os.Geteuid() == 0 {
+			_ = os.Lchown(target, h.Uid, h.Gid)
+		}
 	default:
 		return false, 0, nil
 	}

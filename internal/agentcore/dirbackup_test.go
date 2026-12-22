@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -218,5 +220,53 @@ func TestBackupEmPastaNaoSalvaASiMesmo(t *testing.T) {
 				t.Fatalf("a pasta de backup entrou no backup: %s", p)
 			}
 		}
+	}
+}
+
+// Pipe (fifo) vai para o catálogo e volta na restauração; socket vira uma linha informativa, sem aviso.
+func TestBackupEmPastaPipeESocket(t *testing.T) {
+	root, bk := t.TempDir(), t.TempDir()
+	st, _ := NewState(t.TempDir())
+	c := New(Config{HostRoot: root, HostWriteRoot: root, BackupDir: bk}, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	src := filepath.Join(root, "srv")
+	write(t, filepath.Join(src, "a.txt"), "a")
+	if err := mkfifo(filepath.Join(src, "fila")); err != nil {
+		t.Skip("sem fifo:", err)
+	}
+	if !mksocket(t, filepath.Join(src, "s.sock")) {
+		t.Skip("sem socket Unix")
+	}
+	dest := filepath.Join(bk, "pasta")
+	tg, err := netdest.LocalTarget(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tg.Close()
+	var logs []string
+	h := Hooks{Logf: func(l, f string, a ...any) { logs = append(logs, l+": "+fmt.Sprintf(f, a...)) }}
+	job := FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2, inc: &incPlan{}}
+	res, err := RunDir(context.Background(), job, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(logs, "\n")
+	if res.Warnings != 0 || strings.Contains(all, "warn:") || !strings.Contains(all, "info: 1 socket(s) deixado(s) de fora") {
+		t.Fatalf("avisos: %d\n%s", res.Warnings, all)
+	}
+	if m, ok := filesMap(res.Snapshot.Files)["/srv/fila"]; !ok || fs.FileMode(m.Mode)&fs.ModeNamedPipe == 0 {
+		t.Fatalf("o pipe deveria estar no catálogo: %+v", m)
+	}
+	if _, ok := filesMap(res.Snapshot.Files)["/srv/s.sock"]; ok {
+		t.Fatal("o socket não entra no catálogo")
+	}
+	if err := st.SaveCatalog(1, res.OutputName, res.Snapshot); err != nil {
+		t.Fatal(err)
+	}
+	ex := &pb.AgentAction{Kind: "extract", JobId: 1, FileName: res.OutputName, Subdir: "pasta", Target: "tudo"}
+	if err := c.extract(context.Background(), ex, &actionLog{c: c, act: ex}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(bk, "restores", "tudo", "srv", "fila")); err != nil || fi.Mode()&fs.ModeNamedPipe == 0 || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("pipe não recriado: %v %v", fi, err)
 	}
 }

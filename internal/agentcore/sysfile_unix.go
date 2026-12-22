@@ -28,3 +28,6 @@ func processAlive(pid int) bool {
 func openForAll(root string) error { return openTree(root) }
 
 const openForAllWhat = "o que foi restaurado ficou com 777 (leitura, gravação e execução para todos)"
+
+// makeFifo recria um pipe (fifo) na restauração.
+func makeFifo(p string, mode uint32) error { return syscall.Mkfifo(p, mode) }

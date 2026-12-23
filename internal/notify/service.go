@@ -615,16 +615,7 @@ func (s *Service) compose(ctx context.Context, kind, ref string, rule *store.Rul
 		}
 		// as execuções do resumo, com as etapas e o detalhe de cada uma (bancos, pastas, roteador)
 		runs := s.scopedRuns(ctx, from, to, p)
-		byID := map[int64]store.Run{}
-		for _, r := range runs {
-			byID[r.ID] = r
-		}
-		for i, r := range d.Runs {
-			if sr, ok := byID[r.ID]; ok {
-				full := s.runRow(ctx, sr, r.Kind)
-				d.Runs[i].Detail, d.Runs[i].Steps = full.Detail, full.Steps
-			}
-		}
+		s.fillDetails(ctx, d, runs)
 		d.AttachPDF, d.AttachLogs = rule.Params.AttachPDF, rule.Params.AttachLogs && len(runs) > 0
 		m := &message{subject: d.Subject(), text: d.Text(), html: d.HTML(), telegram: d.Telegram(), images: d.Images()}
 		if kind == "test" {
@@ -837,8 +828,30 @@ func (s *Service) PreviewIn(ctx context.Context, sc store.Scope) (*report.Daily,
 	if err != nil {
 		return nil, nil, err
 	}
+	s.fillDetails(ctx, d, nil) // o detalhe de cada execução (integridade, bancos, pastas, roteador), como no resumo enviado
 	pdf, err := d.PDF()
 	return d, pdf, err
+}
+
+// fillDetails põe em cada execução do resumo o detalhe lido do log e as etapas; sem ele, as garantias que vêm do log
+// (como "Integridade conferida") saem como não cumpridas. runs, se vier, evita reler do banco as execuções já lidas.
+func (s *Service) fillDetails(ctx context.Context, d *report.Daily, runs []store.Run) {
+	byID := map[int64]store.Run{}
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	for i, r := range d.Runs {
+		sr, ok := byID[r.ID]
+		if !ok && runs == nil {
+			if got, err := s.Store.GetRun(ctx, r.ID); err == nil && got != nil {
+				sr, ok = *got, true
+			}
+		}
+		if ok {
+			full := s.runRow(ctx, sr, r.Kind)
+			d.Runs[i].Detail, d.Runs[i].Steps = full.Detail, full.Steps
+		}
+	}
 }
 
 // ErrNothingInScope: o usuário não enxerga nenhum agente (equipes, 0.0.87).

@@ -453,3 +453,26 @@ func TestResumoSemExecucaoPulada(t *testing.T) {
 		t.Fatalf("o painel continua vendo a pulada: %+v", last[r.jobID].Status)
 	}
 }
+
+// O PDF do resumo aberto pelo painel (Preview) lê o log de cada execução, como o resumo enviado: sem isso, "Integridade
+// conferida" saía com o X vermelho mesmo com o SHA-256 conferido.
+func TestPreviewComDetalheDoLog(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	fin, _, err := r.st.ApplyReportX(ctx, store.Report{UID: "p1", JobID: r.jobID, AgentID: r.agent.ID, Final: true, Status: "ok",
+		StartedAt: r.now.Add(-8 * time.Minute), FinishedAt: r.now, BytesOutput: 5 << 20, Files: 10, OutputName: "web.tar.gz",
+		Logs: []store.RunLog{{Seq: 1, At: r.now, Level: "info", Text: "verificação ok: SHA-256 conferido e 10 itens legíveis"}}})
+	if err != nil || !fin {
+		t.Fatalf("finalizar: %v %v", fin, err)
+	}
+	// quem vê tudo e o operador de uma equipe (só o agente dele)
+	for _, sc := range []store.Scope{store.ScopeAll, {Agents: map[int64]bool{r.agent.ID: true}}} {
+		d, pdf, err := r.svc.PreviewIn(ctx, sc)
+		if err != nil || len(pdf) == 0 {
+			t.Fatalf("preview: %v", err)
+		}
+		if len(d.Runs) != 1 || d.Runs[0].Detail == nil || d.Runs[0].Detail.Integrity == "" {
+			t.Fatalf("o preview veio sem o detalhe do log (todos=%v): %+v", sc.All, d.Runs)
+		}
+	}
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.0.95] - PDF do resumo aberto pelo painel sem "Integridade conferida" falsa
+- **Integridade no PDF do painel:** o PDF do resumo aberto pelo painel (o botão do relatório, `/api/reports/daily.pdf`) não lia o log de cada execução e mostrava "Integridade conferida" com o X vermelho, como se a conferência do SHA-256 tivesse falhado, mesmo com todos os backups conferidos. Agora ele lê o log como o resumo enviado por e-mail e Telegram (que já estava certo) e também traz os bancos, as pastas e os roteadores de cada execução.
+- Muda só no Server: não precisa atualizar os agentes.
+
 ## [0.0.94] - Operador cuida do aviso de offline e da pausa dos agentes da equipe
 - **Aviso de offline e Pausar/Retomar para o operador:** o operador pode desmarcar (ou marcar) "Avisar quando este agente ficar offline" nos Responsáveis e pausar ou retomar os agentes que ele enxerga, como já podia renomear, revogar e excluir. Antes essas três ações eram só do administrador, e o operador via "sem permissão para esta ação" ao salvar os responsáveis. Fora da equipe dele, as rotas respondem 404, como as outras. O leitor continua sem essas ações.
 - Muda só no Server: não precisa atualizar os agentes.

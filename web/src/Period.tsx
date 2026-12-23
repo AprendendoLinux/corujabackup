@@ -47,6 +47,14 @@ export function periodShort(p: Period) {
   return p.from === p.to ? br(p.from).slice(0, 5) : `${br(p.from).slice(0, 5)} a ${br(p.to).slice(0, 5)}`
 }
 
+/** "nenhuma ontem", "nenhuma nos últimos 7 dias"...: o job sem execução no período escolhido (0.0.97). */
+export function noneIn(p: Period) {
+  if (p.preset === 'hoje' || p.preset === 'ontem' || p.preset === 'mes') return `nenhuma ${periodShort(p)}`
+  if (p.preset === 'mes-passado') return 'nenhuma no mês passado'
+  if (/^\d+$/.test(p.preset)) return `nenhuma nos últimos ${p.preset} dias`
+  return p.from === p.to ? `nenhuma em ${periodShort(p)}` : `nenhuma de ${periodShort(p)}`
+}
+
 const WEEK = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 
 function Calendar({ month, from, to, hover, onPick, onHover }: { month: Date; from: string; to: string; hover: string; onPick: (d: string) => void; onHover: (d: string) => void }) {

@@ -59,7 +59,8 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 	if image == "" {
 		image = DefaultImage(cfg.Engine, out.Version)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	parent, budget := ctx, restoreBudget(out)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	h.log("info", "teste de restauração: preparando servidor descartável (%s)", image)
 	if err := dk.Pull(ctx, image); err != nil {
@@ -115,31 +116,86 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 	// Todos os bancos são testados, mesmo depois de uma falha (0.0.60). Um banco pode depender de outro (uma view que lê
 	// a tabela de outro banco): se ele vier antes na ordem, falha; por isso quem falhou é tentado de novo depois dos outros,
 	// enquanto houver progresso.
-	restored := 0
-	lastErr := map[string]error{}
-	countFail := map[string]bool{} // falhou na conferência (tabelas a menos): tentar de novo não muda nada
-	for pass := 1; len(pending) > 0; pass++ {
+	try := func(f DumpFile, pass int) (int64, error) {
+		if pass > 1 && mysqlLike {
+			_, _ = mysqlEngine{}.query(ctx, r, rc, "DROP DATABASE IF EXISTS `"+f.DB+"`")
+		}
+		return restoreAndCount(ctx, r, rc, e, f)
+	}
+	restored, lastErr, untested, err := restoreAll(ctx, parent, pending, total, h, try)
+	if err != nil {
+		return err
+	}
+	h.progress(PhaseRestoreTest, "", "items", int64(restored), int64(total))
+	if len(untested) > 0 {
+		h.log("warn", "teste de restauração: o tempo do teste (%s, pelo tamanho de %s dos dumps) acabou com %d de %d banco(s) conferidos; não testados: %s",
+			fmtMinutes(budget), humanBytes(dumpBytes(out)), restored, total, strings.Join(untested, ", "))
+	}
+	if len(lastErr) == 0 && len(untested) == 0 {
+		return nil
+	}
+	if len(lastErr) == 0 {
+		return fmt.Errorf("tempo do teste esgotado (%s): %d de %d banco(s) restauraram e conferem; não testados: %s",
+			fmtMinutes(budget), restored, total, strings.Join(untested, ", "))
+	}
+	var names []string
+	for db := range lastErr {
+		names = append(names, db)
+	}
+	sort.Strings(names)
+	var parts []string
+	for _, db := range names {
+		parts = append(parts, db+": "+lastErr[db].Error())
+	}
+	if len(untested) > 0 {
+		parts = append(parts, "não testados (tempo esgotado): "+strings.Join(untested, ", "))
+	}
+	return fmt.Errorf("%d de %d banco(s) não passaram (os outros %d restauraram e conferem) | %s", total-restored, total, restored, strings.Join(parts, " | "))
+}
+
+// restoreAll restaura os bancos um a um, com nova tentativa para quem falhou (pode depender de outro banco), até acabar
+// o tempo de ctx. Devolve quantos restauraram e conferem, o erro de cada um que não passou e os que ficaram sem teste
+// porque o tempo acabou; err só quando parent foi cancelado (o job foi cancelado).
+func restoreAll(ctx, parent context.Context, pending []DumpFile, total int, h Hooks, try func(f DumpFile, pass int) (int64, error)) (restored int, lastErr map[string]error, untested []string, err error) {
+	lastErr = map[string]error{}
+	timedOut := false
+	stopAt := func(rest []DumpFile) {
+		timedOut = true
+		for _, g := range rest {
+			if _, failed := lastErr[g.DB]; !failed {
+				untested = append(untested, g.DB)
+			}
+		}
+	}
+	for pass := 1; len(pending) > 0 && !timedOut; pass++ {
 		var again []DumpFile
 		progressed := false
-		for _, f := range pending {
+		for i, f := range pending {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				if parent.Err() != nil {
+					return restored, lastErr, untested, parent.Err()
+				}
+				stopAt(pending[i:])
+				break
 			}
 			h.progress(PhaseRestoreTest, fmt.Sprintf("banco %s (%d de %d)", f.DB, restored+1, total), "items", int64(restored), int64(total))
-			if pass > 1 && mysqlLike {
-				_, _ = mysqlEngine{}.query(ctx, r, rc, "DROP DATABASE IF EXISTS `"+f.DB+"`")
+			n, terr := try(f, pass)
+			if terr != nil && ctx.Err() != nil { // cancelado, ou o tempo do teste acabou no meio deste banco
+				if parent.Err() != nil {
+					return restored, lastErr, untested, parent.Err()
+				}
+				stopAt(pending[i:])
+				break
 			}
-			n, err := restoreAndCount(ctx, r, rc, e, f)
-			if err != nil {
-				lastErr[f.DB] = err
+			if terr != nil {
+				lastErr[f.DB] = terr
 				var ce countErr
-				if errors.As(err, &ce) {
-					countFail[f.DB] = true
-					h.log("error", "teste de restauração: %s: %v", f.DB, err)
+				if errors.As(terr, &ce) { // falhou na conferência (tabelas a menos): tentar de novo não muda nada
+					h.log("error", "teste de restauração: %s: %v", f.DB, terr)
 					continue
 				}
 				if pass == 1 {
-					h.log("warn", "teste de restauração: %s não restaurou agora (%v); tento de novo depois dos outros (pode depender de outro banco)", f.DB, err)
+					h.log("warn", "teste de restauração: %s não restaurou agora (%v); tento de novo depois dos outros (pode depender de outro banco)", f.DB, terr)
 				}
 				again = append(again, f)
 				continue
@@ -158,20 +214,36 @@ func RestoreTest(ctx context.Context, dk *dockerapi.Client, cfg Config, out *Out
 			break
 		}
 	}
-	h.progress(PhaseRestoreTest, "", "items", int64(restored), int64(total))
-	if len(lastErr) == 0 {
-		return nil
+	return restored, lastErr, untested, nil
+}
+
+// restoreBudget é o tempo do teste de restauração real, pelo tamanho dos dumps (0.0.96): 20 minutos mais 15 por GiB,
+// até 12 horas. Os 20 minutos fixos de antes não davam para bases grandes (com 3,6 GiB, o tempo acabou no 14º de 17
+// bancos); restaurar leva perto de 5 minutos por GiB, e a folga cobre um disco mais lento.
+func restoreBudget(o *Output) time.Duration {
+	d := 20*time.Minute + time.Duration(float64(dumpBytes(o))/float64(1<<30)*float64(15*time.Minute))
+	return min(d, 12*time.Hour).Round(time.Minute)
+}
+
+func dumpBytes(o *Output) int64 {
+	var b int64
+	for _, f := range o.Files {
+		if f.DB != "" {
+			b += f.Bytes
+		}
 	}
-	var names []string
-	for db := range lastErr {
-		names = append(names, db)
+	return b
+}
+
+func fmtMinutes(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	if m < 60 {
+		return fmt.Sprintf("%d min", m)
 	}
-	sort.Strings(names)
-	var parts []string
-	for _, db := range names {
-		parts = append(parts, db+": "+lastErr[db].Error())
+	if m%60 == 0 {
+		return fmt.Sprintf("%dh", m/60)
 	}
-	return fmt.Errorf("%d de %d banco(s) não passaram (os outros %d restauraram e conferem) | %s", len(names), total, total-len(names), strings.Join(parts, " | "))
+	return fmt.Sprintf("%dh%02d", m/60, m%60)
 }
 
 // countErr: o banco restaurou, mas com outra quantidade de tabelas/coleções.

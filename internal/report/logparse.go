@@ -59,6 +59,7 @@ var (
 	reRtOK       = regexp.MustCompile(`^teste de restauração: (.+?) restaurado com (\d+) tabela`)
 	reRtRetry    = regexp.MustCompile(`^teste de restauração: (.+?) restaurado na nova tentativa`)
 	reRtLater    = regexp.MustCompile(`^teste de restauração: (.+?) não restaurou agora \((.+)\); tento de novo`)
+	reRtTime     = regexp.MustCompile(`^teste de restauração: o tempo do teste .+; não testados: (.+)$`)
 	reRtFail     = regexp.MustCompile(`^teste de restauração: (.+?): (restaurado com .+|restaurado, mas .+)$`)
 	rePath       = regexp.MustCompile(`^(?:compactando|copiando) (/.*)$`)
 	reArchive    = regexp.MustCompile(`^arquivo gerado: (\S+) \(`)
@@ -133,6 +134,15 @@ func ParseLog(lines []LogLine) RunDetail {
 		if m := reRtLater.FindStringSubmatch(t); m != nil {
 			x := db(m[1])
 			x.Restore, x.RestoreNote = "failed", m[2] // vira "retry" se restaurar na nova tentativa
+			continue
+		}
+		if m := reRtTime.FindStringSubmatch(t); m != nil { // o tempo do teste acabou antes destes bancos (0.0.96)
+			for _, name := range strings.Split(m[1], ", ") {
+				if name = strings.TrimSpace(name); name != "" {
+					x := db(name)
+					x.Restore, x.RestoreNote = "failed", "não testado: o tempo do teste de restauração acabou antes dele"
+				}
+			}
 			continue
 		}
 		if strings.HasPrefix(t, "teste de restauração") {

@@ -119,3 +119,25 @@ func TestRelatorioDaExecucaoParaOClienteFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// O tempo do teste de restauração acabou (0.0.96): os bancos que ficaram de fora contam como não testados.
+func TestParseLogTempoDoTesteEsgotado(t *testing.T) {
+	d := ParseLog([]LogLine{
+		{"info", "banco A: 1.0 MiB, 3 tabela(s)/coleção(ões), conferido"},
+		{"info", "banco B: 1.0 MiB, 3 tabela(s)/coleção(ões), conferido"},
+		{"info", "banco C: 1.0 MiB, 3 tabela(s)/coleção(ões), conferido"},
+		{"info", "teste de restauração real: restaurando num servidor descartável"},
+		{"info", "teste de restauração: A restaurado com 3 tabela(s)/coleção(ões) (igual à origem)"},
+		{"warn", "teste de restauração: o tempo do teste (1h14, pelo tamanho de 3.6 GiB dos dumps) acabou com 1 de 3 banco(s) conferidos; não testados: B, C"},
+		{"error", "TESTE DE RESTAURAÇÃO FALHOU: tempo do teste esgotado (1h14): 1 de 3 banco(s) restauraram e conferem; não testados: B, C"},
+	})
+	saved, total, tested, ok := d.DBCounts()
+	if saved != 3 || total != 3 || tested != 3 || ok != 1 || !d.RestoreFailed {
+		t.Fatalf("contagem: salvos %d/%d, testados %d, ok %d, falhou %v", saved, total, tested, ok, d.RestoreFailed)
+	}
+	for _, x := range d.DBs {
+		if x.Name != "A" && !strings.Contains(x.RestoreNote, "não testado") {
+			t.Errorf("%s sem a nota de não testado: %+v", x.Name, x)
+		}
+	}
+}

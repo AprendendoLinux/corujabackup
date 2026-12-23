@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.96] - Teste de restauração real com tempo pelo tamanho dos bancos
+- **Tempo do teste pelo tamanho dos dumps:** o teste de restauração real tinha 20 minutos fixos para restaurar todos os bancos. Num servidor com 3,6 GiB de dumps, o tempo acabou no 14º de 17 bancos: o banco em andamento saiu como "context deadline exceeded" e os três seguintes nem foram testados. Agora o tempo é de 20 minutos mais 15 por GiB de dumps (até 12 horas): restaurar leva perto de 5 minutos por GiB, e a folga cobre um disco mais lento.
+- **Se o tempo acabar mesmo assim:** o log diz quanto tempo havia, quantos bancos foram conferidos e quais ficaram sem teste, em vez de um "context deadline exceeded" solto, e o banco em andamento não aparece mais como "pode depender de outro banco". No relatório, os que ficaram de fora contam como **não testados** ("13 de 17 bancos"), e não somem da conta.
+- O backup em si não muda: os bancos continuam salvos e conferidos (tabelas iguais às da origem) antes do teste. Para o tempo novo, **atualize os agentes** para a 0.0.96 (o relatório muda no Server).
+
 ## [0.0.95] - PDF do resumo aberto pelo painel sem "Integridade conferida" falsa
 - **Integridade no PDF do painel:** o PDF do resumo aberto pelo painel (o botão do relatório, `/api/reports/daily.pdf`) não lia o log de cada execução e mostrava "Integridade conferida" com o X vermelho, como se a conferência do SHA-256 tivesse falhado, mesmo com todos os backups conferidos. Agora ele lê o log como o resumo enviado por e-mail e Telegram (que já estava certo) e também traz os bancos, as pastas e os roteadores de cada execução.
 - Muda só no Server: não precisa atualizar os agentes.

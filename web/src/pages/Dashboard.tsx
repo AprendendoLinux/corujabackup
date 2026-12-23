@@ -4,7 +4,7 @@ import { RunProgress } from '../Progress'
 import { Badge, Button, Card } from '../ui'
 import Icon from '../Icon'
 import { Day, Legend, Meter, STATUS_SERIES, StatusColumns, VolumeArea, finished } from '../Charts'
-import PeriodPicker, { Period, br, periodShort, presetPeriod, ymd } from '../Period'
+import PeriodPicker, { Period, br, noneIn, periodShort, presetPeriod, ymd } from '../Period'
 
 type Totals = { runs: number; ok: number; warning: number; failed: number; missed: number; canceled: number; bytes: number }
 type JobHealth = { id: number; name: string; agent: string; enabled: boolean; runs: number; good: number; bytes: number; last: string; last_at: string | null; last_size: number; last_secs: number; storage: string }
@@ -54,8 +54,8 @@ function Delta({ now, before, unit, upIsGood = true, fmt }: { now: number | null
   return <><span className={good ? 'text-ok' : 'text-danger'}>{d > 0 ? '▲' : '▼'} {fmt(Math.abs(d))}{unit}</span> vs. período anterior</>
 }
 
-function RateBar({ good, runs }: { good: number; runs: number }) {
-  if (!runs) return <span className="text-xs text-muted">sem execuções</span>
+function RateBar({ good, runs, none, hint }: { good: number; runs: number; none: string; hint?: string }) {
+  if (!runs) return <span className="whitespace-nowrap text-xs text-muted" title={hint}>{none}</span>
   const f = good / runs
   const color = f >= 1 ? 'var(--viz-good)' : f >= 0.8 ? 'var(--viz-warn)' : 'var(--viz-crit)'
   return (
@@ -230,7 +230,7 @@ export default function Dashboard({ name, canReport }: { name: string; canReport
                   <tr key={j.id} className="border-b border-border last:border-0">
                     <td className="px-5 py-2.5"><div className="whitespace-nowrap font-medium">{j.name}</div><div className="text-xs text-muted">{j.agent}{!j.enabled && ' · pausado'}<span> · {j.storage || 'só local'}</span></div></td>
                     <td className="px-3 py-2.5">{j.last ? <div className="space-y-0.5"><Badge tone={STATUS[j.last]?.tone ?? 'off'}>{STATUS[j.last]?.label ?? j.last}</Badge><div className="text-xs text-muted">{ago(j.last_at)}</div></div> : <span className="text-xs text-muted">nunca rodou</span>}</td>
-                    <td className="px-3 py-2.5"><RateBar good={j.good} runs={j.runs} /></td>
+                    <td className="px-3 py-2.5"><RateBar good={j.good} runs={j.runs} none={noneIn(period)} hint={j.last_at ? `Nenhuma execução no período escolhido; a última foi ${ago(j.last_at)} (coluna Última).` : undefined} /></td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{fmtBytes(j.last_size)}</td>
                     <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums">{dur(j.last_secs)}</td>
                   </tr>))}

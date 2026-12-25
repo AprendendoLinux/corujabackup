@@ -229,8 +229,9 @@ func (s *Server) RunNow(agentID, jobID int64, runUID, mode string) error {
 	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_RunNow{RunNow: &pb.RunNow{JobId: jobID, RunUid: runUID, ForceFull: mode == "full", ForceIncremental: mode == "incremental"}}})
 }
 
-func (s *Server) CancelRun(agentID int64, runUID string) error {
-	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_CancelRun{CancelRun: &pb.CancelRun{RunUid: runUID}}})
+// CancelRun pede ao agente que interrompa a execução; keep: manter o que já foi copiado (agentes 0.0.98+).
+func (s *Server) CancelRun(agentID int64, runUID string, keep bool) error {
+	return s.enqueue(agentID, &pb.ServerMessage{Body: &pb.ServerMessage_CancelRun{CancelRun: &pb.CancelRun{RunUid: runUID, KeepPartial: keep}}})
 }
 
 func reportFrom(agentID int64, r *pb.RunReport) store.Report {

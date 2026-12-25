@@ -277,6 +277,7 @@ header.top nav a{padding:10px 12px}
 <h3>Ações na lista de jobs</h3>
 <ul>
 <li><b>Executar agora</b>, escolhendo full ou incremental.</li>
+<li><b>Parar</b> o backup em andamento: confirme e escolha se o que já foi copiado fica (num backup em pasta, o próximo continua de onde este parou) ou é excluído.</li>
 <li><b>Pausar</b> um job sem excluí-lo.</li>
 <li><b>Editar</b> abre o mesmo assistente. Excluir um job não apaga os backups já feitos.</li>
 </ul>
@@ -296,7 +297,7 @@ header.top nav a{padding:10px 12px}
 <li><b>Baixar</b> o backup pelo navegador (ou <b>Baixar desta cópia</b>);</li>
 <li><b>Extrair no agente</b>, para conferir o conteúdo na própria máquina;</li>
 <li><b>Reenviar à cópia</b> ou <b>Enviar a esta cópia</b>, depois de corrigir um storage que falhou: com tudo conferido, a execução volta a <b>Sucesso</b>;</li>
-<li><b>Cancelar</b> uma execução em andamento.</li>
+<li><b>Parar o backup</b> em andamento, com a mesma escolha de manter ou excluir o que já foi copiado.</li>
 </ul>
 
 <h2 id="restaurar">7. Restaurar</h2>
@@ -381,7 +382,7 @@ docker compose -f docker-compose.server.yml up -d</pre>
 <tr><td>Muitas execuções <b>Puladas</b></td><td>Um backup grande atravessa o horário seguinte: espace os horários do job.</td></tr></table></div>
 <p>Não achou? Abra uma <a href="https://github.com/AprendendoLinux/corujabackup/issues" target="_blank" rel="noopener noreferrer">issue no GitHub</a>. Os problemas já encontrados no uso real, com a causa e a correção, estão nas <a href="/correcoes">correções</a>.</p>
 </div></main>
-<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.97 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
+<footer class="pe"><div class="wrap"><img src="/coruja-120.png" alt=""><span>Coruja Backup - Versão 0.0.98 - Desenvolvido por <a href="https://henrique.tec.br" target="_blank" rel="noopener noreferrer">Henrique Fagundes</a></span>
 <nav><a href="/guia">Guia de uso</a><a href="/correcoes">Correções</a><a href="/privacidade">Privacidade</a><a href="/termos">Termos de serviço</a><a href="https://github.com/AprendendoLinux/corujabackup" target="_blank" rel="noopener noreferrer">Código-fonte (MIT)</a></nav></div></footer>
 <script src="/site.js" defer></script>
 </body></html>

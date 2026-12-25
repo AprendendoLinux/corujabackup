@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Job, Restore, RESTORE_KIND, Run, RunCopy, RunLog, StepsStorage, User, api, ApiError, fmtBytes, fmtDate, fmtDuration, STATUS } from '../api'
 import { Combo, ComboOption } from '../Combo'
 import { RestoreWatch, cancelRestore, restoreActive, useRestore } from '../RestoreWatch'
+import { pararBackup } from '../StopRun'
 import { FailureDetails, RunProgress } from '../Progress'
 import { Badge, Button, Card, CopyBox, ErrorBox, Modal, Spinner } from '../ui'
 import { confirmar } from '../Dialogs'
@@ -329,15 +330,18 @@ function Detail({ id, me, onChange, onOpen, onRestores }: { id: number; me: User
         <span className="text-muted">{r.agent_name}</span>
         {live && <span className="inline-flex items-center gap-1 text-xs text-ok"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-ok" />ao vivo</span>}
         {running && me.role !== 'viewer' && <Button variant="danger" className="ml-auto" disabled={canceling || r.cancel_requested} onClick={async () => {
-          if (!(await confirmar({ title: 'Cancelar este backup?', message: 'O agente interrompe a execução e nada é salvo.', confirmLabel: 'Cancelar backup', danger: true, icon: 'fechar' }))) return
-          setCanceling(true)
-          api('POST', `/api/runs/${r.id}/cancel`).then(() => { setErr(''); onChange(); load() }).catch((x) => { setCanceling(false); setErr((x as ApiError).message) })
-        }}>{canceling || r.cancel_requested ? <span className="inline-flex items-center gap-2"><Spinner className="h-3.5 w-3.5" />Cancelando…</span> : 'Cancelar'}</Button>}
+          // 0.0.98: pergunta se quer mesmo parar e o que fazer com o que já foi copiado (como na lista de Jobs)
+          const kind = job.kind === 'group' ? 'misto' : isDir ? 'pasta' : 'arquivo'
+          try {
+            if (!(await pararBackup({ runId: r.id, agentId: r.agent_id, name: r.job_name, kind, group: job.kind === 'group' }))) return
+            setCanceling(true); setErr(''); onChange(); load()
+          } catch (x) { setCanceling(false); setErr((x as ApiError).message) }
+        }}>{canceling || r.cancel_requested ? <span className="inline-flex items-center gap-2"><Spinner className="h-3.5 w-3.5" />Cancelando…</span> : 'Parar o backup'}</Button>}
       </div>
       {running && (r.cancel_requested || canceling) && (
         <div role="status" className="flex items-start gap-2.5 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 text-danger">
           <Spinner className="mt-0.5 h-4 w-4 shrink-0" />
-          <span><b>Cancelando, aguarde…</b> O agente está interrompendo o backup. O arquivo incompleto será apagado e nada deste backup será salvo.</span>
+          <span><b>Cancelando, aguarde…</b> O agente está interrompendo o backup e cuidando do que já foi copiado, como você escolheu (o log abaixo mostra o que ficou).</span>
         </div>
       )}
       <ErrorBox message={err} />

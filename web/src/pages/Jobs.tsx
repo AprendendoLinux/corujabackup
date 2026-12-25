@@ -3,6 +3,7 @@ import { Agent, Channel, CloudAccount, CLOUD_LABEL, ContainerInfo, DbView, ENGIN
 import { RunProgress } from '../Progress'
 import { Actions, Badge, Button, Card, ErrorBox, Field, IconButton, Input, Modal, Spinner } from '../ui'
 import { confirmar, escolher } from '../Dialogs'
+import { StopKind, pararBackup } from '../StopRun'
 import { FolderField, PathList, ShareField, TreePicker } from '../Picker'
 import { isWinAgent, showPath } from '../paths'
 import { LocalDirField, agentHasDiskPicker } from '../LocalDir'
@@ -62,6 +63,21 @@ export default function Jobs({ me }: { me: User }) {
   }
 
   // Executar agora: num job de arquivos incremental, escolhe entre a regra do job, incremental e full
+  const isLive = (j: Job) => j.last_run?.status === 'running' || j.last_run?.status === 'queued'
+  /** O tipo do que está sendo copiado: muda o que "manter" e "excluir" querem dizer (0.0.98). */
+  function stopKind(j: Job): StopKind {
+    const one = (x: Job): StopKind => ((x.kind === 'files' || !x.kind) && x.format === 'dir' ? 'pasta' : 'arquivo')
+    if (j.kind !== 'group') return one(j)
+    const ks = new Set(stepsOf(j.id).map(one))
+    return ks.size === 1 ? [...ks][0] : 'misto'
+  }
+  async function stop(j: Job) {
+    const r = j.last_run
+    if (!r) return
+    try {
+      if (await pararBackup({ runId: r.id, agentId: j.agent_id, name: j.name, kind: stopKind(j), group: j.kind === 'group' })) { setErr(''); load() }
+    } catch (x) { setErr((x as ApiError).message) }
+  }
   async function runNow(j: Job) {
     const start = async (mode: string, what: string) => act(async () => { await api('POST', `/api/jobs/${j.id}/run${mode ? `?mode=${mode}` : ''}`); setWaitingUntil(Date.now() + 30000) }, `${what} de "${j.name}" enviado ao agente.`)
     if (j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group')) {
@@ -121,7 +137,8 @@ export default function Jobs({ me }: { me: User }) {
                     : s ? <><Badge tone={s.tone}>{s.label}</Badge><div className="mt-1 text-xs text-muted">{fmtDate(j.last_run!.started_at ?? j.last_run!.scheduled_for ?? j.last_run!.created_at)}</div></> : <span className="text-muted">nunca executou</span>}</td>
                   <td className="p-3 text-right whitespace-nowrap">
                     <Actions>
-                      {canEdit && <IconButton icon="executar" label={j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group') ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
+                      {canEdit && isLive(j) && <IconButton icon="parar" tone="danger" label={j.last_run!.cancel_requested ? 'Cancelando…' : 'Parar o backup em andamento'} disabled={!!j.last_run!.cancel_requested} onClick={() => stop(j)} />}
+                      {canEdit && !isLive(j) && <IconButton icon="executar" label={j.backup_mode === 'incremental' && (j.kind === 'files' || j.kind === 'group') ? 'Executar agora (escolha full ou incremental)' : 'Executar agora'} onClick={() => runNow(j)} />}
                       <IconButton icon="historico" label="Histórico" href={`#/historico?job=${j.id}`} />
                       {canNotify && isRouter(j) && <IconButton icon="notificacoes" label="Responsáveis por este roteador" onClick={() => setOwnersOf(j)} />}
                       {canEdit && (<>

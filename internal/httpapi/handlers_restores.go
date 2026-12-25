@@ -172,7 +172,7 @@ func (s *Server) cancelRestore(w http.ResponseWriter, r *http.Request, cu *ctxUs
 	_ = s.Store.RequestRestoreCancel(r.Context(), id)
 	if x.AgentID == 0 { // download da nuvem, pelo próprio Server
 		cancelServerRestore(x.UID)
-	} else if err := s.Agents.CancelRun(x.AgentID, x.UID); err != nil && !errors.Is(err, agentsrv.ErrOffline) {
+	} else if err := s.Agents.CancelRun(x.AgentID, x.UID, false); err != nil && !errors.Is(err, agentsrv.ErrOffline) {
 		writeErr(w, 422, err.Error())
 		return
 	}

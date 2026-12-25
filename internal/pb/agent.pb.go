@@ -1836,9 +1836,13 @@ func (x *RunNow) GetForceIncremental() bool {
 	return false
 }
 
+// keep_partial (0.0.98): o usuário escolheu manter o que já foi copiado (o backup em pasta deixa a pasta provisória para a
+// próxima execução continuar dela; num arquivo compactado, o arquivo já pronto e conferido fica no agente). Agentes
+// anteriores ignoram o campo e apagam, como antes.
 type CancelRun struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunUid        string                 `protobuf:"bytes,1,opt,name=run_uid,json=runUid,proto3" json:"run_uid,omitempty"`
+	KeepPartial   bool                   `protobuf:"varint,2,opt,name=keep_partial,json=keepPartial,proto3" json:"keep_partial,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1878,6 +1882,13 @@ func (x *CancelRun) GetRunUid() string {
 		return x.RunUid
 	}
 	return ""
+}
+
+func (x *CancelRun) GetKeepPartial() bool {
+	if x != nil {
+		return x.KeepPartial
+	}
+	return false
 }
 
 type ReportAck struct {
@@ -3792,9 +3803,10 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\arun_uid\x18\x02 \x01(\tR\x06runUid\x12\x1d\n" +
 	"\n" +
 	"force_full\x18\x03 \x01(\bR\tforceFull\x12+\n" +
-	"\x11force_incremental\x18\x04 \x01(\bR\x10forceIncremental\"$\n" +
+	"\x11force_incremental\x18\x04 \x01(\bR\x10forceIncremental\"G\n" +
 	"\tCancelRun\x12\x17\n" +
-	"\arun_uid\x18\x01 \x01(\tR\x06runUid\"$\n" +
+	"\arun_uid\x18\x01 \x01(\tR\x06runUid\x12!\n" +
+	"\fkeep_partial\x18\x02 \x01(\bR\vkeepPartial\"$\n" +
 	"\tReportAck\x12\x17\n" +
 	"\arun_uid\x18\x01 \x01(\tR\x06runUid\"^\n" +
 	"\aLogLine\x12\x10\n" +

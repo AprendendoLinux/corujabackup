@@ -41,21 +41,30 @@ func (c *Core) executeGroup(parent context.Context, r runReq) {
 	cur := "" // etapa em andamento
 	c.mu.Lock()
 	var once sync.Once
-	c.running[r.uid] = func() { // cancelar o principal interrompe a etapa em andamento e pula as seguintes
-		once.Do(func() { logf("warn", "cancelamento pedido: interrompendo as etapas…") })
+	// cancelar o principal interrompe a etapa em andamento (com a escolha de manter ou apagar o que ela já copiou) e pula
+	// as seguintes; as etapas que já terminaram são backups completos e ficam
+	stop := func(keep bool) {
+		once.Do(func() {
+			logf("warn", "cancelamento pedido: interrompendo as etapas (as que já terminaram ficam; na etapa em andamento, o que já foi copiado será %s)…",
+				map[bool]string{true: "mantido", false: "apagado"}[keep])
+		})
 		cancel()
 		curMu.Lock()
 		uid := cur
 		curMu.Unlock()
 		if uid != "" {
-			c.Cancel(uid)
+			c.Cancel(uid, keep)
 		}
 	}
+	c.running[r.uid] = stop
 	steps := make([]*pb.JobSpec, 0, len(r.spec.Steps))
 	for _, id := range r.spec.Steps {
 		steps = append(steps, c.jobs[id])
 	}
 	c.mu.Unlock()
+	if keep, ok := c.takePreCancel(r.uid); ok { // pedido enquanto esperava na fila
+		stop(keep)
+	}
 	defer func() {
 		cancel()
 		c.mu.Lock()
@@ -105,6 +114,9 @@ func (c *Core) executeGroup(parent context.Context, r runReq) {
 			mode = r.mode // full/incremental pedido à mão vale para as etapas de arquivos
 		}
 		uid := auth.NewUUID()
+		c.mu.Lock()
+		c.active[uid] = true // um cancelamento que chegue antes de a etapa começar não se perde (vira preCancel)
+		c.mu.Unlock()
 		curMu.Lock()
 		cur = uid
 		curMu.Unlock()

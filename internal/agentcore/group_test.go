@@ -91,7 +91,7 @@ func TestJobComEtapasCancelado(t *testing.T) {
 	r.core.SyncJobs([]*pb.JobSpec{group, a, b})
 	r.core.Enqueue(20, "g1", "manual", time.Time{})
 	time.Sleep(200 * time.Millisecond)
-	r.core.Cancel("g1")
+	r.core.Cancel("g1", false)
 	f := r.finished(t, 2)
 	var g *pb.RunReport
 	for _, x := range f {

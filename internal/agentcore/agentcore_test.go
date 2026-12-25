@@ -450,7 +450,7 @@ func TestMesmoJobNaoRodaEmParaleloECancelamento(t *testing.T) {
 	if f[0].RunUid != "u2" || f[0].Status != StatusSkipped || !strings.Contains(f[0].Error, "ainda não terminou") {
 		t.Fatalf("a segunda execução deveria ser pulada: %+v", f[0])
 	}
-	r.core.Cancel("u1")
+	r.core.Cancel("u1", false)
 	f = r.finished(t, 2)
 	var u1 *pb.RunReport
 	for _, x := range f {
@@ -460,6 +460,86 @@ func TestMesmoJobNaoRodaEmParaleloECancelamento(t *testing.T) {
 	}
 	if u1 == nil || u1.Status != "canceled" {
 		t.Fatalf("u1 deveria ficar cancelada: %+v", u1)
+	}
+}
+
+// Parar uma execução que ainda espera na fila (0.0.98): ela para assim que chega a vez dela, sem rodar o backup. Antes, o
+// pedido se perdia e ela rodava inteira.
+func TestCancelarNaFilaParaAntesDeComecar(t *testing.T) {
+	r := newRig(t)
+	r.exec = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.core.Run(ctx)
+	r.core.SyncJobs([]*pb.JobSpec{spec(1, "longo", "0 0 1 1 *"), spec(2, "depois", "0 0 1 1 *")})
+	r.core.Enqueue(1, "u1", "manual", time.Time{})
+	time.Sleep(100 * time.Millisecond)
+	r.core.Enqueue(2, "u2", "manual", time.Time{}) // na fila, atrás de u1
+	r.core.Cancel("u2", true)
+	r.exec <- struct{}{} // u1 termina
+	f := r.finished(t, 2)
+	var u2 *pb.RunReport
+	for _, x := range f {
+		if x.RunUid == "u2" {
+			u2 = x
+		}
+	}
+	if u2 == nil || u2.Status != "canceled" {
+		t.Fatalf("u2 deveria ficar cancelada: %+v", u2)
+	}
+	r.mu.Lock()
+	runs := strings.Join(r.runs, ",")
+	r.mu.Unlock()
+	if strings.Contains(runs, "depois") {
+		// o executor até é chamado, mas com o contexto já cancelado: não pode ter passado do início
+		for _, l := range u2.Logs {
+			if strings.Contains(l.Text, "rodando depois") {
+				t.Fatalf("u2 não deveria rodar: %v", u2.Logs)
+			}
+		}
+	}
+	var saw bool
+	for _, l := range u2.Logs {
+		saw = saw || strings.Contains(l.Text, "será mantido")
+	}
+	if !saw {
+		t.Fatalf("o log deveria registrar a escolha de manter: %v", u2.Logs)
+	}
+}
+
+// Parar no envio ao storage (0.0.98): o arquivo local já estava pronto e conferido. "Manter" o deixa no agente;
+// "excluir" o apaga.
+func TestCancelarNoEnvioMantemOuApagaOArquivoLocal(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		r := newRig(t)
+		file := filepath.Join(t.TempDir(), "x-20261225-030000.tar.gz")
+		os.WriteFile(file, []byte("pronto"), 0o600)
+		r.core.exec = func(ctx context.Context, job FilesJob, loc *time.Location, now time.Time, h Hooks) (Result, error) {
+			return Result{OutputName: filepath.Base(file), OutputPath: file, DestDir: filepath.Dir(file), Files: 1, BytesOutput: 6, SHA256: "abc"}, nil
+		}
+		sending := make(chan struct{})
+		r.core.upload = func(ctx context.Context, _ *pb.JobSpec, _ string, _ Result, _ Hooks, _ func(int)) (CloudInfo, error) {
+			close(sending)
+			<-ctx.Done()
+			return CloudInfo{}, ctx.Err()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go r.core.Run(ctx)
+		sp := spec(1, "envio", "0 0 1 1 *")
+		sp.CloudAccountId = 7
+		r.core.SyncJobs([]*pb.JobSpec{sp})
+		r.core.Enqueue(1, "u1", "manual", time.Time{})
+		<-sending
+		r.core.Cancel("u1", keep)
+		f := r.finished(t, 1)
+		cancel()
+		if f[0].Status != "canceled" {
+			t.Fatalf("keep=%v: %+v", keep, f[0])
+		}
+		_, err := os.Stat(file)
+		if (err == nil) != keep {
+			t.Fatalf("keep=%v: o arquivo local existe = %v", keep, err == nil)
+		}
 	}
 }
 

@@ -371,7 +371,7 @@ func session(ctx, base context.Context, log *slog.Logger, st *Credentials, core 
 				}
 				core.EnqueueRun(rn.JobId, rn.RunUid, "manual", time.Time{}, mode)
 			case m.GetCancelRun() != nil:
-				core.Cancel(m.GetCancelRun().RunUid)
+				core.Cancel(m.GetCancelRun().RunUid, m.GetCancelRun().KeepPartial)
 			case m.GetAction() != nil:
 				core.HandleAction(base, m.GetAction())
 			case m.GetRpc() != nil:

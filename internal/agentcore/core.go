@@ -74,14 +74,15 @@ type Core struct {
 	mu        sync.Mutex
 	jobs      map[int64]*pb.JobSpec
 	lastFire  map[int64]int64
-	running   map[string]context.CancelFunc // por run_uid
-	busyJobs  map[int64]bool                // jobs enfileirados ou rodando
-	lastSweep time.Time                     // última faxina dos jobs excluídos
-	active    map[string]bool               // run_uid enfileirados ou rodando (vai no Hello)
-	lastProg  map[string]Result             // último andamento de cada execução (preenche o relatório de uma falha)
-	actions   map[string]bool               // ações posteriores em andamento (tipo:run_uid)
-	send      func(*pb.AgentMessage) bool   // nil quando desconectado
-	linkSince time.Time                     // quando a conexão com o Server mudou pela última vez (ícone da bandeja)
+	running   map[string]func(keep bool)  // por run_uid; keep: o usuário pediu para manter o que já foi copiado (0.0.98)
+	preCancel map[string]bool             // cancelamento pedido enquanto a execução esperava na fila (valor: keep)
+	busyJobs  map[int64]bool              // jobs enfileirados ou rodando
+	lastSweep time.Time                   // última faxina dos jobs excluídos
+	active    map[string]bool             // run_uid enfileirados ou rodando (vai no Hello)
+	lastProg  map[string]Result           // último andamento de cada execução (preenche o relatório de uma falha)
+	actions   map[string]bool             // ações posteriores em andamento (tipo:run_uid)
+	send      func(*pb.AgentMessage) bool // nil quando desconectado
+	linkSince time.Time                   // quando a conexão com o Server mudou pela última vez (ícone da bandeja)
 
 	docker  *dockerapi.Client
 	upload  UploadFn
@@ -104,7 +105,7 @@ type UploadFn func(ctx context.Context, spec *pb.JobSpec, runUID string, res Res
 
 func New(cfg Config, st *State, log *slog.Logger) *Core {
 	c := &Core{cfg: cfg, st: st, log: log, now: time.Now, queue: make(chan runReq, 64),
-		jobs: map[int64]*pb.JobSpec{}, lastFire: st.LoadLastFire(), running: map[string]context.CancelFunc{}, busyJobs: map[int64]bool{},
+		jobs: map[int64]*pb.JobSpec{}, lastFire: st.LoadLastFire(), running: map[string]func(bool){}, preCancel: map[string]bool{}, busyJobs: map[int64]bool{},
 		active: map[string]bool{}, lastProg: map[string]Result{}, actions: map[string]bool{}, docker: dockerapi.New(os.Getenv("CORUJA_DOCKER_SOCKET")), waiters: map[string]chan *pb.ServerMessage{}, httpc: &httpClientHolder{}}
 	c.upload = c.uploadToCloud
 	for _, j := range st.LoadJobs() {
@@ -385,13 +386,27 @@ func (c *Core) Replay() {
 	}
 }
 
-func (c *Core) Cancel(uid string) {
+// Cancel interrompe uma execução (ou ação) em andamento; keep: manter o que já foi copiado. Uma execução ainda na fila é
+// marcada e para assim que começar (0.0.98: antes ela rodava inteira depois do pedido).
+func (c *Core) Cancel(uid string, keep bool) {
 	c.mu.Lock()
 	f := c.running[uid]
+	if f == nil && c.active[uid] {
+		c.preCancel[uid] = keep
+	}
 	c.mu.Unlock()
 	if f != nil {
-		f()
+		f(keep)
 	}
+}
+
+// takePreCancel devolve (e esquece) o cancelamento pedido enquanto a execução estava na fila.
+func (c *Core) takePreCancel(uid string) (keep, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keep, ok = c.preCancel[uid]
+	delete(c.preCancel, uid)
+	return
 }
 
 // Run consome a fila (um backup por vez) e agenda o Tick; bloqueia até ctx terminar.
@@ -434,7 +449,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	ctx, cancelCause := context.WithCancelCause(parent)
 	cancel := func() { cancelCause(nil) }
 	c.mu.Lock()
-	c.running[r.uid] = cancel
+	c.running[r.uid] = func(bool) { cancel() }
 	// a etapa de um job com várias etapas também é ativa: sem isso, numa reconexão o Hello não a listava e o Server a
 	// marcava como perdida ("o agente foi reiniciado") enquanto ela seguia rodando
 	c.active[r.uid] = true
@@ -470,11 +485,22 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	// o pedido de cancelamento aparece no log na hora (a parada em si leva um instante)
 	var once sync.Once
 	c.mu.Lock()
-	c.running[r.uid] = func() {
-		once.Do(func() { logf("warn", "cancelamento pedido: interrompendo o backup…") })
-		cancelCause(ErrUserCancel)
+	stop := func(keep bool) {
+		once.Do(func() {
+			if keep {
+				logf("warn", "cancelamento pedido: interrompendo o backup (o que já foi copiado será mantido)…")
+				cancelCause(ErrUserCancelKeep)
+				return
+			}
+			logf("warn", "cancelamento pedido: interrompendo o backup (o que já foi copiado será apagado)…")
+			cancelCause(ErrUserCancel)
+		})
 	}
+	c.running[r.uid] = stop
 	c.mu.Unlock()
+	if keep, ok := c.takePreCancel(r.uid); ok { // pedido enquanto esperava na fila
+		stop(keep)
+	}
 	flushed := 0
 	// envia as linhas novas do log a cada 2 s para a interface mostrar o andamento ao vivo
 	flushDone := make(chan struct{})
@@ -673,6 +699,7 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	switch {
 	case (err != nil || cloudErr != nil) && ctx.Err() != nil && parent.Err() == nil:
 		fin.Status, fin.Error = "canceled", "cancelado pelo usuário"
+		c.canceledOutput(res, errors.Is(context.Cause(ctx), ErrUserCancelKeep), logf)
 		logf("warn", "backup cancelado")
 	case (err != nil || cloudErr != nil) && parent.Err() != nil:
 		return nil // o agente está encerrando: sem relatório; o próximo início recupera pelo horário (se dentro da janela)
@@ -730,6 +757,27 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	lmu.Unlock()
 	c.deliver(fin)
 	return fin
+}
+
+// canceledOutput trata o arquivo local de um backup cancelado que já estava pronto e conferido (o cancelamento chegou no
+// envio ao storage ou nas cópias): fica, se o usuário pediu para manter o que já foi copiado; senão, é apagado (0.0.98).
+// Um arquivo pela metade não chega aqui: o executor já o apagou (não serve para restaurar).
+func (c *Core) canceledOutput(res Result, keep bool, logf func(level, f string, a ...any)) {
+	if res.OutputPath == "" || res.Stored != nil {
+		return
+	}
+	if _, err := os.Stat(res.OutputPath); err != nil {
+		return
+	}
+	if keep {
+		logf("info", "o arquivo local, completo e conferido, fica guardado como pedido: %s", c.shownPath(res.OutputPath))
+		return
+	}
+	if err := os.RemoveAll(res.OutputPath); err != nil {
+		logf("warn", "não foi possível apagar o arquivo local %s: %v", c.shownPath(res.OutputPath), err)
+		return
+	}
+	logf("info", "o arquivo local deste backup foi apagado, como pedido")
 }
 
 // runExec roda o executor informando o andamento da compactação.

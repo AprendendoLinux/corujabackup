@@ -185,7 +185,10 @@ message SyncJobs { repeated JobSpec jobs = 1; }
 // RunNow: execução pedida na interface. Num job incremental: force_full = full agora (nome -manual, entra na semana do
 // full agendado para a retenção); force_incremental = incremental mesmo no dia do full (agente 0.0.33+). Nenhum = pela regra.
 message RunNow { int64 job_id = 1; string run_uid = 2; bool force_full = 3; bool force_incremental = 4; }
-message CancelRun { string run_uid = 1; }
+// keep_partial (0.0.98): o usuário escolheu manter o que já foi copiado (o backup em pasta deixa a pasta provisória para a
+// próxima execução continuar dela; num arquivo compactado, o arquivo já pronto e conferido fica no agente). Agentes
+// anteriores ignoram o campo e apagam, como antes.
+message CancelRun { string run_uid = 1; bool keep_partial = 2; }
 message ReportAck { string run_uid = 1; }
 
 message LogLine { int32 seq = 1; int64 unix_ms = 2; string level = 3; string text = 4; }

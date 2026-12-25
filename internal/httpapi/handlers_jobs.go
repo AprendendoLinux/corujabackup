@@ -966,16 +966,27 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, cu *ctxUser) 
 		writeErr(w, 404, "execução não encontrada")
 		return
 	}
+	// keep (0.0.98): manter o que já foi copiado; sem corpo, apaga (como antes)
+	var in struct {
+		Keep bool `json:"keep"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
 	if store.IsFinal(run.Status) || s.Agents == nil {
 		writeErr(w, 409, "a execução já terminou")
 		return
 	}
-	if err := s.Agents.CancelRun(run.AgentID, run.UID); err != nil {
+	if err := s.Agents.CancelRun(run.AgentID, run.UID, in.Keep); err != nil {
 		writeErr(w, 409, "o agente está offline")
 		return
 	}
 	_ = s.Store.RequestCancel(r.Context(), run.ID)
-	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.cancel", run.JobName, s.clientIP(r))
+	what := run.JobName + " (o que já foi copiado é apagado)"
+	if in.Keep {
+		what = run.JobName + " (o que já foi copiado é mantido)"
+	}
+	s.Store.Audit(r.Context(), cu.User.ID, cu.User.Username, "run.cancel", what, s.clientIP(r))
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 

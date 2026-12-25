@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.98] - Parar um backup em andamento pela lista de Jobs
+- **Botão Parar na lista de Jobs:** o job que está rodando (ou esperando na fila) mostra, no lugar do "Executar agora", o botão **Parar** (⏹). Ele pergunta primeiro se você quer mesmo parar o backup e, em seguida, **o que fazer com o que já foi copiado**: manter ou excluir. A mesma pergunta vale para o botão do detalhe da execução no Histórico, que antes só cancelava, sempre apagando tudo. A execução fica no Histórico como cancelada, e a escolha aparece no log e na Auditoria.
+- **Manter, no backup em pasta:** a pasta incompleta fica no storage, e o próximo backup **continua de onde este parou**, aproveitando o que já foi gravado e não mudou na origem (a mesma retomada de quando o agente é reiniciado no meio). **Excluir** a apaga, e o próximo começa do zero.
+- **Manter, no arquivo compactado** (arquivos, bancos e MikroTik): se o arquivo já estava pronto e conferido (o cancelamento chegou no envio ao storage ou às cópias), ele fica guardado no agente. Um arquivo pela metade não serve para restaurar e é sempre apagado. **Excluir** apaga também o arquivo pronto.
+- **Job com várias etapas:** as etapas que já terminaram são backups completos e ficam; a escolha vale para a etapa em andamento, e as seguintes são puladas.
+- **Parar um backup na fila funciona:** um backup esperando a vez no agente (atrás de outro) e cancelado ainda rodava inteiro quando chegava a vez dele. Agora ele para antes de começar.
+- Para escolher manter, **atualize os agentes** para a 0.0.98. Num agente mais antigo, o painel avisa que ele sempre apaga o que já foi copiado, e o Parar funciona como antes.
+
 ## [0.0.97] - Saúde dos jobs: "nenhuma ontem" no lugar de "sem execuções"
 - **Saúde dos jobs (Painel) mais clara:** o job sem execução no período escolhido no topo do painel mostrava "sem execuções" ao lado de uma "Última" de poucas horas atrás, o que parecia um erro (com o período em "Ontem", as máquinas que rodaram pela primeira vez hoje de madrugada). Agora a coluna Sucesso diz **"nenhuma ontem"** (ou "nenhuma hoje", "nenhuma nos últimos 7 dias", "nenhuma em 21/12"...), e ao passar o mouse explica que a última execução está na coluna Última.
 - Muda só no Server: não precisa atualizar os agentes.

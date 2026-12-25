@@ -44,6 +44,7 @@ type fakeHub struct {
 	callOut []byte
 	callErr error
 	callBy  map[string][]byte // resposta por tipo de chamada (tem preferência sobre callOut)
+	cancels []string          // "run_uid:keep" de cada cancelamento pedido
 	wakes   int
 	online  map[int64]time.Time // agentes conectados (nil = nenhum)
 	grants  []string            // restaurações em outro servidor autorizadas (agente:job:execução)
@@ -67,7 +68,10 @@ func (f *fakeHub) RunNow(_, jobID int64, uid, mode string) error {
 	f.runs = append(f.runs, uid)
 	return nil
 }
-func (f *fakeHub) CancelRun(int64, string) error { return nil }
+func (f *fakeHub) CancelRun(_ int64, uid string, keep bool) error {
+	f.cancels = append(f.cancels, fmt.Sprintf("%s:%v", uid, keep))
+	return nil
+}
 func (f *fakeHub) Links() map[string]agentsrv.LinkState {
 	return map[string]agentsrv.LinkState{"10.0.0.9:8443": {Address: "10.0.0.9:8443", State: "error", Error: "conexão recusada"}}
 }
@@ -2118,6 +2122,12 @@ func TestCancelandoFicaRegistrado(t *testing.T) {
 	jobs := adm.mustOK("GET", "/api/jobs", nil)["jobs"].([]any)
 	if lr := jobs[0].(map[string]any)["last_run"].(map[string]any); lr["cancel_requested"] != true {
 		t.Fatalf("lista de jobs: %v", lr)
+	}
+	// 0.0.98: a escolha de manter (ou apagar) o que já foi copiado chega ao agente; sem corpo, apaga (como antes)
+	adm.mustOK("POST", "/api/runs/"+itoa(int(r0.ID))+"/cancel", map[string]any{"keep": true})
+	adm.mustOK("POST", "/api/runs/"+itoa(int(r0.ID))+"/cancel", map[string]any{"keep": false})
+	if got := strings.Join(e.hub.cancels, " "); got != "c0:false c0:true c0:false" {
+		t.Fatalf("cancelamentos enviados ao agente: %s", got)
 	}
 }
 

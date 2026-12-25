@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -150,6 +151,37 @@ func TestPararOAgenteMantemAPastaProvisoria(t *testing.T) {
 		if got := len(left) == 1 && strings.HasSuffix(left[0].Name(), netdest.PartSuffix); got != tc.keep {
 			t.Fatalf("causa %v: pasta provisória mantida = %v, esperava %v (%v)", tc.cause, got, tc.keep, left)
 		}
+	}
+}
+
+// Parar no painel escolhendo "manter o que já foi copiado" (0.0.98) deixa a pasta provisória para a próxima execução
+// continuar, por menor que seja; "excluir" a apaga, e diz isso no log.
+func TestCancelarNoPainelMantemOuApagaAPastaProvisoria(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		keep  bool
+		log   string
+	}{{ErrUserCancelKeep, true, "fica no storage, como pedido"}, {ErrUserCancel, false, "foi apagada do storage, como pedido"}} {
+		root, bk := t.TempDir(), t.TempDir()
+		write(t, filepath.Join(root, "srv", "a.txt"), "a")
+		dest := filepath.Join(bk, "pasta")
+		tg, _ := netdest.LocalTarget(dest)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tc.cause)
+		var logs []string
+		h := Hooks{Logf: func(level, f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }}
+		RunDir(ctx, FilesJob{Name: "Pasta", Paths: []string{"/srv"}, Subdir: "pasta", Keep: 2}, dirTarget{t: tg, dest: dest}, root, bk, time.UTC, time.Now(), h)
+		tg.Close()
+		left, _ := os.ReadDir(dest)
+		if got := len(left) == 1 && strings.HasSuffix(left[0].Name(), netdest.PartSuffix); got != tc.keep {
+			t.Fatalf("causa %v: pasta provisória mantida = %v, esperava %v (%v)", tc.cause, got, tc.keep, left)
+		}
+		if all := strings.Join(logs, "\n"); !strings.Contains(all, tc.log) {
+			t.Fatalf("causa %v: o log deveria dizer %q:\n%s", tc.cause, tc.log, all)
+		}
+	}
+	if !errors.Is(ErrUserCancelKeep, ErrUserCancel) {
+		t.Fatal("manter também é cancelamento pedido no painel")
 	}
 }
 

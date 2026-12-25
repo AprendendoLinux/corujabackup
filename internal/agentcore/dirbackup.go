@@ -119,14 +119,22 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		if done {
 			return
 		}
-		// falha ou parada do agente (não o cancelamento pedido no painel) com bastante coisa gravada: a pasta fica para a
-		// próxima execução continuar daqui. Até a 0.0.73, parar o agente (SIGTERM) contava como cancelamento e a apagava.
-		if !errors.Is(context.Cause(ctx), ErrUserCancel) && written+kept >= keepPartMin {
+		cause := context.Cause(ctx)
+		switch {
+		case errors.Is(cause, ErrUserCancelKeep):
+			// cancelado no painel com "manter o que já foi copiado" (0.0.98): fica, qualquer que seja o tamanho
+			h.log("info", "a pasta provisória fica no storage, como pedido (%s já gravados): a próxima execução continua daqui, sem copiar tudo de novo", HumanBytes(written+kept))
+			return
+		case !errors.Is(cause, ErrUserCancel) && written+kept >= keepPartMin:
+			// falha ou parada do agente com bastante coisa gravada: a pasta fica para a próxima execução continuar daqui.
+			// Até a 0.0.73, parar o agente (SIGTERM) contava como cancelamento e a apagava.
 			h.log("info", "a pasta provisória fica no storage (%s já gravados): a próxima execução continua daqui, sem começar do zero", HumanBytes(written+kept))
 			return
 		}
 		if err := t.RemoveTree(part); err != nil {
 			h.log("warn", "não foi possível apagar a pasta provisória %s: %v", part, err)
+		} else if errors.Is(cause, ErrUserCancel) {
+			h.log("info", "a pasta provisória deste backup foi apagada do storage, como pedido (%s gravados)", HumanBytes(written+kept))
 		}
 	}()
 
@@ -540,6 +548,10 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 // verifyRemote confere um arquivo gravado: relido inteiro (SHA-256) ou só o tamanho.
 // ErrUserCancel é a causa do cancelamento pedido no painel (o agente encerrando cancela sem ela).
 var ErrUserCancel = errors.New("cancelado pelo usuário")
+
+// ErrUserCancelKeep é o cancelamento pedido no painel com "manter o que já foi copiado" (0.0.98); errors.Is com
+// ErrUserCancel também vale.
+var ErrUserCancelKeep = fmt.Errorf("%w (manter o que já foi copiado)", ErrUserCancel)
 
 // keepPartMin: a partir de quanto já gravado a pasta de uma execução que falhou fica para a próxima continuar (0.0.72).
 var keepPartMin int64 = 1 << 30

@@ -36,7 +36,7 @@ type AgentHub interface {
 	Revoke(id int64, reason string)
 	PushJobs(ctx context.Context, agentID int64)
 	RunNow(agentID, jobID int64, runUID, mode string) error // mode: "", "full" ou "incremental"
-	CancelRun(agentID int64, runUID string) error
+	CancelRun(agentID int64, runUID string, keep bool) error
 	Call(ctx context.Context, agentID int64, kind string, payload []byte, timeout time.Duration) ([]byte, error)
 	Action(agentID int64, act *pb.AgentAction) error
 	FetchDownload(ctx context.Context, agentID int64, act *pb.AgentAction, wait time.Duration) (io.ReadCloser, string, error)

@@ -85,7 +85,7 @@ func (c *Core) HandleAction(parent context.Context, act *pb.AgentAction) {
 		ctx = WithMeter(ctx, al.m)
 		if act.ActionUid != "" { // pode ser cancelada pelo Server, como um backup (0.0.65)
 			c.mu.Lock()
-			c.running[act.ActionUid] = cancel
+			c.running[act.ActionUid] = func(bool) { cancel() }
 			c.mu.Unlock()
 			defer func() { c.mu.Lock(); delete(c.running, act.ActionUid); c.mu.Unlock() }()
 		}

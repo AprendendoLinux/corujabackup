@@ -134,6 +134,24 @@ func (p *incPlan) unchanged(logical string, m fileMeta) bool {
 	return ok && sameVersion(old, m)
 }
 
+// metaOnly diz se o item mudou só nos metadados desde o retrato anterior (0.0.99): o ctime e as permissões mudaram, mas
+// o tamanho, o mtime, o inode e o tipo continuam iguais. É o que um chmod ou chown em massa faz (um "chmod -R 777"
+// semanal deixava cada arquivo com cara de alterado, e o incremental copiava tudo de novo). Quem chama confere o
+// conteúdo pelo SHA-256 antes de aproveitá-lo: o ctime existe justamente para pegar conteúdo trocado com mtime antigo.
+func (p *incPlan) metaOnly(logical string, m fileMeta) bool {
+	if p.base == nil {
+		return false
+	}
+	old, ok := p.base.Files.Get(logical)
+	if !ok {
+		return false
+	}
+	const perm = uint32(fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	old.CTime, m.CTime = 0, 0
+	old.Mode, m.Mode = old.Mode&^perm, m.Mode&^perm
+	return sameVersion(old, m)
+}
+
 // archiveOf diz onde está o conteúdo de um item sem mudança (o mesmo do backup anterior): o arquivo da cadeia e o bloco.
 func (p *incPlan) archiveOf(logical string) (int, int) {
 	if p.base == nil {

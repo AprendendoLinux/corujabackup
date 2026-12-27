@@ -171,6 +171,7 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		linked, copied                     int
 		linkWarned, slInfoned, pipeInfoned bool
 		reused, recopied                   int
+		metaLinked                         int                 // só com permissões/dono alterados, conteúdo conferido (0.0.99)
 		changed                            = map[string]bool{} // gravados, mas mudaram durante a leitura (fora do catálogo)
 	)
 	warn := func(f string, a ...any) {
@@ -183,7 +184,8 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		cur, logical, rel string
 		meta              fileMeta
 		link              bool
-		keep, stale       bool // retomada: já está no destino e serve / está lá mas precisa ser regravado
+		keep, stale       bool   // retomada: já está no destino e serve / está lá mas precisa ser regravado
+		check             string // 0.0.99: só os metadados mudaram; vira link se o conteúdo tiver este SHA-256
 	}
 	put := func(ctx context.Context, it item) error {
 		dst := path.Join(root, it.rel)
@@ -214,6 +216,16 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 			recopied++
 			mu.Unlock()
 		}
+		rechecked := false
+		if it.check != "" && !it.link {
+			// só as permissões ou o dono mudaram (chmod/chown): a origem é lida aqui mesmo, e com o conteúdo igual ao do
+			// backup anterior o arquivo vira link físico, sem gravar nada no storage. O catálogo fica com os metadados novos.
+			ok, err := sameContent(ctx, it.cur, it.meta.Size, it.check)
+			if err != nil && ctx.Err() != nil {
+				return ErrCanceled
+			}
+			it.link, rechecked = ok, ok
+		}
 		if it.link {
 			err := linker.Link(path.Join(folder, base.Last, it.rel), dst)
 			if err == nil {
@@ -222,6 +234,9 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				mu.Lock()
 				next.Files.Set(it.logical, it.meta)
 				linked++
+				if rechecked {
+					metaLinked++
+				}
 				m.Add(it.meta.Size)
 				res.Files++
 				mu.Unlock()
@@ -434,6 +449,9 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 				it.link = true
 				inc.same++
 			} else if inc != nil {
+				if base != nil && inc.metaOnly(logical, meta) {
+					it.check = baseHash(base, logical)
+				}
 				inc.reads++
 			}
 			if resumed {
@@ -524,6 +542,9 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		res.Kind = inc.kind()
 		if base != nil {
 			h.log("info", "incremental sobre %s: %d arquivo(s) novo(s) ou alterado(s) copiado(s), %d sem mudança por link físico", base.Last, copied, linked)
+			if metaLinked > 0 {
+				h.log("info", "%d desses arquivos tiveram só as permissões ou o dono alterados (chmod/chown): o conteúdo foi conferido pelo SHA-256 na origem e é o mesmo do backup anterior, então eles também viraram link físico; as permissões e o dono novos ficam no catálogo, para a restauração", metaLinked)
+			}
 		}
 	}
 	res.OutputName, res.Prefix, res.Snapshot = name, prefix, next
@@ -862,6 +883,21 @@ func (c *Core) catalogFromDir(ctx context.Context, act *pb.AgentAction) (*Snapsh
 		return nil, errors.New("o catálogo da pasta é de outro backup")
 	}
 	return cat, nil
+}
+
+// sameContent lê o arquivo da origem e diz se ele tem o tamanho e o SHA-256 esperados (0.0.99).
+func sameContent(ctx context.Context, cur string, size int64, sum string) (bool, error) {
+	f, err := os.Open(cur)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	hs := sha256.New()
+	n, err := io.Copy(hs, ctxRd(ctx, f))
+	if err != nil {
+		return false, err
+	}
+	return n == size && hex.EncodeToString(hs.Sum(nil)) == sum, nil
 }
 
 // baseHash é o SHA-256 de um item no retrato anterior ("" se não houver).

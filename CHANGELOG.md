@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.99] - Incremental em pasta não copia tudo de novo depois de um chmod em massa
+- **chmod/chown em massa sem cópia completa:** no backup em pasta, um arquivo cujas permissões ou dono mudaram ganhava outro ctime (a data de alteração dos metadados), e o incremental o tratava como alterado e o copiava de novo. Num servidor com um `chmod -R 777` semanal na pasta de dados, o incremental do dia seguinte copiava os 750 GiB inteiros (5 horas e o espaço de um full no storage). Agora, quando só o ctime e as permissões mudam (tamanho, data de modificação e inode iguais), o agente lê o arquivo na origem e confere o SHA-256 com o do backup anterior: igual, ele vira **link físico**, sem gravar nada no storage; diferente (conteúdo trocado mantendo a data antiga), é copiado como antes. O log diz quantos arquivos tiveram só as permissões ou o dono alterados.
+- **Permissões na restauração:** as permissões e o dono novos ficam no catálogo, e a restauração pelo Coruja os aplica. Quem abre a pasta direto no storage vê, nesses arquivos, as permissões do backup anterior (o link físico é o mesmo arquivo).
+- Vale para o backup em pasta; o `.tar.gz` incremental continua guardando de novo o arquivo com metadados alterados. **Atualize os agentes** para a 0.0.99.
+
 ## [0.0.98] - Parar um backup em andamento pela lista de Jobs
 - **Botão Parar na lista de Jobs:** o job que está rodando (ou esperando na fila) mostra, no lugar do "Executar agora", o botão **Parar** (⏹). Ele pergunta primeiro se você quer mesmo parar o backup e, em seguida, **o que fazer com o que já foi copiado**: manter ou excluir. A mesma pergunta vale para o botão do detalhe da execução no Histórico, que antes só cancelava, sempre apagando tudo. A execução fica no Histórico como cancelada, e a escolha aparece no log e na Auditoria.
 - **Manter, no backup em pasta:** a pasta incompleta fica no storage, e o próximo backup **continua de onde este parou**, aproveitando o que já foi gravado e não mudou na origem (a mesma retomada de quando o agente é reiniciado no meio). **Excluir** a apaga, e o próximo começa do zero.

@@ -44,6 +44,10 @@ var rules = []rule{
 	{regexp.MustCompile("(?i)o Docker não está acessível"), func(m []string) string {
 		return "O agente não alcança o Docker. No contêiner do agente, monte /var/run/docker.sock (o assistente de instalação mostra como)."
 	}},
+	// 0.0.100: a cota da nuvem cheia não é o disco do agente (antes caía na dica abaixo, "o disco encheu")
+	{regexp.MustCompile("(?i)sem espaço na nuvem"), func(m []string) string {
+		return "A conta de nuvem não tem espaço para este backup. O disco do agente não é o problema: o arquivo local foi concluído, conferido e continua no agente. Libere espaço na conta (apague backups antigos ou outros arquivos e esvazie a lixeira, que também ocupa a cota), reduza a retenção do job ou passe para incremental. Só reduzir a retenção não resolve a próxima execução: a limpeza dos backups antigos acontece depois de um envio bem-sucedido."
+	}},
 	{regexp.MustCompile("(?i)no space left on device|sem espaço|disk quota exceeded"), func(m []string) string {
 		return "O disco encheu durante o backup. Libere espaço na pasta de backup do agente (ou no storage), reduza a retenção local ou passe os arquivos para incremental (full só uma vez por semana)."
 	}},

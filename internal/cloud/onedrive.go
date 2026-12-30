@@ -125,14 +125,15 @@ func (o *OneDrive) Account(ctx context.Context) (string, error) {
 func (o *OneDrive) Quota(ctx context.Context) (Quota, error) {
 	var d struct {
 		Quota struct {
-			Total int64 `json:"total"`
-			Used  int64 `json:"used"`
+			Total   int64 `json:"total"`
+			Used    int64 `json:"used"`
+			Deleted int64 `json:"deleted"` // na lixeira (já incluído em used)
 		} `json:"quota"`
 	}
 	if _, err := o.do(ctx, "GET", o.base()+o.drive()+"?$select=quota", nil, &d, "cota OneDrive"); err != nil {
 		return Quota{}, err
 	}
-	return Quota{Total: d.Quota.Total, Used: d.Quota.Used}, nil
+	return Quota{Total: d.Quota.Total, Used: d.Quota.Used, Trash: d.Quota.Deleted}, nil
 }
 
 func (o *OneDrive) itemURL(folder, name string) string {

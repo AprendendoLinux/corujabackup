@@ -2656,14 +2656,16 @@ func (x *UploadDone) GetCopyId() int64 {
 }
 
 type UploadVerdict struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
-	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	VerifiedBy    string                 `protobuf:"bytes,4,opt,name=verified_by,json=verifiedBy,proto3" json:"verified_by,omitempty"` // quickxor | sha1 | md5 | size
-	RemotePath    string                 `protobuf:"bytes,5,opt,name=remote_path,json=remotePath,proto3" json:"remote_path,omitempty"`
-	RemoteHash    string                 `protobuf:"bytes,6,opt,name=remote_hash,json=remoteHash,proto3" json:"remote_hash,omitempty"`
-	RetentionLog  []string               `protobuf:"bytes,7,rep,name=retention_log,json=retentionLog,proto3" json:"retention_log,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	RequestId    string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Ok           bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	Message      string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	VerifiedBy   string                 `protobuf:"bytes,4,opt,name=verified_by,json=verifiedBy,proto3" json:"verified_by,omitempty"` // quickxor | sha1 | md5 | size
+	RemotePath   string                 `protobuf:"bytes,5,opt,name=remote_path,json=remotePath,proto3" json:"remote_path,omitempty"`
+	RemoteHash   string                 `protobuf:"bytes,6,opt,name=remote_hash,json=remoteHash,proto3" json:"remote_hash,omitempty"`
+	RetentionLog []string               `protobuf:"bytes,7,rep,name=retention_log,json=retentionLog,proto3" json:"retention_log,omitempty"`
+	// 0.0.100: o espaço que sobrou na nuvem não comporta mais um ou dois backups como este (o agente o registra como aviso)
+	SpaceWarning  string `protobuf:"bytes,8,opt,name=space_warning,json=spaceWarning,proto3" json:"space_warning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2745,6 +2747,13 @@ func (x *UploadVerdict) GetRetentionLog() []string {
 		return x.RetentionLog
 	}
 	return nil
+}
+
+func (x *UploadVerdict) GetSpaceWarning() string {
+	if x != nil {
+		return x.SpaceWarning
+	}
+	return ""
 }
 
 // DbSpec descreve um job de banco (kind="database"). Contém credenciais: viaja só pelo canal TLS e fica no disco do agente
@@ -3903,7 +3912,7 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"\x02ok\x18\v \x01(\bR\x02ok\x12\x14\n" +
 	"\x05error\x18\f \x01(\tR\x05error\x12!\n" +
 	"\fdropbox_hash\x18\r \x01(\tR\vdropboxHash\x12\x17\n" +
-	"\acopy_id\x18\x0e \x01(\x03R\x06copyId\"\xe0\x01\n" +
+	"\acopy_id\x18\x0e \x01(\x03R\x06copyId\"\x85\x02\n" +
 	"\rUploadVerdict\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x0e\n" +
@@ -3915,7 +3924,8 @@ const file_coruja_v1_agent_proto_rawDesc = "" +
 	"remotePath\x12\x1f\n" +
 	"\vremote_hash\x18\x06 \x01(\tR\n" +
 	"remoteHash\x12#\n" +
-	"\rretention_log\x18\a \x03(\tR\fretentionLog\"\xfe\x02\n" +
+	"\rretention_log\x18\a \x03(\tR\fretentionLog\x12#\n" +
+	"\rspace_warning\x18\b \x01(\tR\fspaceWarning\"\xfe\x02\n" +
 	"\x06DbSpec\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1c\n" +

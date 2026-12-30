@@ -19,7 +19,9 @@ const (
 	TypeGDrive   = "gdrive"
 )
 
-type Quota struct{ Total, Used int64 } // Total 0 = desconhecido/ilimitado
+// Quota: Total 0 = desconhecido/ilimitado. Trash (0.0.100): quanto da parte usada está na lixeira, quando a nuvem
+// informa (OneDrive e Google Drive); a lixeira ocupa a cota até ser esvaziada.
+type Quota struct{ Total, Used, Trash int64 }
 
 type RemoteFile struct {
 	ID       string

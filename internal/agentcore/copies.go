@@ -40,9 +40,9 @@ func copyName(cp *pb.CopySpec) string {
 }
 
 // sendCopies envia o arquivo do backup a cada cópia do job, uma depois da outra. Uma cópia que falha não impede as
-// outras (nem muda o storage principal): o resultado de cada uma vai no relatório.
-func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, res Result, logf func(level, f string, a ...any)) []*pb.CopyResult {
-	var out []*pb.CopyResult
+// outras (nem muda o storage principal): o resultado de cada uma vai no relatório. spaceWarns: quantas cópias avisaram
+// que a nuvem delas está ficando sem espaço (0.0.100).
+func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, res Result, logf func(level, f string, a ...any)) (out []*pb.CopyResult, spaceWarns int) {
 	for i, cp := range spec.Copies {
 		r := &pb.CopyResult{CopyId: cp.CopyId, Label: copyName(cp)}
 		out = append(out, r)
@@ -66,8 +66,12 @@ func (c *Core) sendCopies(ctx context.Context, spec *pb.JobSpec, runUID string, 
 		for _, l := range info.Retention {
 			logf("info", "cópia em %s: %s", r.Label, l)
 		}
+		if info.SpaceWarn != "" {
+			logf("warn", "cópia em %s: %s", r.Label, info.SpaceWarn)
+			spaceWarns++
+		}
 	}
-	return out
+	return out, spaceWarns
 }
 
 // CopyWarnPrefix abre o erro de uma execução cujo único aviso é uma cópia que falhou: o Server o desfaz quando o

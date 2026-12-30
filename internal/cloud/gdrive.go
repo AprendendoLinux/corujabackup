@@ -121,14 +121,16 @@ func (g *GDrive) Quota(ctx context.Context) (Quota, error) {
 		Q struct {
 			Limit string `json:"limit"`
 			Usage string `json:"usage"`
+			Trash string `json:"usageInDriveTrash"`
 		} `json:"storageQuota"`
 	}
-	if _, err := g.do(ctx, "GET", g.api()+"/about?fields=storageQuota(limit,usage)", nil, &d, "cota Google Drive", nil); err != nil {
+	if _, err := g.do(ctx, "GET", g.api()+"/about?fields=storageQuota(limit,usage,usageInDriveTrash)", nil, &d, "cota Google Drive", nil); err != nil {
 		return Quota{}, err
 	}
 	l, _ := strconv.ParseInt(d.Q.Limit, 10, 64)
 	u, _ := strconv.ParseInt(d.Q.Usage, 10, 64)
-	return Quota{Total: l, Used: u}, nil
+	tr, _ := strconv.ParseInt(d.Q.Trash, 10, 64)
+	return Quota{Total: l, Used: u, Trash: tr}, nil
 }
 
 func gq(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) }

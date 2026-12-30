@@ -698,7 +698,7 @@ func (s *Server) handleUploadDone(ctx context.Context, a *store.Agent, d *pb.Upl
 	if !v.OK {
 		slog.Warn("envio à nuvem não conferiu", "job", j.Name, "motivo", v.Message)
 	}
-	return reply(&pb.UploadVerdict{Ok: v.OK, Message: v.Message, VerifiedBy: v.VerifiedBy, RemotePath: v.RemotePath, RemoteHash: v.RemoteHash, RetentionLog: v.Retention})
+	return reply(&pb.UploadVerdict{Ok: v.OK, Message: v.Message, VerifiedBy: v.VerifiedBy, RemotePath: v.RemotePath, RemoteHash: v.RemoteHash, RetentionLog: v.Retention, SpaceWarning: v.SpaceWarn})
 }
 
 // Call faz uma chamada com resposta ao agente (listar contêineres, testar banco...). ErrOffline se ele não estiver conectado.

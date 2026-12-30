@@ -285,6 +285,8 @@ message UploadVerdict {
   string remote_path = 5;
   string remote_hash = 6;
   repeated string retention_log = 7;
+  // 0.0.100: o espaço que sobrou na nuvem não comporta mais um ou dois backups como este (o agente o registra como aviso)
+  string space_warning = 8;
 }
 
 // ---- Fase 4: bancos de dados ---------------------------------------------------------------------------------------

@@ -61,6 +61,16 @@ type Common struct {
 	NoHashes          bool
 	Deleted           []string
 	PermanentlyDelete []string
+
+	// Cota informada pelo OneDrive falso (0 = os valores padrão: 1 TiB, 5 GiB usados)
+	QuotaTotal, QuotaUsed, QuotaDeleted int64
+}
+
+// SetQuota muda a cota informada (0.0.100).
+func (c *Common) SetQuota(total, used, deleted int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.QuotaTotal, c.QuotaUsed, c.QuotaDeleted = total, used, deleted
 }
 
 func (c *Common) nextID(p string) string { c.seq++; return fmt.Sprintf("%s%d", p, c.seq) }
@@ -342,7 +352,11 @@ func (g *Graph) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/me":
 		writeJSON(w, 200, map[string]any{"displayName": "Fulano", "userPrincipalName": "fulano@exemplo.onmicrosoft.com"})
 	case p == "/me/drive":
-		writeJSON(w, 200, map[string]any{"quota": map[string]any{"total": 1 << 40, "used": 5 << 30}})
+		total, used := int64(1<<40), int64(5<<30)
+		if g.QuotaTotal > 0 {
+			total, used = g.QuotaTotal, g.QuotaUsed
+		}
+		writeJSON(w, 200, map[string]any{"quota": map[string]any{"total": total, "used": used, "deleted": g.QuotaDeleted}})
 	case strings.HasPrefix(p, "/me/drive/items/"):
 		rest := strings.TrimPrefix(p, "/me/drive/items/")
 		id, perm := strings.TrimSuffix(rest, "/permanentDelete"), strings.HasSuffix(rest, "/permanentDelete")

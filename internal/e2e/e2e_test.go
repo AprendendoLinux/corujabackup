@@ -29,6 +29,7 @@ import (
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/cloud/cloudtest"
 	"github.com/AprendendoLinux/corujabackup/internal/cloudmgr"
+	"github.com/AprendendoLinux/corujabackup/internal/diagnose"
 	"github.com/AprendendoLinux/corujabackup/internal/dockerapi"
 	"github.com/AprendendoLinux/corujabackup/internal/enroll"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
@@ -267,6 +268,55 @@ func TestOneDriveDeBuildAFimComRetencaoELocalZero(t *testing.T) {
 	}
 	if len(remote) == 0 || !bytes.HasPrefix(remote, []byte{0x1f, 0x8b}) {
 		t.Fatalf("o arquivo na nuvem deveria ser um gzip: %d bytes", len(remote))
+	}
+}
+
+// Cota da nuvem (0.0.100): o envio que não cabe falha com os números (quanto falta, os backups do job, a lixeira) e a
+// dica certa (não "o disco encheu"); a cota medida fica guardada para a tela de Storages; e, com espaço para só mais um
+// backup, a execução sai com aviso, antes de faltar espaço.
+func TestCotaDaNuvemExplicadaEAvisoAntecipado(t *testing.T) {
+	fake := cloudtest.NewGraph("cid")
+	defer fake.Close()
+	r := newRig(t, cloudmgr.Endpoints{MSDevice: fake.URL + "/devicecode", MSToken: fake.URL + "/token", Graph: fake.GraphURL()})
+	cid := r.connectCloud(cloud.TypeOneDrive, cloudmgr.AccountConfig{ClientID: "cid", HardDelete: true})
+	jid := r.newJob("cota", cid, 1, 5)
+	first := r.runNow(jid)
+	if first.Status != "ok" {
+		t.Fatalf("primeira execução: %+v\n%s", first, r.logs(first))
+	}
+	size := first.BytesOutput
+
+	// sem espaço: livre = metade do arquivo, com 3 GiB na lixeira
+	const total = int64(1 << 40)
+	fake.SetQuota(total, total-size/2, 3<<30)
+	run := r.runNow(jid)
+	if run.Status != "failed" || run.CloudStatus != "failed" {
+		t.Fatalf("deveria falhar por falta de espaço: %+v", run)
+	}
+	for _, want := range []string{"sem espaço na nuvem: a conta", "este backup precisa de", "faltam", "1 backup(s) deste job (a retenção guarda 5)", "3.0 GiB estão na lixeira da conta", "outros arquivos"} {
+		if !strings.Contains(run.Error, want) {
+			t.Errorf("erro sem %q: %s", want, run.Error)
+		}
+	}
+	if h := diagnose.Hint(run.Error); !strings.Contains(h, "A conta de nuvem não tem espaço") || strings.Contains(h, "O disco encheu") {
+		t.Errorf("dica: %s", h)
+	}
+	acc, _ := r.st.GetCloud(context.Background(), cid)
+	if acc.QuotaUsed != total-size/2 {
+		t.Errorf("a cota medida no envio deveria ficar guardada: %d", acc.QuotaUsed)
+	}
+
+	// cabe este, mas sobra espaço para só mais um: aviso
+	fake.SetQuota(total, total-size*3/2, 0)
+	run = r.runNow(jid)
+	if run.Status != "warning" || run.CloudStatus != "ok" || !strings.Contains(r.logs(run), "cabe só mais um backup do tamanho deste") {
+		t.Fatalf("deveria avisar antes de faltar espaço: %+v\n%s", run, r.logs(run))
+	}
+
+	// com folga: sucesso, sem aviso
+	fake.SetQuota(total, 5<<30, 0)
+	if run = r.runNow(jid); run.Status != "ok" {
+		t.Fatalf("com espaço sobrando: %+v\n%s", run, r.logs(run))
 	}
 }
 

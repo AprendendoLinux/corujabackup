@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AprendendoLinux/corujabackup/internal/bkname"
 	"github.com/AprendendoLinux/corujabackup/internal/cloud"
 	"github.com/AprendendoLinux/corujabackup/internal/netdest"
 	"github.com/AprendendoLinux/corujabackup/internal/secrets"
@@ -394,14 +395,87 @@ func (m *Manager) OpenUpload(ctx context.Context, j *store.Job, fileName string,
 	if err != nil {
 		return nil, err
 	}
-	if q, err := p.Quota(ctx); err == nil && q.Total > 0 && q.Total-q.Used < size {
-		return nil, fmt.Errorf("sem espaço na nuvem: livre %d bytes, o arquivo precisa de %d", q.Total-q.Used, size)
+	if q, err := p.Quota(ctx); err == nil && q.Total > 0 {
+		_ = m.Store.SetCloudQuota(ctx, *j.CloudAccountID, q.Total, q.Used) // a tela de Storages mostra o espaço de agora (0.0.100)
+		if q.Total-q.Used < size {
+			return nil, errors.New(m.noSpace(ctx, p, *j.CloudAccountID, j, folder, q, size))
+		}
 	}
 	s, err := p.NewUpload(ctx, folder, fileName, size)
 	if err != nil {
 		return nil, err
 	}
 	return &Upload{Session: s, RemotePath: folder + "/" + fileName}, nil
+}
+
+// noSpace explica a falta de espaço com os números (0.0.100): quanto falta, quanto ocupam os backups deste job, a
+// lixeira e o resto da conta. Começa com "sem espaço na nuvem" (a dica do relatório é escolhida por esse texto).
+func (m *Manager) noSpace(ctx context.Context, p cloud.Provider, accountID int64, j *store.Job, folder string, q cloud.Quota, size int64) string {
+	free := q.Total - q.Used
+	name := "da nuvem"
+	if a, err := m.Store.GetCloud(ctx, accountID); err == nil && a != nil {
+		name = fmt.Sprintf("%q", a.Name)
+	}
+	msg := fmt.Sprintf("sem espaço na nuvem: a conta %s (%s) tem %s livres e este backup precisa de %s (faltam %s)",
+		name, humanBytes(q.Total), humanBytes(free), humanBytes(size), humanBytes(size-free))
+	var parts []string
+	if files, err := p.List(ctx, folder); err == nil {
+		prefix := m.Store.JobFilePrefix(ctx, j)
+		var n int
+		var sum int64
+		for _, f := range files {
+			if bkname.Owns(f.Name, prefix) {
+				n++
+				sum += f.Size
+			}
+		}
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%s são os %d backup(s) deste job (a retenção guarda %d)", humanBytes(sum), n, j.CloudKeep))
+		}
+		if q.Trash > 0 {
+			parts = append(parts, fmt.Sprintf("%s estão na lixeira da conta", humanBytes(q.Trash)))
+		}
+		if rest := q.Used - sum - q.Trash; rest > 0 {
+			parts = append(parts, fmt.Sprintf("%s são outros arquivos (outros jobs ou de fora do Coruja)", humanBytes(rest)))
+		}
+	}
+	if len(parts) > 0 {
+		msg += fmt.Sprintf("; dos %s ocupados, %s", humanBytes(q.Used), strings.Join(parts, ", "))
+	}
+	return msg
+}
+
+// spaceWarning é o aviso antecipado depois de um envio conferido (0.0.100): o espaço que sobrou não comporta mais um ou
+// dois backups do tamanho deste. "" quando há folga (ou a nuvem não informa a cota).
+func spaceWarning(name string, q cloud.Quota, size int64) string {
+	if q.Total <= 0 || size <= 0 {
+		return ""
+	}
+	free := q.Total - q.Used
+	trash := ""
+	if q.Trash > 0 {
+		trash = fmt.Sprintf(" (%s estão na lixeira e ocupam a cota até ela ser esvaziada)", humanBytes(q.Trash))
+	}
+	switch {
+	case free < size:
+		return fmt.Sprintf("a nuvem %q ficou com %s livres, menos que este backup (%s): o próximo envio deve falhar por falta de espaço%s. Libere espaço na conta, reduza a retenção ou passe o job para incremental", name, humanBytes(free), humanBytes(size), trash)
+	case free < 2*size:
+		return fmt.Sprintf("a nuvem %q ficou com %s livres: cabe só mais um backup do tamanho deste (%s)%s. Libere espaço na conta, reduza a retenção ou passe o job para incremental", name, humanBytes(free), humanBytes(size), trash)
+	}
+	return ""
+}
+
+func humanBytes(n int64) string {
+	const u = 1024
+	if n < u {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(u), 0
+	for x := n / u; x >= u; x /= u {
+		div *= u
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 type Hashes struct{ QuickXor, SHA1, MD5, Dropbox string }
@@ -413,6 +487,7 @@ type Verdict struct {
 	RemotePath string
 	RemoteHash string
 	Retention  []string
+	SpaceWarn  string // 0.0.100: o espaço que sobrou na conta não comporta mais um ou dois backups como este
 }
 
 // VerifyAndRetain confere o arquivo na nuvem (tamanho + hash calculado pela própria nuvem) e SÓ ENTÃO aplica a
@@ -483,6 +558,15 @@ func (m *Manager) VerifyAndRetain(ctx context.Context, j *store.Job, fileName st
 			continue
 		}
 		v.Retention = append(v.Retention, "removido da nuvem: "+f.Name)
+	}
+	// a cota depois do envio e da retenção (0.0.100): fica guardada para a tela de Storages e avisa antes de faltar espaço
+	if q, err := p.Quota(ctx); err == nil && q.Total > 0 {
+		_ = m.Store.SetCloudQuota(ctx, *j.CloudAccountID, q.Total, q.Used)
+		name := "da conta"
+		if a, err := m.Store.GetCloud(ctx, *j.CloudAccountID); err == nil && a != nil {
+			name = a.Name
+		}
+		v.SpaceWarn = spaceWarning(name, q, size)
 	}
 	return v
 }

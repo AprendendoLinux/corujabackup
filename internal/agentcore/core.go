@@ -98,6 +98,7 @@ type CloudInfo struct {
 	Hash       string
 	VerifiedBy string
 	Retention  []string
+	SpaceWarn  string // 0.0.100: o Server avisa que o espaço que sobrou na nuvem não comporta mais um ou dois backups
 }
 
 // UploadFn envia o arquivo à nuvem (trocável nos testes). progress recebe 0..100.
@@ -651,6 +652,10 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 			for _, l := range cinfo.Retention {
 				logf("info", "%s: %s", where.short, l)
 			}
+			if cinfo.SpaceWarn != "" { // aviso antecipado (0.0.100): o backup está salvo, mas o próximo pode não caber
+				logf("warn", "%s: %s", where.short, cinfo.SpaceWarn)
+				res.Warnings++
+			}
 		} else if ctx.Err() == nil {
 			cloudStatus = "failed"
 			logf("error", "envio para %s falhou: %v", where.long, cloudErr)
@@ -659,10 +664,15 @@ func (c *Core) execute(parent context.Context, r runReq) *pb.RunReport {
 	var copies []*pb.CopyResult
 	copyWarn := false
 	if err == nil && ctx.Err() == nil && res.Stored == nil && res.OutputPath != "" && len(r.spec.Copies) > 0 {
-		copies = c.sendCopies(ctx, r.spec, r.uid, res, logf)
+		var spaceWarns int
+		copies, spaceWarns = c.sendCopies(ctx, r.spec, r.uid, res, logf)
 		if !copiesOK(copies) && ctx.Err() == nil {
 			copyWarn = res.Warnings == 0 // o aviso é só das cópias (um reenvio bem-sucedido o desfaz)
 			res.Warnings++               // o backup está no storage principal, mas falta em alguma cópia
+		}
+		if spaceWarns > 0 { // a nuvem de alguma cópia está ficando sem espaço (0.0.100): não é desfeito por um reenvio
+			copyWarn = false
+			res.Warnings += spaceWarns
 		}
 		if ctx.Err() != nil && cloudErr == nil {
 			cloudErr = ctx.Err() // cancelado durante as cópias
@@ -983,7 +993,7 @@ func (c *Core) uploadToCloud(ctx context.Context, spec *pb.JobSpec, runUID strin
 		}
 		return info, errors.New(msg)
 	}
-	return CloudInfo{Path: v.RemotePath, Hash: v.RemoteHash, VerifiedBy: v.VerifiedBy, Retention: v.RetentionLog}, nil
+	return CloudInfo{Path: v.RemotePath, Hash: v.RemoteHash, VerifiedBy: v.VerifiedBy, Retention: v.RetentionLog, SpaceWarn: v.SpaceWarning}, nil
 }
 
 // SetUploadOptions ajusta o cliente de upload (tentativas, espera entre tentativas); usado em testes.

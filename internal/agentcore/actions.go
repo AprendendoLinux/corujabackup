@@ -195,6 +195,9 @@ func (c *Core) reupload(ctx context.Context, act *pb.AgentAction, al *actionLog)
 	for _, l := range info.Retention {
 		al.logf("info", "%s: %s", where, l)
 	}
+	if info.SpaceWarn != "" {
+		al.logf("warn", "%s: %s", where, info.SpaceWarn)
+	}
 	// o Server diz se pode apagar: o job não guarda no agente e o principal e todas as cópias têm o arquivo conferido
 	if spec.Keep <= 0 && act.RemoveLocal {
 		if os.Remove(file) == nil {

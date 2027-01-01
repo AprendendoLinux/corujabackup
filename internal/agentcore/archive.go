@@ -74,6 +74,7 @@ type Result struct {
 type Hooks struct {
 	Logf     func(level, format string, args ...any)
 	Progress func(r Result)
+	gone     *goneFiles // arquivos apagados durante o backup (trackGone)
 }
 
 func (h Hooks) log(level, f string, a ...any) {
@@ -130,6 +131,8 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 // RunFiles cria <backupDir>/<subdir>/<slug>-AAAAMMDD-HHMMSS.tar.gz, confere o arquivo (gzip + tar + SHA-256) e só
 // então aplica a retenção. Em qualquer falha não deixa arquivo parcial.
 func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc *time.Location, now time.Time, h Hooks) (Result, error) {
+	h = h.trackGone()
+	defer h.logGone() // antes do "concluído": o resumo dos arquivos apagados durante o backup
 	var res Result
 	prefix := job.prefix()
 	out := job.out
@@ -243,8 +246,9 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 			var n int64
 			if pre := it.pre; pre != nil { // lido à frente
 				if pre.openErr != nil {
-					h.log("warn", "sem permissão para ler %s: %v", logical, pre.openErr)
-					res.Warnings++
+					if h.readFailed(logical, pre.openErr) {
+						res.Warnings++
+					}
 					m.Add(info.Size())
 					return nil
 				}
@@ -263,8 +267,9 @@ func RunFiles(ctx context.Context, job FilesJob, hostRoot, backupDir string, loc
 			} else {
 				src, err := os.Open(cur)
 				if err != nil {
-					h.log("warn", "sem permissão para ler %s: %v", logical, err)
-					res.Warnings++
+					if h.readFailed(logical, err) {
+						res.Warnings++
+					}
 					m.Add(info.Size())
 					return nil
 				}
@@ -444,8 +449,10 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 				logical = path.Join(p, filepath.ToSlash(rel))
 			}
 			if err != nil {
-				h.log("warn", "sem acesso a %s: %v", logical, err)
-				res.Warnings++
+				if !h.vanished(logical, err) {
+					h.log("warn", "sem acesso a %s: %v", logical, err)
+					res.Warnings++
+				}
 				if d != nil && d.IsDir() {
 					return fs.SkipDir
 				}
@@ -459,8 +466,9 @@ func walkSources(ctx context.Context, job FilesJob, hostRoot, backupDir, dest, p
 			}
 			info, err := d.Info()
 			if err != nil {
-				h.log("warn", "não foi possível ler %s: %v", logical, err)
-				res.Warnings++
+				if h.readFailed(logical, err) {
+					res.Warnings++
+				}
 				return nil
 			}
 			// as pastas do agente e as de backup local são reconhecidas pela identidade no disco; lendo de uma cópia de

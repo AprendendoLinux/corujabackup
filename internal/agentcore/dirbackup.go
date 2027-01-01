@@ -68,6 +68,8 @@ func (c *countReader) Read(p []byte) (int, error) {
 
 // RunDir grava o backup como uma pasta com os arquivos abertos (veja o começo do arquivo).
 func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir string, loc *time.Location, now time.Time, h Hooks) (Result, error) {
+	h = h.trackGone()
+	defer h.logGone() // antes do "concluído": o resumo dos arquivos apagados durante o backup
 	var res Result
 	m := MeterFrom(ctx)
 	t := dt.t
@@ -255,7 +257,11 @@ func RunDir(ctx context.Context, job FilesJob, dt dirTarget, hostRoot, backupDir
 		}
 		src, err := os.Open(it.cur)
 		if err != nil {
-			warn("sem permissão para ler %s: %v", it.logical, err)
+			if h.readFailed(it.logical, err) {
+				mu.Lock()
+				res.Warnings++
+				mu.Unlock()
+			}
 			return nil
 		}
 		defer src.Close()

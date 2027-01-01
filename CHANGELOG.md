@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.0] - Arquivo apagado durante o backup não é mais "sem permissão"
+- **Mensagem certa:** quando um arquivo da origem não podia ser aberto, o log dizia sempre "sem permissão para ler", fosse qual fosse o motivo. Num servidor de e-mail, o índice de busca do Dovecot (`fts-flatcurve`) apagou dois arquivos entre a listagem das pastas e a cópia, e o backup saiu com aviso de "sem permissão para ler … no such file or directory". Agora o log diz o motivo real: **apagado durante o backup**, **sem permissão para ler** ou **não foi possível ler** (com o erro).
+- **Arquivo apagado durante o backup não é aviso:** ele existia quando a pasta foi listada e não existia mais na hora da cópia; nada se perdeu. Fica uma linha informativa no log (as 20 primeiras, uma por arquivo) e a execução termina **com sucesso** se não houver outro aviso. Falta de permissão e outros erros de leitura continuam sendo aviso. Vale para os dois formatos (`.tar.gz` e pasta), no Linux e no Windows.
+- **Dica no fim do log:** quando isso acontece, o log resume quantos arquivos sumiram e sugere o padrão a excluir do job: a pasta de índice, cache ou temporários onde eles estavam (ex.: `fts-flatcurve/`, `.cache/`, `tmp/`) ou, se não for uma delas, a pasta de origem dos arquivos.
+- **Atualize os agentes** para a 0.1.0.
+
 ## [0.0.100] - Cota da nuvem: mensagem com os números, espaço atualizado e aviso antes de faltar
 - **Falta de espaço explicada:** quando a nuvem não comporta o backup, o erro diz o nome da conta, quanto está livre, quanto o backup precisa e quanto falta, e de onde vem o espaço ocupado: os backups do próprio job (e quantos a retenção guarda), a **lixeira** da conta (OneDrive e Google Drive informam; ela ocupa a cota até ser esvaziada) e os outros arquivos. Antes, a mensagem trazia só bytes ("livre 43886610922 bytes, o arquivo precisa de 52093976221").
 - **Dica certa:** o "O que fazer" desse caso dizia "O disco encheu durante o backup", mas o disco do agente estava bem (o arquivo local foi concluído e conferido). Agora a dica fala da conta de nuvem: liberar espaço e esvaziar a lixeira, reduzir a retenção ou passar para incremental, e avisa que só reduzir a retenção não resolve a próxima execução (a limpeza acontece depois de um envio bem-sucedido). Vale também para as falhas antigas, ao abrir o detalhe.

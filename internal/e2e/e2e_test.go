@@ -262,7 +262,7 @@ func TestOneDriveDeBuildAFimComRetencaoELocalZero(t *testing.T) {
 	// o conteúdo na nuvem é um tar.gz íntegro com os arquivos do "servidor"
 	var remote []byte
 	for _, n := range names {
-		if strings.HasPrefix(n, "srv-e2e_zero_2026") && fake.Content(folder, n) != nil && len(fake.Content(folder, n)) > 100 {
+		if strings.HasPrefix(n, "srv-e2e_zero_") && fake.Content(folder, n) != nil && len(fake.Content(folder, n)) > 100 {
 			remote = fake.Content(folder, n)
 		}
 	}
